@@ -62,6 +62,28 @@ test('a typed landing clearance gets a readback', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('a typed taxi with a hold short of a taxiway stops there and the strip offers "continue taxiing"', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.locator('.level-card', { hasText: 'sunny afternoon' }).first().click();
+  await expect(page.locator('.strip').first()).toBeVisible({ timeout: 15_000 });
+  const callsign = await page.evaluate(() => {
+    const g = (window as any).__atc.game;
+    return (g.spawnDeparture() ?? g.aircraft.find((a: any) => a.kind === 'departure' && a.waitReason === 'stand')).callsign as string;
+  });
+  const input = page.locator('form.tx input');
+  await input.fill(`${callsign} runway 27 taxi via B, hold short of B3`);
+  await input.press('Enter');
+  await expect(page.locator('.log')).toContainText(/hold short of taxiway B3/i);
+  await page.locator('[data-speed="4"]').click();
+  const button = page.locator(`.strip [data-cs="${callsign}"][data-cmd="continueTaxi"]`);
+  await expect(button).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.log')).toContainText(/holding short of taxiway B3/i);
+  await button.click();
+  await expect(page.locator('.log')).toContainText(/continue taxiing/i);
+  expect(errors).toEqual([]);
+});
+
 test('help overlay opens and closes', async ({ page }) => {
   await page.goto('/');
   await page.locator('.level-card').nth(1).click();

@@ -761,7 +761,10 @@ export function shortStatus(game: Game, ac: Aircraft): string {
     case 'taxi':
       if (ac.heldByAtc) return 'HOLD';
       if (ac.waitingCross) return `HS ${game.activeName.get(ac.waitingCross)}`;
-      return 'TAXI';
+      if (ac.headOn != null) return 'HEAD-ON';
+      if (ac.holdShort?.reported) return `HS ${ac.holdShort.twy}`;
+      if (ac.sequence && ac.speed < 0.5) return ac.sequence.kind === 'follow' ? 'FOLLOW' : 'GIVE WAY';
+      return ac.expedite ? 'TAXI EXP' : 'TAXI';
     case 'holding':
       return ac.waitReason === 'holdingPoint' ? `RDY ${ac.runway.name}` : ac.waitReason === 'vacated' ? 'CLR RWY' : ac.waitReason === 'runway' ? 'ON RWY' : 'GATE';
     case 'lineup':

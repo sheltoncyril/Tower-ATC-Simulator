@@ -58,6 +58,12 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
   { kind: 'goAround', patterns: [/go ?around/, /missed approach/] },
   { kind: 'lineUp', patterns: [/line ?up/, /position and hold/, /lineup/] },
+  // Taxi sequencing (ICAO 1.4.7 t, x; FAA 3-7-2 FOLLOW / BEHIND). The sim maps give way <-> behind by region.
+  { kind: 'giveWay', patterns: [/\bgiv(?:e|ing) way\b/] },
+  { kind: 'behind', patterns: [/\bbehind\b/] },
+  { kind: 'follow', patterns: [/\bfollow\b/] },
+  // "Expedite taxi" / "taxi without delay" (FAA 3-7-2 ¶10, ICAO 1.4.7 aa). With "cross" see parseCommand.
+  { kind: 'expedite', patterns: [/\bexpedite\b(?! cross)/, /\bwithout delay\b/] },
   { kind: 'continueTaxi', patterns: [/continue taxi/, /resume taxi/] },
   // A full taxi clearance may also mention a crossing ("taxi via B, cross runway 25R"): treat as taxi.
   { kind: 'taxi', patterns: [/^(?:\S+ )?(?:\S+ )?taxi\b/, /\btaxi (?:to|via|runway)\b/, /proceed to (?:the )?gate/] },
@@ -67,9 +73,10 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'taxi', patterns: [/taxi/] },
 ];
 
-/** Find which aircraft the transmission is addressed to. */
-function findCallsign(words: string[], game: Game): { callsign: string; used: number } | null {
+/** Every callsign mentioned in the transmission, in the order they are said (`at` = word index). */
+function findCallsigns(words: string[], game: Game): { callsign: string; used: number; at: number }[] {
   const joined = words.join(' ');
+  const hits: { callsign: string; used: number; at: number }[] = [];
   for (const ac of game.aircraft) {
     const cs = ac.callsign.toLowerCase(); // e.g. swa1234
     const prefix = cs.replace(/\d+$/, '');
@@ -78,10 +85,21 @@ function findCallsign(words: string[], game: Game): { callsign: string; used: nu
     const candidates = [cs, `${prefix} ${num}`];
     if (tel) candidates.push(`${tel} ${num}`, `${tel}${num}`);
     for (const c of candidates) {
-      const re = new RegExp(`(^|\\s)${c.replace(/\s+/g, '\\s+')}(\\s|$)`);
-      if (re.test(joined)) return { callsign: ac.callsign, used: c.split(' ').length };
+      const m = new RegExp(`(^|\\s)${c.replace(/\s+/g, '\\s+')}(\\s|$)`).exec(joined);
+      if (m) {
+        const at = joined.slice(0, m.index + m[1].length).split(' ').filter(Boolean).length;
+        hits.push({ callsign: ac.callsign, used: c.split(' ').length, at });
+        break;
+      }
     }
   }
+  return hits.sort((p, q) => p.at - q.at);
+}
+
+/** Find which aircraft the transmission is addressed to: the first callsign said. */
+function findCallsign(words: string[], game: Game, before = Infinity): { callsign: string; used: number } | null {
+  const first = findCallsigns(words, game).find((h) => h.at < before);
+  if (first) return first;
   // Partial: flight number only, when unique and among the first words (never a runway number).
   const nums = words.slice(0, 2).filter((w, i) => /^\d{1,4}$/.test(w) && words[i - 1] !== 'runway');
   for (const n of nums) {
@@ -89,6 +107,32 @@ function findCallsign(words: string[], game: Game): { callsign: string; used: nu
     if (hits.length === 1) return { callsign: hits[0].callsign, used: 1 };
   }
   return null;
+}
+
+const PHONETIC: Record<string, string> = {
+  alpha: 'A', alfa: 'A', bravo: 'B', charlie: 'C', delta: 'D', echo: 'E', foxtrot: 'F', golf: 'G', hotel: 'H', india: 'I',
+  juliet: 'J', juliett: 'J', kilo: 'K', lima: 'L', mike: 'M', november: 'N', oscar: 'O', papa: 'P', quebec: 'Q', romeo: 'R',
+  sierra: 'S', tango: 'T', uniform: 'U', victor: 'V', whiskey: 'W', whisky: 'W', xray: 'X', yankee: 'Y', zulu: 'Z',
+};
+
+/**
+ * The taxiway in "hold short [of] [taxiway] B3" ("bravo three", "b 3" too). Null for a runway hold
+ * short or when none is named. Names the airport publishes win ("B 3" -> "B3" if B3 exists).
+ */
+export function findHoldShortTaxiway(words: string[], game: Game): string | null {
+  const i = words.findIndex((w, k) => w === 'hold' && words[k + 1] === 'short');
+  if (i < 0) return null;
+  let j = i + 2;
+  while (['of', 'at', 'the', 'taxiway'].includes(words[j])) j++;
+  const w = words[j];
+  if (!w || w === 'runway' || w === 'rwy') return null;
+  const letter = PHONETIC[w] ?? (/^[a-z]{1,2}\d{0,2}$/.test(w) ? w.toUpperCase() : null);
+  if (!letter) return null;
+  const digits = /^\d{1,2}$/.test(words[j + 1] ?? '') ? words[j + 1] : '';
+  const names = new Set(game.airport.edges.filter((e) => !e.runway && !e.name.startsWith('_')).map((e) => e.name.toUpperCase()));
+  for (const c of [letter + digits, letter]) if (names.has(c)) return c;
+  // Unknown name: keep it if it looks like a taxiway ("Z", "K9"), so the pilot can say "unable".
+  return /\d/.test(letter + digits) || letter.length === 1 ? letter + digits : null;
 }
 
 function findRunway(words: string[]): string | undefined {
@@ -105,14 +149,37 @@ function findRunway(words: string[]): string | undefined {
 export function parseCommand(text: string, game: Game, selected?: string): ParseResult {
   const words = normalize(text);
   if (!words.length) return { ok: false, error: 'Say again? (empty transmission)' };
-  const found = findCallsign(words, game);
+  // "follow / give way to / behind (traffic)": a callsign after the keyword is the traffic, not the addressee.
+  const seqAt = words.findIndex((w, k) => w === 'follow' || w === 'behind' || ((w === 'give' || w === 'giving') && words[k + 1] === 'way'));
+  const found = findCallsign(words, game, seqAt < 0 ? Infinity : seqAt);
   const callsign = found?.callsign ?? selected;
   if (!callsign) return { ok: false, error: 'Who is that for? Start with a callsign, e.g. "SWA123 cleared to land runway 27".' };
   const phrase = words.join(' ');
   for (const intent of INTENTS) {
     if (intent.patterns.some((p) => p.test(phrase))) {
-      return { ok: true, command: { callsign, kind: intent.kind, runway: findRunway(words) } };
+      const command: Command = { callsign, kind: intent.kind, runway: findRunway(words) };
+      const twy = findHoldShortTaxiway(words, game);
+      if (twy && (command.kind === 'taxi' || command.kind === 'continueTaxi')) command.taxiway = twy;
+      if (twy && command.kind === 'holdPosition') {
+        command.kind = 'holdShortOf';
+        command.taxiway = twy;
+      }
+      if (command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind') {
+        const traffic = findCallsigns(words.slice(seqAt), game).find((h) => h.callsign !== callsign);
+        if (traffic) command.traffic = traffic.callsign;
+      }
+      // "Cross runway 22 without delay" / "expedite crossing runway 22" (FAA 3-7-2 ¶10, ICAO 1.4.9 c).
+      if ((command.kind === 'cross' || command.kind === 'expedite') && /\bcross/.test(phrase) && /\bexpedite\b|\bwithout delay\b/.test(phrase)) {
+        const ac = game.byCallsign(callsign);
+        if (ac && ac.crossCleared.size > 0) command.kind = 'expedite';
+        else {
+          command.kind = 'cross';
+          command.expedite = true;
+        }
+      }
+      if (command.runway === undefined) delete command.runway;
+      return { ok: true, command };
     }
   }
-  return { ok: false, error: `Didn't understand the instruction for ${callsign}. Try "cleared to land", "taxi", "cross runway", "line up and wait", "cleared for takeoff", "go around" or "hold position".` };
+  return { ok: false, error: `Didn't understand the instruction for ${callsign}. Try "cleared to land", "taxi", "cross runway", "line up and wait", "cleared for takeoff", "go around", "hold position", "hold short of B3", "follow (callsign)" or "expedite".` };
 }

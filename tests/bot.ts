@@ -28,6 +28,15 @@ export function botTick(g: Game): void {
     const closed = g.runwayClosed(ac.runwayId);
     if (closed && ac.phase === 'final' && !ac.landingCleared && ac.finalDist < 3000 && cmds.includes('goAround')) g.issue({ callsign: cs, kind: 'goAround' });
     if (!closed && cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
+    // Head-on on a taxiway (taxi.ts): tell this one to give way (ICAO) / pass behind (FAA). If it
+    // cannot (already on the taxiway), the other aircraft gets the instruction on its own turn.
+    if (ac.phase === 'taxi' && ac.headOn != null) {
+      const traffic = g.aircraft.find((o) => o.id === ac.headOn);
+      const seq = cmds.find((k) => k === 'giveWay' || k === 'behind');
+      const done = !!seq && !!traffic && g.issue({ callsign: cs, kind: seq, traffic: traffic.callsign }).ok;
+      if (!done && traffic?.phase !== 'taxi') g.issue({ callsign: cs, kind: g.icao ? 'taxi' : 'continueTaxi' });
+      continue;
+    }
     if (cmds.includes('taxi')) g.issue({ callsign: cs, kind: 'taxi' });
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
       if (!g.runwayClosed(ac.waitingCross) && !runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
