@@ -288,6 +288,8 @@ const LINEUP_SPEED = 6;
 const EXIT_SPEED = 13;
 /** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
 const MAX_EXIT_BRAKE = 1.5;
+/** A taxiing departure this close to its holding point (metres of route) may be cleared for take-off. */
+const TAKEOFF_APPROACHING = 600;
 const HANDOFF_DIST = 9500;
 const SEP_H = 1300; // separation minima (tower environment, simplified)
 const SEP_V = 150;
@@ -544,7 +546,11 @@ export class Game {
         if (!ac.emergency && this.exitOptions(ac).some((e) => e.valid)) res.push('exitVia');
         break;
       case 'landing':
-        if (!ac.expediteVacate && !ac.flags.has('disabledStop')) res.push('expedite');
+        if (!ac.flags.has('disabledStop')) {
+          // Once down and slowing, an exit can still be given (FAA 3-10-9 a, ICAO 1.4.20 e "take next left").
+          if (this.exitOptions(ac).some((e) => e.valid && e.reachable)) res.push('exitVia');
+          if (!ac.expediteVacate) res.push('expedite');
+        }
         break;
       case 'holding':
         if (ac.waitReason === 'holdingPoint') {
@@ -559,6 +565,7 @@ export class Game {
         if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
         if (!ac.heldByAtc) res.push('holdPosition');
         res.push(...this.taxi.available(ac));
+        if (this.takeoffWhileTaxiing(ac) === true) res.push('clearTakeoff');
         break;
       case 'lineup':
       case 'lined':
@@ -641,6 +648,12 @@ export class Game {
       return { ok: false, message: 'No conditional line-up in the US (7110.65 3-9-4 ¶1). Give "line up and wait" once the runway is free, with a traffic advisory.' };
     }
     if (!this.available(ac).includes(cmd.kind)) {
+      if (cmd.kind === 'clearTakeoff' && ac.phase === 'taxi' && ac.kind === 'departure' && !ac.takeoffCleared) {
+        const why = this.takeoffWhileTaxiing(ac);
+        this.atc(ac, this.phraseFor(ac, cmd.kind));
+        this.pilot(ac, `${ac.spoken}, say again, we are still taxiing${typeof why === 'string' && why.startsWith('runway') ? ` and have ${why.replace(/ \(.*\)$/, '')}` : ''}.`, 'warn');
+        return { ok: false, message: `${ac.callsign}: ${why}.` };
+      }
       if (cmd.kind === 'lineUpBehind' && ac.phase === 'holding' && ac.waitReason === 'holdingPoint' && !ac.lineUpBehind) {
         return { ok: false, message: 'No traffic will pass in front: no condition is needed. A plain "line up and wait" is fine (Doc 4444 7.6.3.1.3.2).' };
       }
@@ -1972,6 +1985,22 @@ export class Game {
   }
 
   /** The next runway this aircraft will need a crossing clearance for. */
+  /**
+   * Can a taxiing departure be cleared for take-off now? True, or why not.
+   * FAA 7110.65 3-9-10 ¶4: every runway on the taxi route must be crossed first. ICAO Doc 4444 7.9.3:
+   * a take-off clearance may be issued before the aircraft enters the runway; the sim takes "approaching"
+   * as the last TAKEOFF_APPROACHING metres to the holding point, so the clearance fits what is on the
+   * runway when the aircraft gets there.
+   */
+  takeoffWhileTaxiing(ac: Aircraft): true | string {
+    if (ac.kind !== 'departure' || ac.phase !== 'taxi' || ac.takeoffCleared) return 'not a departure taxiing to the runway';
+    if (ac.route[ac.route.length - 1] !== ac.runway.holdingPoint) return 'not taxiing to its departure runway';
+    const left = routeCrossings(this.airport, ac.route.slice(ac.seg));
+    if (left.length) return `runway ${this.activeName.get(left[0])} still to cross first (7110.65 3-9-10 ¶4)`;
+    if (this.routeRemaining(ac) > TAKEOFF_APPROACHING) return 'still too far from the runway: clear it for take-off once it is approaching the holding point';
+    return true;
+  }
+
   nextCrossing(ac: Aircraft): string | null {
     if (ac.phase !== 'taxi') return null;
     const s = this.nextStopIndex(ac);
@@ -2064,6 +2093,11 @@ export class Game {
       this.pilot(ac, `${ac.spoken}, on the gate at ${node.stand}. Thanks for the help!`, 'good');
       this.completeFlight(ac);
     } else {
+      if (ac.takeoffCleared) {
+        // Cleared for take-off on the way: straight on to the runway, no "ready" call.
+        this.startLineup(ac, true);
+        return;
+      }
       ac.phase = 'holding';
       ac.waitReason = 'holdingPoint';
       ac.waitTime = 0;
@@ -2689,8 +2723,12 @@ export class Game {
     const idx = r.ends[0] === ac.runway ? 0 : 1;
     const valid = new Set((this.validExits.get(`${r.id}|${ac.runway.name}`) ?? []).map((e) => `${e.runwayNode}|${e.hold}`));
     const dir = dirFromHeading(ac.runway.heading);
-    const v = ac.phase === 'final' ? ac.speed : ac.type.vApp;
-    const stop = (decel: number) => (v * v - EXIT_SPEED * EXIT_SPEED) / (2 * decel);
+    const rolling = ac.phase === 'landing';
+    const v = ac.phase === 'final' || rolling ? ac.speed : ac.type.vApp;
+    const stop = (decel: number) => Math.max(0, v * v - EXIT_SPEED * EXIT_SPEED) / (2 * decel);
+    // On final the roll starts at the touchdown point; during the roll, from where the aircraft is now.
+    const here = rolling ? this.alongFrom(ac.runway, ac.pos) : TOUCHDOWN;
+    const turning = rolling && ac.seg >= ac.route.length - 2;
     const decel = this.decelFor(ac);
     const counts = { left: 0, right: 0 };
     const seen = new Set<string>();
@@ -2700,7 +2738,7 @@ export class Game {
       const h = this.airport.nodes.get(e.hold)!.pos;
       const along = runwayCoords(r, p).along;
       const a = idx === 0 ? along : r.length - along;
-      if (a < TOUCHDOWN) continue;
+      if (a < here + (rolling ? 30 : 0) || turning) continue;
       const name = this.edgeName(e.runwayNode, e.hold);
       if (name === 'the hold line' || seen.has(name)) continue;
       seen.add(name);
@@ -2713,8 +2751,8 @@ export class Game {
         ordinal: counts[side],
         along: a,
         valid: valid.has(`${e.runwayNode}|${e.hold}`),
-        reachable: a >= TOUCHDOWN + stop(decel * MAX_EXIT_BRAKE),
-        firm: a < TOUCHDOWN + stop(decel),
+        reachable: a >= here + stop(decel * MAX_EXIT_BRAKE),
+        firm: a < here + stop(decel),
       });
     }
     return res;
@@ -2802,6 +2840,19 @@ export class Game {
     return '';
   }
 
+  /** During the roll: swap the exit at the end of the landing route for the assigned one. */
+  private rerouteToExit(ac: Aircraft, name: string): void {
+    const r = runwayById(this.airport, ac.runwayId);
+    const exits = this.validExits.get(`${r.id}|${ac.runway.name}`) ?? [];
+    const e = exits.find((x) => this.edgeName(x.runwayNode, x.hold) === name);
+    if (!e) return;
+    const order = r.ends[0] === ac.runway ? [...r.nodes] : [...r.nodes].reverse();
+    const idx = order.indexOf(e.runwayNode);
+    // The route so far is the runway in landing order, so the prefix and ac.seg stay valid.
+    if (idx <= ac.seg) return;
+    ac.route = [...order.slice(0, idx + 1), e.hold];
+  }
+
   /** "Turn left B3": check the exit, then the pilot reads it back (or says unable). Returns an error text. */
   private assignExit(ac: Aircraft, cmd: Command): string | null {
     const name = (cmd.taxiway ?? this.suggestedExit(ac) ?? '').toUpperCase();
@@ -2817,6 +2868,7 @@ export class Game {
     if (!o.reachable) return unable('too close to the threshold to make it', `${name} comes too early for a ${ac.type.icao} to slow down for (FAA 3-10-9: pilots may decline; "if able" lets them).`);
     ac.assignedExit = o.name;
     if (cmd.expedite) ac.expediteVacate = true;
+    if (ac.phase === 'landing') this.rerouteToExit(ac, o.name);
     const what = this.icao ? `${['First', 'Second', 'Third', 'Fourth', 'Fifth'][o.ordinal - 1] ?? 'Next'} ${o.side}` : `${o.side === 'left' ? 'Left' : 'Right'} ${o.name}`;
     this.pilot(ac, `${what}${cmd.expedite ? (this.icao ? ', expediting' : ', without delay') : ''}, ${ac.spoken}.`);
     return null;

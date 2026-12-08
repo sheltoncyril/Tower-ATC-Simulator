@@ -8,6 +8,31 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Tower instructions
+- "Continue" (FAA 7110.65 3-10-1 a) / "continue approach" (ICAO Doc 4444 12.3.4.15 d) for an arrival
+  whose landing clearance must wait, with the number and traffic ahead ("number 2, following a
+  Southwest Boeing 737, 2 mile final"). The pilot stops asking for landing clearance, but still goes
+  around without one.
+- Runway exits: "turn left B7" / "if able, turn left B5" (FAA 3-10-9 a) and "take second right"
+  (ICAO / SERA 1.4.20 e), typed or from the exit buttons in the aircraft menu (R = the exit closest to
+  the gate). An exit too close for the aircraft to slow down for gets "unable". Without an
+  instruction the pilot still picks the first exit it can make.
+- Exits can also be given during the landing roll, to an exit still ahead that the aircraft can slow
+  down for.
+- Take-off clearance while still taxiing: once a departure is within 600 m of its holding point and
+  has no runway left to cross (FAA 3-9-10 ¶4; ICAO Doc 4444 7.9.3 lets it be given before the aircraft
+  enters the runway), it can be cleared and goes straight onto the runway. Further out, the pilot asks
+  you to say again and the reason is shown.
+- "Expedite vacating" (ICAO 1.4.20 c) / "exit the runway without delay" (FAA 3-7-2 ¶10) during the
+  landing roll: a faster turn-off.
+
+### Map
+- Deselecting an aircraft (Esc or a click on empty map) glides the view back to the airport when it
+  had wandered off. A "Back to airport" button appears whenever the airport is out of view; the Home
+  key does the same.
+- Arrivals on final are listed as callsign buttons on the map's left edge (distance and a clearance
+  dot), so a far-out arrival is one click away.
+
 ## [0.1.0] - 2026-12-08
 
 First tagged release.

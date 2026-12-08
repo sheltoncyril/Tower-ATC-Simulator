@@ -138,6 +138,23 @@ describe('runway exits (FAA 3-10-9 a, ICAO 1.4.20 c, e)', () => {
     expect(time(true)).toBeLessThan(time(false));
   });
 
+  it('during the landing roll an exit can still be given: the pilot takes it if it can slow down in time', () => {
+    const g = quietGame('san-day');
+    const a = g.spawnArrival({ dist: 2000, force: true })!;
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    runUntil(g, () => a.phase === 'landing' && a.speed < 40, 120);
+    const opts = g.exitOptions(a).filter((e) => e.valid && e.reachable);
+    expect(g.available(a)).toContain('exitVia');
+    const last = opts.at(-1)!;
+    expect(g.issue({ callsign: a.callsign, kind: 'exitVia', taxiway: last.name }).ok).toBe(true);
+    expect(exitTaken(g, a)).toBe(last.name);
+    // Exits already behind it are not offered.
+    const b = g.spawnArrival({ dist: 2000, force: true })!;
+    g.issue({ callsign: b.callsign, kind: 'clearLand' });
+    runUntil(g, () => b.phase === 'landing' && g.alongFrom(b.runway, b.pos) > 1200, 120);
+    expect(g.exitOptions(b).every((e) => e.along > 1200)).toBe(true);
+  });
+
   it('in multiplayer, expedite vacating is Tower\'s job', () => {
     const g = quietGame('lgw-summer');
     const a = g.spawnArrival({ dist: 1000, force: true })!;
