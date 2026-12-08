@@ -91,6 +91,10 @@ export interface Aircraft {
   lastCall: number;
   /** When the aircraft stopped in line up and wait. */
   linedAt?: number;
+  /** Last time the pilot read back an instruction (the controller can correct it for a while). */
+  readbackAt?: number;
+  /** An incorrect readback the controller has not corrected yet. */
+  readbackError?: ReadbackError | null;
   flags: Set<string>;
 }
 
@@ -146,7 +150,8 @@ export type CommandKind =
   | 'cross'
   | 'lineUp'
   | 'clearTakeoff'
-  | 'cancelTakeoff';
+  | 'cancelTakeoff'
+  | 'correctReadback';
 
 export interface Command {
   callsign: string;
@@ -170,6 +175,7 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   lineUp: 'Line up and wait',
   clearTakeoff: 'Cleared for takeoff',
   cancelTakeoff: 'Cancel takeoff / stop',
+  correctReadback: 'Negative (correct the readback)',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -182,6 +188,7 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   lineUp: 'U',
   clearTakeoff: 'K',
   cancelTakeoff: 'S',
+  correctReadback: 'N',
 };
 
 // ---------------------------------------------------------------------------
@@ -220,6 +227,8 @@ export const PENALTY = {
   clearedOccupied: -40,
   /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
   luawTooLong: -60,
+  /** A wrong readback the controller did not catch. */
+  missedReadback: -120,
   /** LVP: departure ahead of an arrival inside 2 NM disturbs the ILS signal. */
   ilsSensitive: -75,
   occupiedGoAround: -200,
@@ -234,7 +243,25 @@ export const REWARD = {
   flight: 100,
   emergency: 150,
   goodGoAround: 25,
+  /** Caught and corrected a wrong readback. */
+  hearback: 30,
 };
+
+/** Seconds the controller has to correct a readback. */
+const READBACK_WINDOW = 20;
+
+/**
+ * Pilots sometimes read back an instruction wrongly; catching it ("hearback") is a core tower
+ * skill. Uncorrected hold-short readback errors are a classic cause of runway incursions.
+ */
+export interface ReadbackError {
+  kind: 'holdShort' | 'runway';
+  /** Runway the pilot should have read back (active name). */
+  correct: string;
+  /** Runway id for hold-short errors. */
+  runwayId?: string;
+  at: number;
+}
 
 /** A heavy or super lifting off, remembered for departure wake intervals. */
 export interface Liftoff {
@@ -367,6 +394,8 @@ export class Game {
   /** Commands that make sense for an aircraft right now. */
   available(ac: Aircraft): CommandKind[] {
     const res: CommandKind[] = [];
+    // "Negative ..." is possible for a while after any readback, so the button gives nothing away.
+    if (ac.readbackAt !== undefined && this.t - ac.readbackAt < READBACK_WINDOW && ac.phase !== 'parked') res.push('correctReadback');
     switch (ac.phase) {
       case 'final':
         if (!ac.landingCleared) res.push('clearLand');
@@ -430,10 +459,16 @@ export class Game {
       return { ok: false, message: `${ac.callsign} won't take off into the storm cell on the departure path.` };
     }
     switch (cmd.kind) {
-      case 'clearLand':
+      case 'clearLand': {
         ac.landingCleared = true;
-        this.pilot(ac, `Cleared to land runway ${ac.runway.name}, ${ac.spoken}.`);
+        const wrong = this.maybeReadbackError(ac) ? this.otherRunwayName(ac.runway.name) : null;
+        if (wrong) ac.readbackError = { kind: 'runway', correct: ac.runway.name, at: this.t };
+        this.readback(ac, `Cleared to land runway ${wrong ?? ac.runway.name}, ${ac.spoken}.`);
         this.checkLandingClearance(ac);
+        break;
+      }
+      case 'correctReadback':
+        this.correctReadback(ac);
         break;
       case 'goAround': {
         const justified = this.goAroundJustified(ac);
@@ -753,6 +788,7 @@ export class Game {
   // -------------------------------------------------------------------------
 
   private updateAircraft(ac: Aircraft, dt: number): void {
+    this.checkReadbackDeadline(ac);
     const groundWait =
       (ac.phase === 'holding' || ac.phase === 'lined' || (ac.phase === 'taxi' && ac.speed < 0.5)) && ac.phase !== ('parked' as Phase);
     if (groundWait) {
@@ -1026,6 +1062,54 @@ export class Game {
   }
 
   /** Ground aircraft (other than `self`) inside the runway strip. */
+  private readbackErrorChance(): number {
+    const L = this.level;
+    if (L.readbackErrorChance !== undefined) return L.readbackErrorChance;
+    if (L.tutorial) return 0;
+    return { Tutorial: 0, Easy: 0.03, Medium: 0.05, Hard: 0.07, Expert: 0.08 }[L.difficulty];
+  }
+
+  private maybeReadbackError(ac: Aircraft): boolean {
+    return !ac.emergency && !ac.readbackError && this.rng.chance(this.readbackErrorChance());
+  }
+
+  /** A plausible wrong runway: the parallel / other runway in use, or the opposite end. */
+  private otherRunwayName(name: string): string | null {
+    const candidates = [this.arrEnd.name, this.depEnd.name].filter((n) => n !== name);
+    if (candidates.length) return candidates[0];
+    const r = this.airport.runways.find((x) => x.ends.some((e) => e.name === name));
+    const opp = r?.ends.find((e) => e.name !== name);
+    return opp?.name ?? null;
+  }
+
+  /** A pilot readback; opens the window in which the controller can say "negative". */
+  private readback(ac: Aircraft, text: string): void {
+    this.pilot(ac, text);
+    ac.readbackAt = this.t;
+  }
+
+  private correctReadback(ac: Aircraft): void {
+    const err = ac.readbackError;
+    if (!err) {
+      this.pilot(ac, `${ac.spoken}, that's what we have, ${this.statusText(ac).toLowerCase()}.`);
+      return;
+    }
+    ac.readbackError = null;
+    ac.readbackAt = undefined;
+    if (err.kind === 'holdShort') this.pilot(ac, `Hold short of runway ${err.correct}, ${ac.spoken}, sorry about that.`);
+    else this.pilot(ac, `Runway ${err.correct}, cleared to land, ${ac.spoken}, correction.`);
+    this.reward(ac, REWARD.hearback, 'Good hearback: wrong readback corrected');
+  }
+
+  /** A wrong landing-runway readback that is still uncorrected when the window closes costs points. */
+  private checkReadbackDeadline(ac: Aircraft): void {
+    const err = ac.readbackError;
+    if (!err || err.kind !== 'runway' || this.t - err.at < READBACK_WINDOW) return;
+    ac.readbackError = null;
+    this.pilot(ac, `${ac.spoken}, confirm we're cleared to land runway ${err.correct}? We have the wrong runway set up.`, 'warn');
+    this.penalize(ac, PENALTY.missedReadback, `${ac.callsign} read back the wrong runway and it was not corrected`);
+  }
+
   /** Procedural checks on a landing clearance that was just issued. */
   private checkLandingClearance(ac: Aircraft): void {
     const blocker = this.runwayBlocker(ac.runwayId, ac);
@@ -1181,6 +1265,14 @@ export class Game {
     } else {
       atEnd = this.moveAlongRoute(ac, ac.speed * dt);
     }
+    // An uncorrected hold-short readback error: the pilot believes the route includes the crossing.
+    const err = ac.readbackError;
+    if (err?.kind === 'holdShort' && stop.runway === err.runwayId && this.distToNode(ac, stop.idx) < 120) {
+      ac.readbackError = null;
+      ac.crossCleared.add(err.runwayId!);
+      this.pilot(ac, `${ac.spoken}, crossing runway ${err.correct}.`, 'bad');
+      this.penalize(ac, PENALTY.missedReadback, `${ac.callsign} crossed runway ${err.correct} without clearance: its readback left out the hold short and was not corrected`);
+    }
     // Holding short of a runway that needs clearance.
     if (stop.runway && ac.seg === stop.idx && ac.speed === 0) {
       if (ac.waitingCross !== stop.runway) {
@@ -1268,7 +1360,14 @@ export class Game {
         : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${hs}`;
     const atcPhrase = `${ac.spoken}, ${clearance}.`;
     this.atc(ac, atcPhrase);
-    this.pilot(ac, `${clearance.charAt(0).toUpperCase()}${clearance.slice(1)}, ${ac.spoken}.`);
+    // The classic hearback trap: the pilot reads back the route but drops the hold short.
+    let rb = clearance;
+    const firstCrossing = routeCrossings(ap, route)[0];
+    if (hs && firstCrossing && this.maybeReadbackError(ac)) {
+      rb = clearance.replace(hs, '');
+      ac.readbackError = { kind: 'holdShort', correct: crossings[0] ?? '', runwayId: firstCrossing, at: this.t };
+    }
+    this.readback(ac, `${rb.charAt(0).toUpperCase()}${rb.slice(1)}, ${ac.spoken}.`);
     return atcPhrase;
   }
 
@@ -1711,6 +1810,12 @@ export class Game {
         return `${cs}, runway ${rw}, ${wind}, cleared for takeoff.`;
       case 'cancelTakeoff':
         return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, stop immediately.` : `${cs}, hold position, cancel takeoff clearance.`;
+      case 'correctReadback': {
+        const err = ac.readbackError;
+        if (err?.kind === 'holdShort') return `${cs}, negative, hold short of runway ${err.correct}.`;
+        if (err?.kind === 'runway') return `${cs}, negative, runway ${err.correct}, cleared to land.`;
+        return `${cs}, verify readback.`;
+      }
     }
   }
 

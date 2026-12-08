@@ -9,8 +9,8 @@ import type { Aircraft, CommandKind, Game } from './game';
  */
 export type Role = 'solo' | 'tower' | 'ground';
 
-const TOWER: readonly CommandKind[] = ['clearLand', 'goAround', 'cross', 'lineUp', 'clearTakeoff', 'cancelTakeoff'];
-const GROUND: readonly CommandKind[] = ['taxi', 'holdPosition', 'continueTaxi'];
+const TOWER: readonly CommandKind[] = ['clearLand', 'goAround', 'cross', 'lineUp', 'clearTakeoff', 'cancelTakeoff', 'correctReadback'];
+const GROUND: readonly CommandKind[] = ['taxi', 'holdPosition', 'continueTaxi', 'correctReadback'];
 
 export const ROLE_NAMES: Record<Role, string> = { solo: 'Tower and Ground', tower: 'Tower', ground: 'Ground' };
 

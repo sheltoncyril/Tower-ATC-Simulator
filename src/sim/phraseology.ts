@@ -52,6 +52,7 @@ function isDigitish(w: string | undefined): boolean {
 export type ParseResult = { ok: true; command: Command } | { ok: false; error: string };
 
 const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
+  { kind: 'correctReadback', patterns: [/\bnegative\b/, /\bverify (?:your )?readback\b/, /\bread ?back\b/] },
   { kind: 'cancelTakeoff', patterns: [/cancel (?:your )?take[ -]?off/, /stop immediately/, /abort/, /reject/] },
   { kind: 'clearTakeoff', patterns: [/clear(?:ed)? (?:for )?take[ -]?off/, /take ?off clear/] },
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
