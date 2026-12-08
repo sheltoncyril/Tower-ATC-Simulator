@@ -854,6 +854,142 @@ export function buildLFPG(): Airport {
   return b.build({ center: [200, 50], radius: 2100 });
 }
 
+// ---------------------------------------------------------------------------
+// Shared layout for airports with two widely spaced parallel runways and the terminals
+// between them: land on the "upper" runway (y = 0 in the design frame), depart from the
+// "lower" one. Arrivals exit to a one-way parallel, join an eastbound apron lane and park;
+// departures leave the lane on a cross-field taxiway to the far end of the lower runway.
+// ---------------------------------------------------------------------------
+interface ParallelPairSpec {
+  /** Upper (landing) runway: id, names [west end, east end] and x extent. */
+  upper: { id: string; names: [string, string]; from: number; to: number; width?: number };
+  /** Lower (departure) runway, `spacing` metres south of the upper one. */
+  lower: { id: string; names: [string, string]; from: number; to: number; width?: number };
+  spacing: number;
+  /** Rapid / standard exits off the upper runway, by x position and name (arrivals land westbound). */
+  exits: [number, string][];
+  /** Name of the arrivals parallel, apron lane and cross-field taxiway. */
+  names: { parallel: string; lane: string; cross: string; entry: string };
+  gates: string[];
+  gateLabel: string;
+  terminals: { label: string; from: number; to: number }[];
+  tower: [number, number];
+  view: { center: [number, number]; radius: number };
+}
+
+function buildParallelPair(b: AirportBuilder, spec: ParallelPairSpec): Airport {
+  const { upper: U, lower: L, spacing } = spec;
+  const S = -spacing;
+  const [uw, ue] = U.names;
+  const [lw, le] = L.names;
+  b.runway(U.id, [U.from, 0], [U.to, 0], U.names, {
+    width: U.width ?? 60,
+    holding: [`H${uw}`, `H${ue}`],
+    nodes: spec.exits.map(([x, name]) => ({ id: `E_${name}`, at: U.to - x })),
+  });
+  b.runway(L.id, [L.from, S], [L.to, S], L.names, { width: L.width ?? 60, holding: [`H${lw}`, `H${le}`], nodes: [] });
+  b.runwayNodes();
+  const P = -190;
+  const P_W = `${spec.names.parallel}_W`;
+  b.node(P_W, U.from, P);
+  const parallel: string[] = [];
+  for (const [x, name] of spec.exits) {
+    b.hold(`HX_${name}`, x, -80, U.id);
+    b.node(`P_${name}`, x, P);
+    b.taxi(name, [`E_${name}`, `HX_${name}`, `P_${name}`]);
+    parallel.push(`P_${name}`);
+  }
+  const endName = `${spec.names.parallel}1`;
+  b.hold(`HX_${endName}`, U.from, -80, U.id);
+  b.taxi(endName, [`${U.id}:${uw}`, `HX_${endName}`, P_W]);
+  b.hold(`H${ue}`, U.to, -80, U.id);
+  b.taxi('_end', [`${U.id}:${ue}`, `H${ue}`]);
+  b.taxi(spec.names.parallel, [...parallel, P_W], true);
+  // Apron lane, eastbound along the terminals.
+  const ly = -420;
+  const lx: number[] = [];
+  const laneEnd = Math.min(U.to, L.to) - 600;
+  for (let x = U.from; x <= laneEnd; x += 400) lx.push(x);
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi(spec.names.lane, [P_W, 'L0'], true);
+  b.taxi(spec.names.lane, lx.map((_, i) => `L${i}`), true);
+  // Cross-field taxiway east of the terminals down to the lower runway's far end.
+  const cx = Math.max(U.to, L.to) + 300;
+  b.node('X_N', cx, ly).node('X_S', cx, S + 190).node('X_E', L.to, S + 190);
+  b.taxi(spec.names.cross, [`L${lx.length - 1}`, 'X_N', 'X_S', 'X_E'], true);
+  b.hold(`H${le}`, L.to, S + 80, L.id);
+  b.taxi(spec.names.entry, ['X_E', `H${le}`, `${L.id}:${le}`]);
+  b.hold(`H${lw}`, L.from, S + 80, L.id).hold(`H${uw}`, U.from, -80, U.id);
+  b.taxi('_end', [`${L.id}:${lw}`, `H${lw}`]);
+  spec.gates.forEach((g, i) => {
+    const li = 1 + Math.floor((i * (lx.length - 2)) / spec.gates.length);
+    const x = lx[li] + (i % 2 === 0 ? -90 : 90);
+    b.stand(`G${g}`, x, ly - 110, `${spec.gateLabel} ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  b.poly('apron', [[U.from - 100, ly + 70], [lx[lx.length - 1] + 150, ly + 70], [lx[lx.length - 1] + 150, ly - 170], [U.from - 100, ly - 170]]);
+  for (const t of spec.terminals) {
+    b.poly('terminal', [[t.from, ly - 170], [t.to, ly - 170], [t.to, ly - 340], [t.from, ly - 340]], t.label);
+  }
+  b.setTower(...spec.tower);
+  return b.build(spec.view);
+}
+
+// ---------------------------------------------------------------------------
+// EDDM - Munich: two 4000 m parallels 2300 m apart and staggered by ~1.5 km, Terminals 1
+// and 2 between them. West flow, segregated: land 26R (north), depart 26L (south).
+// Exit and taxiway names approximate the real B (north) / lane / cross-field layout.
+// ---------------------------------------------------------------------------
+export function buildEDDM(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'EDDM', name: 'Munich', city: 'Munich, Germany', elevationFt: 1487, region: 'ICAO' },
+    -8,
+  );
+  return buildParallelPair(b, {
+    upper: { id: '08L/26R', names: ['08L', '26R'], from: -2600, to: 1400 },
+    lower: { id: '08R/26L', names: ['08R', '26L'], from: -1100, to: 2900 },
+    spacing: 2300,
+    exits: [[700, 'B6'], [0, 'B5'], [-700, 'B4'], [-1400, 'B3']],
+    names: { parallel: 'B', lane: 'T', cross: 'Z', entry: 'S1' },
+    gates: ['G21', 'G27', 'G33', 'G39', 'H32', 'H38', 'H44', 'H50', 'K02', 'K08', 'K12', 'K16'],
+    gateLabel: 'Stand',
+    terminals: [
+      { label: 'Terminal 1', from: -2400, to: -900 },
+      { label: 'Terminal 2', from: -600, to: 600 },
+    ],
+    tower: [-300, -1300],
+    view: { center: [300, -1150], radius: 3100 },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// WSSS - Singapore Changi: parallels 02L/20R (4000 m) and 02C/20C (4000 m) ~1.6 km apart
+// with Terminals 1-3 between them. Southerly flow: land 20R, depart 20C. (The third
+// runway, 02R/20L, is the old military runway further east and is not simulated.)
+// ---------------------------------------------------------------------------
+export function buildWSSS(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'WSSS', name: 'Singapore Changi', city: 'Singapore', elevationFt: 22, region: 'ICAO' },
+    -70,
+  );
+  return buildParallelPair(b, {
+    upper: { id: '02L/20R', names: ['02L', '20R'], from: -2000, to: 2000 },
+    lower: { id: '02C/20C', names: ['02C', '20C'], from: -2000, to: 2000 },
+    spacing: 1640,
+    exits: [[600, 'W6'], [0, 'W5'], [-600, 'W4'], [-1200, 'W3']],
+    names: { parallel: 'WA', lane: 'NC', cross: 'EP', entry: 'E1' },
+    gates: ['A13', 'A19', 'B4', 'B8', 'C19', 'C23', 'D36', 'D42', 'E5', 'E11', 'F42', 'F50'],
+    gateLabel: 'Gate',
+    terminals: [
+      { label: 'Terminal 3', from: -1900, to: -900 },
+      { label: 'Terminal 1', from: -700, to: 200 },
+      { label: 'Terminal 2', from: 400, to: 1300 },
+    ],
+    tower: [-100, -1200],
+    view: { center: [200, -820], radius: 2400 },
+  });
+}
+
 export const AIRPORTS: Record<string, () => Airport> = {
   KSAN: buildKSAN,
   KLGA: buildKLGA,
@@ -865,4 +1001,6 @@ export const AIRPORTS: Record<string, () => Airport> = {
   EGKK: buildEGKK,
   EDDF: buildEDDF,
   LFPG: buildLFPG,
+  EDDM: buildEDDM,
+  WSSS: buildWSSS,
 };

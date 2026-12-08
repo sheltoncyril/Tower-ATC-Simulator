@@ -24,6 +24,8 @@ shift.
 | Startbahn West | EDDF Frankfurt | Hard | Departures from 18 climb through the 25C missed approach |
 | Westerly operations | EGLL Heathrow | Hard | Terminal 4 crossings of the departure runway |
 | Morning bank | VOBL Bengaluru | Medium | Widely spaced parallels, long taxi routes, a medical emergency |
+| Westerly afternoon | EDDM Munich | Medium | Independent parallels, high volume, departure engine failure |
+| Monsoon squalls | WSSS Singapore Changi | Hard | Gusts, wet runway, windshear, medical and engine emergencies |
 | Midnight bank | OMDB Dubai | Hard | Mostly heavies, departures cross 30L right by its threshold |
 | Sandstorm | OMDB Dubai | Expert | Low visibility, gusts, fuel emergency, engine failure, rejected takeoff |
 
