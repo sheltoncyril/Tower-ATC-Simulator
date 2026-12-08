@@ -51,6 +51,21 @@ Like real pilots, the simulated ones occasionally read an instruction back wrong
 Press **N** (or say "negative") within 20 seconds to correct it. A missed hold-short readback means
 the pilot will cross the runway without clearance.
 
+## Voice control
+
+Press the mic button (or **V**) and speak like a controller: "Speedbird two four one, runway two
+seven right, cleared to land". The transcript goes through the same parser as typed commands.
+
+- **Browser speech recognition** works out of the box in Chrome and Edge. Audio is processed by the
+  browser vendor's service.
+- **Local Whisper server** keeps audio on your own computer. Run
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server, e.g.
+  `whisper-server -m models/ggml-base.en.bin` (listens on `http://127.0.0.1:8080`, endpoint
+  `/inference`), then choose *Local Whisper server* in the menu settings. Any OpenAI-compatible
+  `/v1/audio/transcriptions` server also works. Press the mic once to start recording and again to
+  send. The game sends the callsigns on frequency, the runways and the taxiway names as Whisper's
+  prompt, which makes ATC transcripts much more accurate.
+
 ## Weather
 
 Each shift has live weather. The wind drifts and gusts, fronts and fog come and go on a script, and

@@ -28,15 +28,34 @@ export class Tower3DView {
   private lookAt = new THREE.Vector3();
   private airportGroup = new THREE.Group();
 
+  private hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3a5a3a, 1.1);
+  private sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  private skyKey = '';
+
+  /** Sky colour and light for the local time and visibility: day, dusk/dawn, night. */
+  private applySky(game: Game): void {
+    const hour = (game.clock / 3600) % 24;
+    const vis = game.wx.state.visibilityM;
+    const night = hour < 5.5 || hour >= 20;
+    const twilight = !night && (hour < 7 || hour >= 18.5);
+    const key = `${night}|${twilight}|${vis < 8000}`;
+    if (key === this.skyKey) return;
+    this.skyKey = key;
+    const sky = night ? 0x0b1626 : twilight ? 0x6a7fa0 : vis < 8000 ? 0xa9b4bd : 0x8ec5ff;
+    this.scene.background = new THREE.Color(sky);
+    if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color = new THREE.Color(sky);
+    this.hemi.intensity = night ? 0.35 : twilight ? 0.8 : 1.1;
+    this.sun.intensity = night ? 0.15 : twilight ? 0.7 : 1.4;
+  }
+
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     container.appendChild(this.renderer.domElement);
     this.camera = new THREE.PerspectiveCamera(45, 16 / 9, 5, 60000);
-    this.scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x3a5a3a, 1.1));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(-2000, 4000, 1500);
-    this.scene.add(sun);
+    this.scene.add(this.hemi);
+    this.sun.position.set(-2000, 4000, 1500);
+    this.scene.add(this.sun);
     this.scene.add(this.airportGroup);
     this.resize();
   }
@@ -68,6 +87,7 @@ export class Tower3DView {
     const sky = vis < 8000 ? 0xa9b4bd : 0x8ec5ff;
     this.scene.background = new THREE.Color(sky);
     this.scene.fog = new THREE.Fog(sky, Math.min(2000, vis * 0.25), Math.max(400, vis * 1.1));
+    this.skyKey = '';
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000), new THREE.MeshLambertMaterial({ color: 0x4f6b3c }));
     ground.rotation.x = -Math.PI / 2;
@@ -188,6 +208,7 @@ export class Tower3DView {
 
   update(game: Game, selected: string | null, colorFor: (ac: Aircraft) => string): void {
     if (this.airportId !== game.airport.icao) this.buildAirport(game);
+    this.applySky(game);
     // Live visibility: fog closes in with the weather.
     const vis = game.wx.state.visibilityM;
     if (this.scene.fog instanceof THREE.Fog) {

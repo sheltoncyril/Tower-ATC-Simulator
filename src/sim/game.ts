@@ -137,9 +137,13 @@ export interface ScoreEvent {
   t: number;
   points: number;
   reason: string;
+  /** Which rule a penalty was for (see PENALTY), used by the debrief. */
+  rule?: PenaltyRule;
   callsign?: string;
   pos?: Vec;
 }
+
+export type PenaltyRule = keyof typeof PENALTY;
 
 export type CommandKind =
   | 'clearLand'
@@ -474,9 +478,9 @@ export class Game {
         const justified = this.goAroundJustified(ac);
         this.pilot(ac, `Going around, ${ac.spoken}.`);
         this.startGoAround(ac, null);
-        if (ac.emergency) this.penalize(ac, PENALTY.emergencyGoAround, 'Sent an emergency aircraft around');
+        if (ac.emergency) this.penalize(ac, 'emergencyGoAround', 'Sent an emergency aircraft around');
         else if (justified) this.reward(ac, REWARD.goodGoAround, 'Good call: go-around for traffic');
-        else this.penalize(ac, PENALTY.unnecessaryGoAround, 'Unnecessary go-around');
+        else this.penalize(ac, 'unnecessaryGoAround', 'Unnecessary go-around');
         break;
       }
       case 'taxi': {
@@ -799,7 +803,7 @@ export class Game {
       this.score += PENALTY.emergencyDelayPerSec * dt;
       ac.medicalPenalty = (ac.medicalPenalty ?? 0) + PENALTY.emergencyDelayPerSec * dt;
       if (ac.medicalPenalty <= -25) {
-        this.scoreEvents.push({ t: this.t, points: Math.round(ac.medicalPenalty), reason: 'Medical emergency kept waiting', callsign: ac.callsign, pos: { ...ac.pos } });
+        this.scoreEvents.push({ t: this.t, points: Math.round(ac.medicalPenalty), reason: 'Medical emergency kept waiting', rule: 'emergencyDelayPerSec', callsign: ac.callsign, pos: { ...ac.pos } });
         ac.medicalPenalty = 0;
       }
     }
@@ -863,7 +867,7 @@ export class Game {
     const limit = this.icao ? CLEARANCE_LIMIT_ICAO : CLEARANCE_LIMIT_FAA;
     if (!ac.landingCleared && before > limit && d <= limit) {
       this.pilot(ac, `${ac.spoken}, no landing clearance, going around.`, 'bad');
-      this.penalize(ac, PENALTY.noClearance, 'No landing clearance: pilot went around');
+      this.penalize(ac, 'noClearance', 'No landing clearance: pilot went around');
       this.startGoAround(ac, 'noclearance');
       return;
     }
@@ -871,7 +875,7 @@ export class Game {
       const blocker = this.runwayBlocker(ac.runwayId, ac);
       if (blocker) {
         this.pilot(ac, `${ac.spoken}, going around, traffic on the runway!`, 'bad');
-        this.penalize(ac, PENALTY.occupiedGoAround, `Runway not clear at the threshold (${blocker.callsign})`);
+        this.penalize(ac, 'occupiedGoAround', `Runway not clear at the threshold (${blocker.callsign})`);
         this.startGoAround(ac, 'occupied');
         return;
       }
@@ -1107,7 +1111,7 @@ export class Game {
     if (err?.kind !== 'runway' || this.t - err.at < READBACK_WINDOW) return;
     ac.readbackError = null;
     this.pilot(ac, `${ac.spoken}, confirm we're cleared to land runway ${err.correct}? We have the wrong runway set up.`, 'warn');
-    this.penalize(ac, PENALTY.missedReadback, `${ac.callsign} read back the wrong runway and it was not corrected`);
+    this.penalize(ac, 'missedReadback', `${ac.callsign} read back the wrong runway and it was not corrected`);
   }
 
   /** Procedural checks on a landing clearance that was just issued. */
@@ -1116,9 +1120,9 @@ export class Game {
     if (!blocker || this.isAirborne(blocker)) return;
     const lined = blocker.phase === 'lined' || blocker.phase === 'lineup';
     if (!this.icao && lined && blocker.runwayId === ac.runwayId) {
-      this.penalize(ac, PENALTY.clearedWithLuaw, `Cleared to land with ${blocker.callsign} in line up and wait (FAA: no anticipated separation with LUAW)`);
+      this.penalize(ac, 'clearedWithLuaw', `Cleared to land with ${blocker.callsign} in line up and wait (FAA: no anticipated separation with LUAW)`);
     } else if (this.icao && blocker.phase !== 'takeoff') {
-      this.penalize(ac, PENALTY.clearedOccupied, `Cleared to land with ${blocker.callsign} on the runway (ICAO: clear to land only once the runway is free)`);
+      this.penalize(ac, 'clearedOccupied', `Cleared to land with ${blocker.callsign} on the runway (ICAO: clear to land only once the runway is free)`);
     }
   }
 
@@ -1130,7 +1134,7 @@ export class Game {
     if (!arrival) return;
     ac.flags.add('luawWarned');
     this.pilot(ac, `${ac.spoken}, we've been in position for a while, traffic on final, confirm we are still number one?`, 'warn');
-    this.penalize(ac, PENALTY.luawTooLong, `${ac.callsign} left in line up and wait over 90 s with ${arrival.callsign} on final`);
+    this.penalize(ac, 'luawTooLong', `${ac.callsign} left in line up and wait over 90 s with ${arrival.callsign} on final`);
   }
 
   runwayBlocker(runwayId: string, self?: Aircraft): Aircraft | null {
@@ -1271,7 +1275,7 @@ export class Game {
       ac.readbackError = null;
       ac.crossCleared.add(err.runwayId!);
       this.pilot(ac, `${ac.spoken}, crossing runway ${err.correct}.`, 'bad');
-      this.penalize(ac, PENALTY.missedReadback, `${ac.callsign} crossed runway ${err.correct} without clearance: its readback left out the hold short and was not corrected`);
+      this.penalize(ac, 'missedReadback', `${ac.callsign} crossed runway ${err.correct} without clearance: its readback left out the hold short and was not corrected`);
     }
     // Holding short of a runway that needs clearance.
     if (stop.runway && ac.seg === stop.idx && ac.speed === 0) {
@@ -1573,7 +1577,7 @@ export class Game {
     }
     if (this.wx.lvp) {
       const arrival = this.aircraft.find((o) => o.phase === 'final' && o.runwayId === ac.runwayId && o.finalDist < 2 * 1852);
-      if (arrival) this.penalize(ac, PENALTY.ilsSensitive, `LVP: ${ac.callsign} departed with ${arrival.callsign} inside 2 NM (ILS sensitive area)`);
+      if (arrival) this.penalize(ac, 'ilsSensitive', `LVP: ${ac.callsign} departed with ${arrival.callsign} inside 2 NM (ILS sensitive area)`);
     }
     const r = runwayById(this.airport, ac.runwayId);
     const order = r.ends[0] === ac.runway ? [...r.nodes] : [...r.nodes].reverse();
@@ -1585,7 +1589,7 @@ export class Game {
     const w = this.wakeWait(ac);
     if (w.behind && w.seconds > 0) {
       const mins = w.required / 60;
-      this.penalize(ac, PENALTY.wake, `Wake turbulence: rolled ${Math.round(this.t - w.behind.t)} s behind ${w.behind.callsign} (${w.behind.type}), ${mins} min required`);
+      this.penalize(ac, 'wake', `Wake turbulence: rolled ${Math.round(this.t - w.behind.t)} s behind ${w.behind.callsign} (${w.behind.type}), ${mins} min required`);
     }
   }
 
@@ -1667,7 +1671,7 @@ export class Game {
             if (!this.sepPairs.has(key) || this.t - this.sepPairs.get(key)! > 60) {
               this.sepPairs.set(key, this.t);
               this.stats.separationLosses++;
-              this.penalize(a, PENALTY.separation, `Loss of separation: ${a.callsign} / ${b.callsign}`);
+              this.penalize(a, 'separation', `Loss of separation: ${a.callsign} / ${b.callsign}`);
             }
           }
         } else if (!airA && !airB && h < COLLISION_DIST) {
@@ -1708,9 +1712,10 @@ export class Game {
     if (ac.emergency) this.reward(ac, REWARD.emergency, 'Emergency handled safely');
   }
 
-  private penalize(ac: Aircraft | null, points: number, reason: string): void {
+  private penalize(ac: Aircraft | null, rule: PenaltyRule, reason: string): void {
+    const points = PENALTY[rule];
     this.score += points;
-    this.scoreEvents.push({ t: this.t, points, reason, callsign: ac?.callsign, pos: ac ? { ...ac.pos } : undefined });
+    this.scoreEvents.push({ t: this.t, points, reason, rule, callsign: ac?.callsign, pos: ac ? { ...ac.pos } : undefined });
     this.sys(`${points} ${reason}`, 'bad');
   }
 
