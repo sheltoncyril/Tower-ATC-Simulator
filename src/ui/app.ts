@@ -9,6 +9,7 @@ import { PeerLink } from '../net/peer';
 import type { NetMsg } from '../net/protocol';
 import { debrief } from '../sim/debrief';
 import { parseCommand } from '../sim/phraseology';
+import { type SaveData, isSave, makeSave, restoreSave } from '../sim/save';
 import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
 import { Canvas2DRenderer, shortStatus } from './renderer';
@@ -27,6 +28,27 @@ const BEST_KEY = 'tower-atc-best';
 interface Best {
   score: number;
   stars: number;
+}
+
+const SAVE_KEY = 'tower-atc-save';
+/** The build a save must come from: another build may simulate differently and could not replay it. */
+const SAVE_BUILD = versionLabel(true);
+
+function loadSave(): SaveData | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
+    return isSave(s) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearSave(): void {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 function loadBest(): Record<string, Best> {
@@ -139,6 +161,12 @@ export class App {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    // Save the shift when the tab is hidden or closed, not only every few seconds.
+    const flush = () => this.autosave(true);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush();
+    });
     const saved = localStorage.getItem('tower-atc-settings');
     if (saved) {
       try {
@@ -184,6 +212,7 @@ export class App {
   }
 
   showMenu(): void {
+    this.autosave(true);
     this.net?.link.close();
     this.net = null;
     this.role = 'solo';
@@ -211,6 +240,7 @@ export class App {
             <h1>Work the tower at real airports.</h1>
             <p>Clear aircraft to land and take off, taxi them safely and handle emergencies. One serious incident ends your shift.</p>
           </div>
+          <div class="resume-slot"></div>
           <div class="section-head"><h2>Choose your shift</h2><span>${LEVELS.length} shifts</span></div>
           <div class="levels"></div>
         </main>
@@ -221,7 +251,7 @@ export class App {
               <ul>
                 <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
                 <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>.</li>
-                <li><span class="legend arr"></span><b>Arrivals</b> need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear an arrival to land only once the runway is free.</li>
+                <li><span class="legend arr"></span><b>Arrivals</b> need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear the next arrival only once the one ahead has crossed the threshold, and send it around if the runway won't be clear in time.</li>
                 <li><span class="legend dep"></span><b>Departures</b> need taxi, then line up and wait / cleared for takeoff.</li>
                 <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
                 <li><span class="legend em"></span><b>Emergencies</b> (MAYDAY / PAN) need priority: keep the runway clear for them.</li>
@@ -256,6 +286,8 @@ export class App {
                 <option value="whisper" ${this.voice.engine === 'whisper' ? 'selected' : ''}>Local Whisper server (private, offline)</option>
               </select></label>
               <label class="field whisper-url ${this.voice.engine === 'whisper' ? '' : 'hidden'}">Whisper endpoint <input id="opt-whisper" type="url" value="${esc(this.voice.url)}" spellcheck="false"></label>
+              <p class="storage-note">Settings, best scores and a shift in progress are kept in this browser only.</p>
+              <button class="btn sm" type="button" id="opt-reset">Reset progress</button>
             </div>
           </section>
           <section class="panel mp">
@@ -318,8 +350,73 @@ export class App {
       this.voice.url = (e.target as HTMLInputElement).value.trim();
       this.saveSettings();
     };
+    this.renderResume(menu);
+    const reset = menu.querySelector('#opt-reset') as HTMLButtonElement;
+    reset.onclick = () => {
+      // Two presses: nothing to undo this with.
+      if (reset.dataset.armed !== '1') {
+        reset.dataset.armed = '1';
+        reset.textContent = 'Press again to erase best scores and the saved shift';
+        return;
+      }
+      try {
+        localStorage.removeItem(BEST_KEY);
+      } catch {
+        /* storage unavailable */
+      }
+      clearSave();
+      this.showMenu();
+    };
     (menu.querySelector('[data-mp=host]') as HTMLElement).onclick = () => this.showHostDialog();
     (menu.querySelector('[data-mp=join]') as HTMLElement).onclick = () => this.showJoinDialog();
+  }
+
+  /** "Continue your shift" card at the top of the menu when a shift was left unfinished. */
+  private renderResume(menu: HTMLElement): void {
+    const slot = menu.querySelector('.resume-slot') as HTMLElement;
+    const save = loadSave();
+    const level = save && LEVELS.find((l) => l.id === save.levelId);
+    if (!save || !level) return;
+    const ap = AIRPORTS[level.airport]();
+    const stale = save.build !== SAVE_BUILD;
+    const mins = Math.floor(save.t / 60);
+    slot.innerHTML = `
+      <section class="resume panel" aria-label="Shift in progress">
+        <div class="rs-text">
+          <h2>${stale ? 'Unfinished shift from an older version' : 'Continue your shift'}</h2>
+          <p><b>${level.airport}</b> ${esc(level.title)} · ${esc(ap.name)} · ${mins} min in · ${save.completed}/${level.goal} flights · score ${Math.round(save.score)}</p>
+          ${stale ? '<p class="rs-note">The game has been updated since, so this shift cannot be picked up where you left it.</p>' : ''}
+        </div>
+        <div class="rs-btns">
+          ${stale ? '' : '<button class="btn primary" type="button" data-rs="continue">Continue</button>'}
+          <button class="btn" type="button" data-rs="restart">Start over</button>
+          <button class="btn ghost" type="button" data-rs="discard">Discard</button>
+        </div>
+      </section>`;
+    const cont = slot.querySelector('[data-rs=continue]') as HTMLButtonElement | null;
+    if (cont) cont.onclick = () => this.start(level, save);
+    (slot.querySelector('[data-rs=restart]') as HTMLElement).onclick = () => this.start(level);
+    (slot.querySelector('[data-rs=discard]') as HTMLElement).onclick = () => {
+      clearSave();
+      slot.innerHTML = '';
+    };
+  }
+
+  private lastSave = 0;
+
+  /** Keep the shift in progress (solo only) so it can be continued after a reload or a closed tab. */
+  private autosave(force = false): void {
+    const g = this.game;
+    if (!g || this.net || this.replay || g.level.tutorial) return;
+    if (g.over || g.won) return clearSave();
+    const now = performance.now();
+    if (!force && now - this.lastSave < 5000) return;
+    this.lastSave = now;
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(makeSave(g, SAVE_BUILD)));
+    } catch {
+      /* storage full or unavailable: the shift just won't be resumable */
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -486,12 +583,21 @@ export class App {
   // Game screen
   // ---------------------------------------------------------------------------
 
-  start(level: LevelDef): void {
+  start(level: LevelDef, resume?: SaveData): void {
     this.stopAudio();
     this.tower3d?.dispose();
     this.tower3d = null;
-    this.game = new Game(level, level.seed + Math.floor(Math.random() * 100000));
-    if (level.tutorial) this.game.startTutorial(tutorialSteps());
+    let restored: { game: Game; ok: boolean } | null = null;
+    if (resume && !this.net) restored = restoreSave(level, resume);
+    if (restored) {
+      this.game = restored.game;
+    } else {
+      this.game = new Game(level, level.seed + Math.floor(Math.random() * 100000));
+      if (level.tutorial) this.game.startTutorial(tutorialSteps());
+      if (!this.net) clearSave();
+    }
+    // Fixed 1/60 s steps: smooth on screen, and a shift can be rebuilt exactly from its save.
+    this.game.stepDt = 1 / 60;
     if (this.net) {
       const net = this.net;
       net.sentLog = 0;
@@ -501,7 +607,8 @@ export class App {
       this.role = 'solo';
     }
     this.selected = null;
-    this.speedIdx = 1;
+    // A continued shift starts paused, so nothing happens before you have looked around.
+    this.speedIdx = restored ? 0 : 1;
     this.logCount = 0;
     this.stripSig = '';
     this.endShown = false;
@@ -509,6 +616,13 @@ export class App {
     this.rec = new ReplayRecorder(0.5, 120);
     this.replay = null;
     this.buildGameDom();
+    if (restored) {
+      this.feedback(
+        restored.ok ? 'Shift continued where you left it. Paused: press Space to go on.' : 'Shift continued, but it did not rebuild exactly as saved. Paused: press Space to go on.',
+        restored.ok ? 'info' : 'bad',
+      );
+    }
+    this.lastSave = performance.now();
     this.lastFrame = performance.now();
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -1214,6 +1328,7 @@ export class App {
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
     this.renderer.cam.step(dtReal);
+    this.autosave();
     this.updateInbound();
     this.dom.home.classList.toggle('hidden', !this.awayFromAirport());
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });

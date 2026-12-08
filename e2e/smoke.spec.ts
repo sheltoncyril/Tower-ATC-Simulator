@@ -148,3 +148,36 @@ test('after panning away, "Back to airport", Home and Esc glide back to the airp
   await page.keyboard.press('Escape');
   await expect(pill).toBeHidden();
 });
+
+test('a shift in progress survives a reload: Continue picks it up, Discard and Reset progress remove it', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  await page.keyboard.press('4');
+  await expect(page.locator('.strip.arrival')).toHaveCount(1, { timeout: 30_000 });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('l');
+  const before = await page.evaluate(() => {
+    const g = (window as any).__atc.game;
+    return { t: g.t, inputs: g.inputs.length };
+  });
+  await page.locator('[data-act="menu"]').click();
+  await page.reload();
+  await expect(page.locator('.resume')).toBeVisible();
+  await page.locator('[data-rs="continue"]').click();
+  const after = await page.evaluate(() => {
+    const g = (window as any).__atc.game;
+    return { t: g.t, inputs: g.inputs.length, cleared: g.aircraft.some((a: any) => a.landingCleared) };
+  });
+  expect(after.inputs).toBe(before.inputs);
+  expect(after.t).toBeGreaterThanOrEqual(before.t);
+  expect(after.cleared).toBe(true);
+  await expect(page.locator('.feedback')).toContainText('continued where you left it');
+  await page.locator('[data-act="menu"]').click();
+  await page.locator('[data-rs="discard"]').click();
+  await expect(page.locator('.resume')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.resume')).toHaveCount(0);
+  await page.locator('#opt-reset').click();
+  await page.locator('#opt-reset').click();
+  expect(await page.evaluate(() => localStorage.getItem('tower-atc-best'))).toBeNull();
+});

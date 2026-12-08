@@ -452,7 +452,7 @@ export class Game {
   private validExits = new Map<string, { runwayNode: string; hold: string }[]>();
   private usedCallsigns = new Set<string>();
 
-  constructor(readonly level: LevelDef, seed = level.seed) {
+  constructor(readonly level: LevelDef, readonly seed = level.seed) {
     this.airport = AIRPORTS[level.airport]();
     this.rng = new Rng(seed);
     // Rare radio events draw from their own stream so they never reshuffle the traffic.
@@ -507,17 +507,29 @@ export class Game {
   }
 
   /** Advance the simulation by `seconds` using fixed steps. */
+  /**
+   * Fixed step used by advance(). Equal steps make a shift reproducible from its seed and the
+   * instructions given (see save.ts); the browser uses 1/60 s so motion stays smooth.
+   */
+  stepDt = SIM_DT;
+  private acc = 0;
+  /** Steps simulated so far. */
+  stepCount = 0;
+  /** Every instruction issued, with the step it was issued at: with the seed, enough to rebuild the shift. */
+  readonly inputs: { n: number; cmd: Command; role: Role }[] = [];
+
   advance(seconds: number): void {
-    let left = seconds;
-    while (left > 1e-9 && !this.over && !this.won) {
-      const dt = Math.min(SIM_DT, left);
-      this.step(dt);
-      left -= dt;
+    this.acc += seconds;
+    while (this.acc >= this.stepDt - 1e-9 && !this.over && !this.won) {
+      this.step(this.stepDt);
+      this.acc -= this.stepDt;
     }
+    if (this.over || this.won) this.acc = 0;
   }
 
   step(dt: number): void {
     if (this.over || this.won) return;
+    this.stepCount++;
     this.t += dt;
     if (this.wx.update(dt)) this.onAtisChange();
     this.spawnLogic();
@@ -601,6 +613,7 @@ export class Game {
 
   issue(cmd: Command, role: Role = 'solo'): CommandResult {
     if (this.over || this.won) return { ok: false, message: 'The shift has ended.' };
+    this.inputs.push({ n: this.stepCount, cmd: { ...cmd }, role });
     const ac = this.byCallsign(cmd.callsign);
     if (!ac) return { ok: false, message: `No aircraft ${cmd.callsign} on frequency.` };
     cmd = this.taxi.normalize(ac, cmd);

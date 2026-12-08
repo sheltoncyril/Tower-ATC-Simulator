@@ -87,3 +87,14 @@
 .menu-foot { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); justify-content: space-between; align-items: baseline; }
 .menu-foot .version { color: var(--text-3); font-family: var(--font-data); text-decoration: none; }
 .menu-foot .version:hover, .menu-foot .version:focus-visible { color: var(--text-2); text-decoration: underline; }
+
+/* A shift left unfinished: continue it, start it over or throw it away. */
+.resume { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; padding: var(--s-3) var(--s-4); margin-bottom: var(--s-5); border-left: 3px solid var(--ok); }
+.resume .rs-text { flex: 1 1 280px; min-width: 0; }
+.resume h2 { font-size: var(--fs-md); font-weight: 650; }
+.resume p { margin-top: 2px; font-size: var(--fs-sm); color: var(--text-2); }
+.resume p b { font-family: var(--font-data); color: var(--text-1); }
+.resume .rs-note { color: var(--warn); }
+.resume .rs-btns { display: flex; gap: var(--s-2); }
+.settings .storage-note { margin-top: var(--s-2); font-size: var(--fs-xs); color: var(--text-3); }
+.settings #opt-reset { margin-top: var(--s-2); align-self: flex-start; }

@@ -26,6 +26,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - "Expedite vacating" (ICAO 1.4.20 c) / "exit the runway without delay" (FAA 3-7-2 ¶10) during the
   landing roll: a faster turn-off.
 
+### Saving
+- A shift in progress is saved in the browser every few seconds and when the tab is hidden or closed.
+  The menu then offers Continue (it starts paused), Start over or Discard. A save from an older
+  version of the game cannot be continued and says so. Settings has "Reset progress" (best scores and
+  the saved shift; press twice).
+- The simulation now runs in fixed 1/60 s steps, so a shift is rebuilt exactly from its seed and the
+  instructions given.
+- Faster taxi conflict checks (about 2x at LaGuardia).
+
 ### Go-arounds
 - In low visibility a crew can only see traffic on the runway as far as the visibility. If the runway
   is not clear and you don't send the arrival around, it lands and the shift ends with a runway
