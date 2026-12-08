@@ -40,6 +40,10 @@ export interface LevelDef {
   tutorial?: boolean;
   /** Chance a pilot reads an instruction back wrongly (default by difficulty). */
   readbackErrorChance?: number;
+  /** Chance per routine instruction that it is blocked by another transmission (default by difficulty). */
+  blockedChance?: number;
+  /** Chance per shift that two similar callsigns share the frequency (default by difficulty). */
+  similarCallsignChance?: number;
   /** Star thresholds as a fraction of the maximum score. */
   seed: number;
 }
