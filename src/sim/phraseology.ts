@@ -57,10 +57,13 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
   { kind: 'goAround', patterns: [/go ?around/, /missed approach/] },
   { kind: 'lineUp', patterns: [/line ?up/, /position and hold/, /lineup/] },
+  { kind: 'continueTaxi', patterns: [/continue taxi/, /resume taxi/] },
+  // A full taxi clearance may also mention a crossing ("taxi via B, cross runway 25R"): treat as taxi.
+  { kind: 'taxi', patterns: [/^(?:\S+ )?(?:\S+ )?taxi\b/, /\btaxi (?:to|via|runway)\b/, /proceed to (?:the )?gate/] },
   { kind: 'cross', patterns: [/cross/] },
-  { kind: 'holdPosition', patterns: [/hold (?:your )?position/, /^hold$/, /\bstop\b/] },
-  { kind: 'continueTaxi', patterns: [/continue/, /resume taxi/] },
-  { kind: 'taxi', patterns: [/taxi/, /proceed to (?:the )?gate/] },
+  { kind: 'holdPosition', patterns: [/hold (?:your )?position/, /hold short/, /^hold$/, /\bstop\b/] },
+  { kind: 'continueTaxi', patterns: [/continue/] },
+  { kind: 'taxi', patterns: [/taxi/] },
 ];
 
 /** Find which aircraft the transmission is addressed to. */
@@ -78,8 +81,8 @@ function findCallsign(words: string[], game: Game): { callsign: string; used: nu
       if (re.test(joined)) return { callsign: ac.callsign, used: c.split(' ').length };
     }
   }
-  // Partial: flight number only, when unique.
-  const nums = words.filter((w) => /^\d{1,4}$/.test(w));
+  // Partial: flight number only, when unique and among the first words (never a runway number).
+  const nums = words.slice(0, 2).filter((w, i) => /^\d{1,4}$/.test(w) && words[i - 1] !== 'runway');
   for (const n of nums) {
     const hits = game.aircraft.filter((a) => a.callsign.replace(/^[A-Z]+/, '') === n);
     if (hits.length === 1) return { callsign: hits[0].callsign, used: 1 };

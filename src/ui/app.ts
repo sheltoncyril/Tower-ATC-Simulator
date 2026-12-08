@@ -96,8 +96,16 @@ export class App {
   // Menu
   // ---------------------------------------------------------------------------
 
+  private stopAudio(): void {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    this.speech.stop();
+  }
+
   showMenu(): void {
     cancelAnimationFrame(this.raf);
+    this.stopAudio();
+    window.onresize = null;
+    this.renderer = null;
     this.tower3d?.dispose();
     this.tower3d = null;
     this.game = null;
@@ -183,6 +191,7 @@ export class App {
   // ---------------------------------------------------------------------------
 
   start(level: LevelDef): void {
+    this.stopAudio();
     this.tower3d?.dispose();
     this.tower3d = null;
     this.game = new Game(level, level.seed + Math.floor(Math.random() * 100000));
@@ -372,9 +381,12 @@ export class App {
 
   private tower3d: { update(g: Game, sel: string | null, c: (a: Aircraft) => string): void; resize(): void; dispose(): void } | null = null;
 
+  private tower3dLoading = false;
+
   private async toggleTower3D(): Promise<void> {
     const box = this.root.querySelector('.tower3d') as HTMLElement;
     const btn = this.root.querySelector('[data-act=tower3d]') as HTMLElement;
+    if (this.tower3dLoading) return;
     if (this.tower3d) {
       this.tower3d.dispose();
       this.tower3d = null;
@@ -382,7 +394,10 @@ export class App {
       btn.classList.remove('on');
       return;
     }
-    const { Tower3DView } = await import('./tower3d');
+    this.tower3dLoading = true;
+    const game = this.game;
+    const { Tower3DView } = await import('./tower3d').finally(() => (this.tower3dLoading = false));
+    if (this.game !== game || !box.isConnected || this.tower3d) return;
     if (!Tower3DView.supported()) {
       this.feedback('3D view needs WebGL, which this browser does not support.', 'bad');
       return;
@@ -412,6 +427,11 @@ export class App {
 
   private onKey(e: KeyboardEvent): void {
     if (!this.game) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!this.dom.overlay.classList.contains('hidden')) {
+      if (e.key === 'Escape' && !this.endShown) this.dom.overlay.classList.add('hidden');
+      return;
+    }
     const typing = document.activeElement === this.dom.input;
     if (e.key === 'Escape') {
       if (typing) this.dom.input.blur();

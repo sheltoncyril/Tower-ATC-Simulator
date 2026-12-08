@@ -52,13 +52,17 @@ export class Tower3DView {
   }
 
   dispose(): void {
+    disposeObject(this.scene);
+    this.meshes.clear();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 
   private buildAirport(game: Game): void {
     const ap = game.airport;
     this.airportId = ap.icao;
+    for (const c of [...this.airportGroup.children]) disposeObject(c);
     this.airportGroup.clear();
     const w = game.level.weather;
     const sky = w.visibilitySm < 5 ? 0xa9b4bd : 0x8ec5ff;
@@ -191,6 +195,7 @@ export class Tower3DView {
       let m = this.meshes.get(ac.id);
       if (m && m.key !== color) {
         this.scene.remove(m.group);
+        disposeObject(m.group);
         this.meshes.delete(ac.id);
         m = undefined;
       }
@@ -207,6 +212,7 @@ export class Tower3DView {
     for (const [id, m] of this.meshes) {
       if (!seen.has(id)) {
         this.scene.remove(m.group);
+        disposeObject(m.group);
         this.meshes.delete(id);
       }
     }
@@ -234,6 +240,19 @@ export class Tower3DView {
       return false;
     }
   }
+}
+
+/** Free GPU resources held by an object tree. */
+function disposeObject(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose();
+    const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const mat of mats) {
+      (mat as THREE.MeshBasicMaterial).map?.dispose();
+      mat.dispose();
+    }
+  });
 }
 
 export type { Airport };
