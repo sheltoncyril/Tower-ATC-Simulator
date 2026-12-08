@@ -1,4 +1,4 @@
-import { Vec, add, dirFromHeading, dist, dot, headingOf, rotateHdg, scale, sub } from './geom';
+import { type Vec, add, dirFromHeading, dist, dot, headingOf, rotateHdg, scale, sub } from './geom';
 
 /** A point on the ground movement graph. */
 export interface GNode {

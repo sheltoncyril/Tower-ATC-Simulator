@@ -1,4 +1,4 @@
-import { Aircraft, Game } from '../src/sim/game';
+import type { Aircraft, Game } from '../src/sim/game';
 
 /**
  * A simple, conservative controller used to check that every level can be completed safely.

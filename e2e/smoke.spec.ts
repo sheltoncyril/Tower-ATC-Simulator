@@ -1,0 +1,72 @@
+import { expect, type Page, test } from '@playwright/test';
+
+/** Fails the test on any uncaught page error or console error. */
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  return errors;
+}
+
+test('menu lists every shift', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  const cards = page.locator('.level-card');
+  await expect(cards.first()).toBeVisible();
+  const ids = await page.locator('.level-card .icao').allTextContents();
+  expect(ids.length).toBeGreaterThanOrEqual(15);
+  for (const icao of ['KSAN', 'KLGA', 'KLAX', 'EGLL', 'OMDB']) expect(ids).toContain(icao);
+  expect(errors).toEqual([]);
+});
+
+test('every shift loads and runs without errors', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  const count = await page.locator('.level-card').count();
+  for (let i = 0; i < count; i++) {
+    await page.locator('.level-card').nth(i).click();
+    await expect(page.locator('canvas')).toBeVisible();
+    // Run at 8x for a moment so traffic appears and the renderer draws real aircraft.
+    await page.locator('[data-speed="4"]').click();
+    // The tutorial starts with its guide box; every other shift spawns traffic quickly.
+    const ready = i === 0 ? page.locator('.tutorial') : page.locator('.strip').first();
+    await expect(ready).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(500);
+    await page.locator('[data-act="menu"]').first().click();
+    await expect(page.locator('.level-card').first()).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('a typed landing clearance gets a readback', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.locator('.level-card', { hasText: 'sunny afternoon' }).first().click();
+  const strip = page.locator('.strip.arrival').first();
+  await expect(strip).toBeVisible({ timeout: 15_000 });
+  const callsign = await page.evaluate(() => {
+    const app = (window as any).__atc;
+    return app.game.aircraft.find((a: any) => a.kind === 'arrival').callsign as string;
+  });
+  const input = page.locator('form.tx input');
+  await input.fill(`${callsign} runway 27 cleared to land`);
+  await input.press('Enter');
+  await expect(page.locator('.log')).toContainText(/cleared to land/i);
+  const cleared = await page.evaluate(
+    (cs) => (window as any).__atc.game.aircraft.find((a: any) => a.callsign === cs).landingCleared,
+    callsign,
+  );
+  expect(cleared).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('help overlay opens and closes', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  await page.locator('[data-act="help"]').click();
+  await expect(page.locator('.overlay')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.overlay')).toBeHidden();
+});

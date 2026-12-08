@@ -1,6 +1,6 @@
-import { Airport, Runway } from '../sim/airport';
-import { Aircraft, Game } from '../sim/game';
-import { FT_PER_M, KT_PER_MS, M_PER_NM, Vec, dirFromHeading, dist, headingOf, sub } from '../sim/geom';
+import type { Airport, Runway } from '../sim/airport';
+import type { Aircraft, Game } from '../sim/game';
+import { FT_PER_M, KT_PER_MS, M_PER_NM, type Vec, dirFromHeading, dist, headingOf, sub } from '../sim/geom';
 
 /**
  * What the renderer needs from the UI besides the game state. Kept small so a different
@@ -405,7 +405,7 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = color;
-    ctx.fillText(ac.callsign + (ac.emergency ? ' ' + (ac.emergency === 'medical' ? 'PAN' : 'MAYDAY') : ''), tag.x, tag.y + 10);
+    ctx.fillText(ac.callsign + (ac.emergency ? ` ${ac.emergency === 'medical' ? 'PAN' : 'MAYDAY'}` : ''), tag.x, tag.y + 10);
     ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
     ctx.fillStyle = '#d6dee6';
     let line2: string;
@@ -635,7 +635,7 @@ function centroid(pts: Vec[]): Vec {
 }
 
 function niceLength(m: number): number {
-  const p = Math.pow(10, Math.floor(Math.log10(m)));
+  const p = 10 ** Math.floor(Math.log10(m));
   for (const f of [1, 2, 5, 10]) if (f * p >= m) return f * p;
   return 10 * p;
 }

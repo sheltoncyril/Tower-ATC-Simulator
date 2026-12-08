@@ -1,13 +1,13 @@
 import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
-import { Aircraft, COMMAND_KEYS, COMMAND_LABELS, CommandKind, Game, RadioMsg } from '../sim/game';
+import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type CommandKind, Game, type RadioMsg } from '../sim/game';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
-import { LEVELS, LevelDef } from '../sim/levels';
+import { LEVELS, type LevelDef } from '../sim/levels';
 import { parseCommand } from '../sim/phraseology';
 import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
 import { Canvas2DRenderer, shortStatus } from './renderer';
-import { BrowserSpeechInput, SpeechInput } from './voice';
+import { BrowserSpeechInput, type SpeechInput } from './voice';
 
 const SPEEDS = [0, 1, 2, 4, 8];
 const BEST_KEY = 'tower-atc-best';
