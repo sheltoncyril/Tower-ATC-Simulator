@@ -234,3 +234,27 @@ test('radio box autocomplete: Tab completes the callsign, "ctl" + Enter sends th
   await expect(input).toBeFocused();
   expect(errors).toEqual([]);
 });
+
+test('keyboard: pick an exit with the arrows on final, R assigns it, and the strip and popup show it', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.locator('.level-card', { hasText: 'sunny afternoon' }).first().click();
+  await expect(page.locator('.strip.arrival').first()).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-speed="0"]').first().click();
+  const cs = await page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.kind === 'arrival').callsign as string);
+  for (let i = 0; i < 6 && (await page.evaluate(() => (window as any).__atc.selected)) !== cs; i++) await page.keyboard.press('ArrowDown');
+  const popup = page.locator('.popup');
+  await expect(popup).toBeVisible();
+  const chips = popup.locator('.pp-exits .cmd');
+  const names = await chips.allTextContents();
+  const before = (await popup.locator('.pp-exits .picked').textContent())!.replace(/R$/, '');
+  await page.keyboard.press('ArrowRight');
+  const want = names.map((n) => n.replace(/R$/, ''))[(names.findIndex((n) => n.startsWith(before)) + 1) % names.length];
+  await expect(popup.locator('.pp-exits .picked')).toHaveText(new RegExp(`^${want}`));
+  await page.keyboard.press('r');
+  await expect(page.locator('.log')).toContainText(new RegExp(`turn (left|right) ${want}`, 'i'));
+  expect(await page.evaluate((c) => (window as any).__atc.game.byCallsign(c).assignedExit, cs)).toBe(want);
+  await expect(popup.locator('.pp-exits .assigned')).toHaveText(new RegExp(`^${want}`));
+  await expect(page.locator('.strip.arrival', { hasText: cs })).toContainText(`exit ${want}`);
+  expect(errors).toEqual([]);
+});

@@ -14,6 +14,8 @@ export interface SaveData {
   seed: number;
   stepDt: number;
   steps: number;
+  /** Time left over below one step (Game.acc), so the resumed shift steps at the same moments. */
+  acc?: number;
   inputs: Game['inputs'];
   /** For the menu, and to check the rebuild. */
   t: number;
@@ -29,6 +31,7 @@ export function makeSave(g: Game, build: string, now = Date.now()): SaveData {
     seed: g.seed,
     stepDt: g.stepDt,
     steps: g.stepCount,
+    acc: g.acc,
     inputs: g.inputs.map((i) => ({ ...i, cmd: { ...i.cmd } })),
     t: g.t,
     score: g.score,
@@ -47,6 +50,7 @@ export function restoreSave(level: LevelDef, s: SaveData): { game: Game; ok: boo
     g.issue(input.cmd, input.role);
   }
   while (g.stepCount < s.steps && !g.over && !g.won) g.step(g.stepDt);
+  g.acc = s.acc ?? 0;
   const ok = g.stepCount === s.steps && g.score === s.score && g.completed === s.completed && !g.over;
   return { game: g, ok };
 }

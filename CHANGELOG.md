@@ -8,6 +8,20 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixes: runway exits and collisions
+- An arrival whose exit is blocked (an earlier arrival still waiting at its end, or a departure holding there)
+  no longer drives into it: the crew takes the next free exit and says so ("traffic on B5, we'll vacate at
+  B7"), or stops on the runway short of it ("unable to vacate, traffic on B5") and vacates once it moves.
+- Clear of the runway follows the real definitions. FAA (P/CG "CLEAR OF THE RUNWAY"): an exiting aircraft
+  is clear once all of it is beyond the runway edge and still moving. ICAO: vacated only past the
+  runway-holding position. A shift only ends for an incursion when an aircraft is physically in the way.
+- Incident reports name both aircraft, what each was doing and where ("SKW4621 (runway vacated, request
+  taxi) and DAL1886 (landing rollout) collided on taxiway B5").
+- Keyboard exit picking: the exit picked with Left / Right stays the same exit as earlier ones drop out of
+  reach (it used to be remembered by position in the list). The assigned exit shows on the strip
+  ("exit B7"), in the popup, and in the map data block ("XB7").
+- Resumed shifts keep the sub-step time, so they continue exactly like the saved one.
+
 ### Radio box autocomplete
 - The radio box suggests as you type: callsigns first (code, airline name or flight number), then the
   instructions that make sense for that aircraft right now, worded in the airport's phraseology (FAA or
