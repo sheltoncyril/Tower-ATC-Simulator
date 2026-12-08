@@ -11,7 +11,8 @@
 .end-score { display: flex; align-items: baseline; gap: var(--s-3); margin: var(--s-3) 0 var(--s-1); }
 .end-score b { font-family: var(--font-data); font-size: 40px; line-height: 1; font-weight: 700; }
 .end-score span { color: var(--text-3); font-size: var(--fs-sm); }
-.stars { display: flex; gap: 3px; margin-left: auto; align-self: center; }
+.stars { display: flex; align-items: center; gap: 3px; margin-left: auto; align-self: center; }
+.stars small { margin-right: var(--s-2); font-size: var(--fs-xs); color: var(--text-3); }
 .stars i { width: 28px; height: 6px; background: var(--warn); }
 .stars i.off { background: var(--surface-4); }
 
