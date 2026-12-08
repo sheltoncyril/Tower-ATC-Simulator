@@ -291,24 +291,28 @@ export function inRunwayStrip(r: Runway, p: Vec, margin = 0): boolean {
  * Shortest taxi route between nodes. Runway centreline edges are never used for taxiing
  * (runways can only be crossed), and U-turns are not allowed.
  * `avoidFirst` forbids the first step going to that node (e.g. back onto the runway just vacated).
+ * `via`: taxiways the route must follow, in that order (a controller's "taxi via A, B", FAA 7110.65 3-7-2 ¶1,
+ * ICAO Doc 4444 12.3.4.7 "TAXI VIA"). Short connectors between them are fine; other taxiways cost extra so the
+ * route sticks to the ones named.
  */
-export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?: string, closed?: ReadonlySet<string>): string[] | null {
-  if (from === to) return [from];
-  // Dijkstra over (node, prev) states to forbid immediate reversals.
-  type St = { node: string; prev: string | null; cost: number };
+export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?: string, closed?: ReadonlySet<string>, via: readonly string[] = []): string[] | null {
+  if (from === to && !via.length) return [from];
+  const want = via.map((v) => v.toUpperCase());
+  // Dijkstra over (node, prev, taxiways of `via` reached) states; the prev forbids immediate reversals.
+  type St = { node: string; prev: string | null; k: number; cost: number };
   const best = new Map<string, number>();
   const parent = new Map<string, string | null>();
-  const key = (n: string, p: string | null) => `${n}|${p ?? ''}`;
-  const open: St[] = [{ node: from, prev: null, cost: 0 }];
-  best.set(key(from, null), 0);
-  parent.set(key(from, null), null);
+  const key = (n: string, p: string | null, k: number) => `${n}|${p ?? ''}|${k}`;
+  const open: St[] = [{ node: from, prev: null, k: 0, cost: 0 }];
+  best.set(key(from, null, 0), 0);
+  parent.set(key(from, null, 0), null);
   while (open.length) {
     let bi = 0;
     for (let i = 1; i < open.length; i++) if (open[i].cost < open[bi].cost) bi = i;
     const cur = open.splice(bi, 1)[0];
-    const ck = key(cur.node, cur.prev);
+    const ck = key(cur.node, cur.prev, cur.k);
     if (cur.cost > (best.get(ck) ?? Infinity)) continue;
-    if (cur.node === to) {
+    if (cur.node === to && cur.k === want.length) {
       const path: string[] = [];
       let k: string | null = ck;
       while (k) {
@@ -322,15 +326,21 @@ export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?
       if (closed?.has(e.name)) continue;
       if (e.to === cur.prev) continue;
       if (cur.prev === null && avoidFirst && e.to === avoidFirst) continue;
-      // Do not route through a holding point of a runway we are not crossing into: allowed anyway.
-      const nk = key(e.to, cur.node);
+      let k = cur.k;
+      let extra = 0;
+      if (want.length) {
+        const name = e.name.toUpperCase();
+        if (k < want.length && name === want[k]) k++;
+        else if (!(k > 0 && name === want[k - 1]) && !e.name.startsWith('_') && e.length > 120) extra = 300 + e.length * 3;
+      }
+      const nk = key(e.to, cur.node, k);
       // Small penalty for runway crossings so routes prefer staying off runways.
       const crossPenalty = ap.nodes.get(e.to)!.runways.length ? 400 : 0;
-      const nc = cur.cost + e.length + crossPenalty;
+      const nc = cur.cost + e.length + crossPenalty + extra;
       if (nc < (best.get(nk) ?? Infinity)) {
         best.set(nk, nc);
         parent.set(nk, ck);
-        open.push({ node: e.to, prev: cur.node, cost: nc });
+        open.push({ node: e.to, prev: cur.node, k, cost: nc });
       }
     }
   }

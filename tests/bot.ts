@@ -42,7 +42,7 @@ export function botTick(g: Game): void {
       if (!done && traffic?.phase !== 'taxi') g.issue({ callsign: cs, kind: g.icao ? 'taxi' : 'continueTaxi' });
       continue;
     }
-    if (cmds.includes('taxi')) g.issue({ callsign: cs, kind: 'taxi' });
+    if (cmds.includes('taxi') && ac.phase !== 'taxi') g.issue({ callsign: cs, kind: 'taxi' });
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
       if (!g.runwayClosed(ac.waitingCross) && !runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
     }

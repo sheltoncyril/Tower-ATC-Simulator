@@ -258,3 +258,29 @@ test('keyboard: pick an exit with the arrows on final, R assigns it, and the str
   await expect(page.locator('.strip.arrival', { hasText: cs })).toContainText(`exit ${want}`);
   expect(errors).toEqual([]);
 });
+
+test('strip offers full length / intersection, and a taxiing departure can be moved to an intersection ahead', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.locator('.level-card', { hasText: 'sunny afternoon' }).first().click();
+  await page.locator('[data-speed="4"]').first().click();
+  await expect(page.locator('.strip.departure .pp-entry').first()).toBeVisible({ timeout: 20_000 });
+  await page.locator('[data-speed="0"]').first().click();
+  const strip = page.locator('.strip.departure', { has: page.locator('.pp-entry') }).first();
+  const cs = (await strip.locator('.s-cs').textContent())!.trim();
+  await expect(strip.locator('.pp-entry')).toBeVisible();
+  await expect(strip.locator('.pp-entry .cmd', { hasText: 'Full length' })).toBeVisible();
+  await strip.locator('.pp-entry .cmd', { hasText: 'Full length' }).click();
+  await expect(page.locator('.log')).toContainText(/runway 27, taxi via/i);
+  // Let it roll, then change to B2 from the strip.
+  await page.locator('[data-speed="1"]').first().click();
+  await expect.poll(() => page.evaluate((c) => (window as any).__atc.game.byCallsign(c).speed, cs)).toBeGreaterThan(3);
+  await page.locator('[data-speed="0"]').first().click();
+  const row = page.locator('.strip.departure', { hasText: cs });
+  await expect(row.locator('.pp-entry .cmd', { hasText: 'B2' })).toBeVisible();
+  await row.locator('.pp-entry .cmd', { hasText: 'B2' }).click();
+  await expect(page.locator('.log')).toContainText(/runway 27 at B2, taxi via/i);
+  expect(await page.evaluate((c) => (window as any).__atc.game.byCallsign(c).entry?.name, cs)).toBe('B2');
+  await expect(row).toContainText('at B2');
+  expect(errors).toEqual([]);
+});

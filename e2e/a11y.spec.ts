@@ -102,11 +102,11 @@ test('no mouse: a departure taxis from an intersection with Left/Right then T', 
   await expect(page.locator('.strip.departure')).not.toHaveCount(0, { timeout: 60_000 });
   await page.keyboard.press('0');
   // Step until the popup offers the intersection row.
-  for (let i = 0; i < 8 && !(await page.locator('.pp-entry').isVisible()); i++) await page.keyboard.press('ArrowDown');
-  await expect(page.locator('.pp-entry')).toBeVisible();
+  for (let i = 0; i < 8 && !(await page.locator('.popup .pp-entry').isVisible()); i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.popup .pp-entry')).toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.pp-entry .picked')).not.toHaveText(/Full length/);
-  const name = ((await page.locator('.pp-entry .picked').textContent()) ?? '').replace(/T$/, '');
+  await expect(page.locator('.popup .pp-entry .picked')).not.toHaveText(/Full length/);
+  const name = ((await page.locator('.popup .pp-entry .picked').textContent()) ?? '').replace(/T$/, '');
   await page.keyboard.press('t');
   await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.entry)?.entry?.name)).toBe(name);
 });
