@@ -54,6 +54,30 @@ describe('design system', () => {
     expect(hues).toEqual([]);
   });
 
+  it('every text colour meets WCAG AA contrast (4.5:1) on every surface, in both display styles', () => {
+    const lum = (hex: string) => {
+      const c = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const ratio = (a: string, b: string) => {
+      const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+      return (x + 0.05) / (y + 0.05);
+    };
+    const tokensOf = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})\b/g)].map((m) => [m[1], m[2]]));
+    const modern = tokensOf(tokens);
+    const pixel = { ...modern, ...tokensOf(read(join(STYLES, 'pixel.css'))) };
+    const fails: string[] = [];
+    for (const [name, t] of Object.entries({ modern, pixel })) {
+      for (const fg of ['--text-1', '--text-2', '--text-3', '--arr', '--dep', '--em', '--ok', '--warn', '--info']) {
+        for (const bg of ['--surface-0', '--surface-1', '--surface-2', '--surface-3']) {
+          const r = ratio(t[fg], t[bg]);
+          if (r < 4.5) fails.push(`${name}: ${fg} on ${bg} = ${r.toFixed(2)}`);
+        }
+      }
+    }
+    expect(fails).toEqual([]);
+  });
+
   it('the UI uses SVG icons, not emoji', () => {
     expect(app.match(/\p{Extended_Pictographic}/gu) ?? []).toEqual([]);
   });

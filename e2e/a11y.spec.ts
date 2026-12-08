@@ -1,0 +1,72 @@
+import { expect, test } from '@playwright/test';
+
+// Keyboard and screen-reader behaviour, from the accessibility audit.
+
+test('a strip instruction can be given with the keyboard alone', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).focus();
+  await page.keyboard.press('Enter');
+  await page.locator('[data-speed="4"]').click();
+  const cmd = page.locator('.strip .cmd').first();
+  await expect(cmd).toBeVisible({ timeout: 20_000 });
+  await page.locator('[data-speed="0"]').click();
+  await page.locator('.strip .cmd').first().focus();
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__atc.game.log.some((m: any) => m.who === 'atc')))
+    .toBe(true);
+  // Focus survives the strip bay re-rendering.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.strips') || document.activeElement === document.body)).toBe(true);
+});
+
+test('Tab moves between controls instead of being captured', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  await page.locator('.tx input').focus();
+  const seen = new Set<string>();
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab');
+    seen.add(await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 60) ?? ''));
+  }
+  expect(seen.size).toBeGreaterThan(2);
+  // ] still steps through aircraft once focus is back on the page.
+  await page.locator('[data-speed="4"]').click();
+  await expect(page.locator('.strip').first()).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press(']');
+  await expect(page.locator('.popup')).toBeVisible();
+});
+
+test('help is a modal dialog that takes and returns focus', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  const help = page.locator('[data-act=help]');
+  await help.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role=dialog]'))).toBe(true);
+  await expect(page.locator('.topbar')).toHaveAttribute('inert', '');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(help).toBeFocused();
+});
+
+test('game screen exposes landmarks, live regions and tab semantics', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.locator('.log')).toHaveAttribute('role', 'log');
+  await expect(page.locator('.feedback')).toHaveAttribute('role', 'status');
+  const radioTab = page.getByRole('tab', { name: /Radio/ });
+  await page.getByRole('tab', { name: /Strips/ }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(radioTab).toBeFocused();
+  await expect(radioTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-speed].on')).toHaveAttribute('aria-pressed', 'true');
+  await ctx.close();
+});

@@ -278,7 +278,7 @@ export class App {
         <span class="lc-meta">
           <span class="lc-rwy"><span><small>ARR</small>${lv.arrivalRunway}</span><span><small>DEP</small>${lv.departureRunway}</span></span>
           <span class="lc-tags"><span class="tag">${lv.tutorial ? 'Guided' : `${lv.goal} flights`}</span><span class="tag">${esc(lv.weather.label)}</span>${lv.emergencies?.length ? '<span class="tag em">Emergencies</span>' : ''}</span>
-          <span class="lc-best${b ? ' played' : ''}">${b ? `Best ${Math.round(b.score)} <span class="rating" aria-label="${b.stars} of 3 stars">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></span>` : 'Not flown yet'}</span>
+          <span class="lc-best${b ? ' played' : ''}">${b ? `Best ${Math.round(b.score)} <span class="rating" role="img" aria-label="${b.stars} of 3 stars">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></span>` : 'Not flown yet'}</span>
         </span>
         <span class="lc-go">${ICON.chevron}</span>`;
       card.onclick = () => this.start(lv);
@@ -320,8 +320,23 @@ export class App {
 
   private mpDialog(html: string): HTMLElement {
     this.root.querySelector('.mp-dialog')?.remove();
-    const d = el('div', 'overlay mp-dialog', `<div class="card mp-card">${html}<button class="btn ghost" data-mpx="close">Cancel</button></div>`);
+    const d = el('div', 'overlay mp-dialog', `<div class="card mp-card" role="dialog" aria-modal="true" aria-labelledby="mp-title">${html}<button class="btn ghost" data-mpx="close">Cancel</button></div>`);
+    d.querySelector('h2')?.setAttribute('id', 'mp-title');
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const behind = this.root.querySelector('.menu');
+    behind?.setAttribute('inert', '');
     this.root.appendChild(d);
+    d.querySelector<HTMLElement>('select, textarea, .btn.primary')?.focus();
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') (d.querySelector('[data-mpx=close]') as HTMLElement).click();
+    });
+    const obs = new MutationObserver(() => {
+      if (d.isConnected) return;
+      behind?.removeAttribute('inert');
+      if (opener?.isConnected) opener.focus();
+      obs.disconnect();
+    });
+    obs.observe(this.root, { childList: true });
     (d.querySelector('[data-mpx=close]') as HTMLElement).onclick = () => {
       d.remove();
       if (!this.game) {
@@ -504,29 +519,31 @@ export class App {
         <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
         <button class="btn ghost icon" data-act="help" title="Help (?)" aria-label="Help">${ICON.help}</button>
       </header>
-      <div class="main">
+      <h1 class="sr-only">${g.airport.icao} tower: ${esc(g.level.title)}</h1>
+      <main class="main">
         <div class="map">
-          <canvas></canvas>
-          <div class="popup hidden"></div>
-          <div class="tutorial hidden"></div>
+          <canvas role="img" aria-label="Airport surface map. The flight strips list the same traffic."></canvas>
+          <div class="popup hidden" role="group"></div>
+          <div class="tutorial hidden" role="status" aria-live="polite"></div>
+          <div class="sr-only announce" aria-live="polite"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
           <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Re-centre on the airport" aria-label="Re-centre on the airport">${ICON.recentre}</button></div>
         </div>
-        <aside class="strips"></aside>
-      </div>
+        <aside class="strips" id="panel-strips" role="tabpanel" aria-labelledby="tab-strips" aria-label="Flight strips"></aside>
+      </main>
       <nav class="mtabs" role="tablist" aria-label="Panels">
-        <button type="button" role="tab" data-tab="strips" class="on" aria-selected="true">Strips <span class="mt-badge" title="Flights waiting for you"></span></button>
-        <button type="button" role="tab" data-tab="radio" aria-selected="false">Radio <span class="mt-badge" title="New messages"></span></button>
+        <button type="button" role="tab" id="tab-strips" aria-controls="panel-strips" data-tab="strips" class="on" aria-selected="true">Strips <span class="mt-badge" title="Flights waiting for you"></span></button>
+        <button type="button" role="tab" id="tab-radio" aria-controls="panel-radio" data-tab="radio" aria-selected="false" tabindex="-1">Radio <span class="mt-badge" title="New messages"></span></button>
       </nav>
       <footer class="radio">
-        <div class="log" aria-live="polite"></div>
+        <div class="log" id="panel-radio" role="log" aria-label="Radio" aria-live="polite"></div>
         <form class="tx">
           <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
           <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
           <button class="btn icon mic" type="button" title="Speak an instruction (V)" aria-label="Speak an instruction">${ICON.mic}</button>
           <button class="btn primary send" type="submit" aria-label="Transmit">${ICON.send}<span class="lbl">Transmit</span></button>
-          <div class="feedback"></div>
+          <div class="feedback" role="status" aria-live="polite"></div>
         </form>
       </footer>
       <div class="overlay hidden"></div>`;
@@ -656,7 +673,12 @@ export class App {
     });
     wrap.addEventListener('click', (e) => {
       const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab]') as HTMLElement | null;
-      if (!t || t.dataset.cmd) return;
+      if (!t) return;
+      if (t.dataset.cmd) {
+        // Pointer presses already ran on pointerdown; detail 0 means Enter or Space on a focused button.
+        if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+        return;
+      }
       if (t.dataset.tab) {
         this.showTab(t.dataset.tab as 'strips' | 'radio');
       } else if (t.dataset.speed) {
@@ -682,7 +704,7 @@ export class App {
         if (this.replay?.player.done) this.replay.player.seek(this.replay.player.start);
         this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       } else if (t.dataset.act === 'close') {
-        this.dom.overlay.classList.add('hidden');
+        this.closeOverlay();
       } else if (t.dataset.act === 'next') {
         this.game?.advanceTutorial();
         // Reading steps pause the clock (see updateTutorial); carry on once the player is ready.
@@ -693,6 +715,15 @@ export class App {
       } else if (t.dataset.strip) {
         this.select(t.dataset.strip, false);
       }
+    });
+    wrap.querySelector('.mtabs')?.addEventListener('keydown', (e) => {
+      const k = (e as KeyboardEvent).key;
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const tab = k === 'ArrowLeft' || k === 'Home' ? 'strips' : 'radio';
+      this.showTab(tab);
+      wrap.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus();
     });
     const form = wrap.querySelector('form')!;
     form.addEventListener('submit', (e) => {
@@ -716,6 +747,7 @@ export class App {
       this.tower3d = null;
       box.classList.add('hidden');
       btn.classList.remove('on');
+      btn.setAttribute('aria-pressed', 'false');
       return;
     }
     this.tower3dLoading = true;
@@ -728,6 +760,7 @@ export class App {
     }
     box.classList.remove('hidden');
     btn.classList.add('on');
+    btn.setAttribute('aria-pressed', 'true');
     this.tower3d = new Tower3DView(box);
   }
 
@@ -740,6 +773,7 @@ export class App {
       const on = b.dataset.tab === tab;
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
     });
     if (tab === 'radio') {
       this.unread = 0;
@@ -780,10 +814,13 @@ export class App {
     if (!this.game) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (!this.dom.overlay.classList.contains('hidden')) {
-      if (e.key === 'Escape' && !this.endShown) this.dom.overlay.classList.add('hidden');
+      if (e.key === 'Escape' && !this.endShown) this.closeOverlay();
       return;
     }
     const typing = document.activeElement === this.dom.input;
+    // Enter and Space belong to whichever button, tab or field has focus.
+    const onControl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches('button, select, textarea, a, [role=tab]');
+    if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Escape') {
       if (typing) this.dom.input.blur();
       this.selected = null;
@@ -810,12 +847,13 @@ export class App {
       this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       return;
     }
-    if (e.key === 'Tab') {
+    // ] and [ step through aircraft. Tab stays free for moving focus between controls.
+    if (e.key === ']' || e.key === '[') {
       e.preventDefault();
       const list = this.sortedAircraft();
       if (!list.length) return;
       const i = list.findIndex((a) => a.callsign === this.selected);
-      const next = list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+      const next = list[(i + (e.key === '[' ? -1 : 1) + list.length) % list.length];
       this.select(next.callsign, true);
       return;
     }
@@ -868,6 +906,9 @@ export class App {
     const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}`;
     if (this.dom.popup.dataset.sig !== sig) {
       this.dom.popup.dataset.sig = sig;
+      this.dom.popup.setAttribute('aria-label', `Instructions for ${ac.spoken}`);
+      const announce = this.root.querySelector('.announce');
+      if (announce) announce.textContent = `${ac.spoken}, ${g.statusText(ac)}. ${cmds.length ? cmds.map((k) => `${COMMAND_KEYS[k]}: ${this.cmdLabel(ac, k)}`).join(', ') : 'No instruction needed.'}`;
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
@@ -951,10 +992,47 @@ export class App {
     this.dom.feedback.className = `feedback ${tone}`;
   }
 
+  private overlayOpener: HTMLElement | null = null;
+
+  /**
+   * Shows the overlay as a modal dialog: the game behind it becomes inert, focus moves to
+   * the dialog's main button, and closing returns focus to where it was.
+   * Call it before or after filling the overlay: the dialog is wired up once the content is in.
+   */
+  private openOverlay(): void {
+    const o = this.dom.overlay;
+    if (o.classList.contains('hidden')) this.overlayOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    o.classList.remove('hidden');
+    this.setGameInert(true);
+    queueMicrotask(() => {
+      const card = o.querySelector<HTMLElement>('.card');
+      if (!card || o.classList.contains('hidden')) return;
+      card.setAttribute('role', 'dialog');
+      card.setAttribute('aria-modal', 'true');
+      const h = card.querySelector('h2');
+      if (h) {
+        h.id ||= 'dialog-title';
+        card.setAttribute('aria-labelledby', h.id);
+      }
+      (card.querySelector<HTMLElement>('.btn.primary') ?? card.querySelector<HTMLElement>('button'))?.focus();
+    });
+  }
+
+  private closeOverlay(): void {
+    this.dom.overlay.classList.add('hidden');
+    this.setGameInert(false);
+    if (this.overlayOpener?.isConnected) this.overlayOpener.focus();
+    this.overlayOpener = null;
+  }
+
+  private setGameInert(on: boolean): void {
+    for (const sel of ['.topbar', '.main', '.mtabs', '.radio']) this.root.querySelector(sel)?.toggleAttribute('inert', on);
+  }
+
   private showHelp(): void {
     this.speedIdx = 0;
     const g = this.game!;
-    this.dom.overlay.classList.remove('hidden');
+    this.openOverlay();
     this.dom.overlay.innerHTML = `
       <div class="card help">
         <h2>Tower controller cheat sheet</h2>
@@ -965,7 +1043,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>Tab</kbd> next aircraft · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
+            <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -1059,7 +1137,12 @@ export class App {
       <span class="ro"><small>Flights</small><b>${g.completed}<i>/${g.level.tutorial ? '3' : g.level.goal}</i></b></span>
       <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? '' : ' (offline)'}</span>` : ''}`;
     if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
-    this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === this.speedIdx));
+    this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
+      const on = +b.dataset.speed! === this.speedIdx;
+      if (b.classList.contains('on') === on && b.hasAttribute('aria-pressed')) return;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
   }
 
   private sortedAircraft(): Aircraft[] {
@@ -1092,7 +1175,7 @@ export class App {
     this.stripSig = sig;
     const group = (title: string, items: typeof rows) =>
       items.length
-        ? `<h4>${title} <span>${items.length}</span></h4>` +
+        ? `<h2>${title} <span>${items.length}</span></h2>` +
           items
             .map(({ ac, cmds, needs, wait, wakeLeft, status }) => {
               const cls = ['strip', ac.kind, ac.emergency ? 'emerg' : '', needs ? 'needs' : '', this.selected === ac.callsign ? 'sel' : ''].join(' ');
@@ -1100,7 +1183,7 @@ export class App {
                 ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
                 : shortStatus(g, ac);
               return `<div class="${cls}" data-strip="${ac.callsign}">
-                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
+                <div class="s-row"><button type="button" class="s-cs" data-strip="${ac.callsign}" aria-label="${esc(ac.spoken)}, ${esc(status)}">${ac.callsign}</button><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
                 ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`).join('')}</div>` : ''}
               </div>`;
@@ -1110,10 +1193,14 @@ export class App {
     const air = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'arrival');
     const ground = rows.filter((r) => !g.isAirborne(r.ac));
     const dep = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'departure');
+    // Strips are rebuilt as HTML: keep keyboard focus on the same control across the rebuild.
+    const focused = document.activeElement instanceof HTMLElement && this.dom.strips.contains(document.activeElement) ? document.activeElement : null;
+    const refocus = focused ? (focused.dataset.cmd ? `[data-cs="${focused.dataset.cs}"][data-cmd="${focused.dataset.cmd}"]` : `button[data-strip="${focused.dataset.strip}"]`) : null;
     const waiting = rows.filter((r) => r.needs).length;
     this.setBadge('strips', waiting ? String(waiting) : '');
     this.dom.strips.innerHTML =
       group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
+    if (refocus) this.dom.strips.querySelector<HTMLElement>(refocus)?.focus();
   }
 
   private updateLog(): void {
@@ -1182,7 +1269,7 @@ export class App {
     if (g.won) this.sound.good();
     const avgDelay = g.completed ? Math.round(g.stats.totalDelay / g.completed) : 0;
     const isLast = LEVELS.indexOf(g.level) === LEVELS.length - 1;
-    this.dom.overlay.classList.remove('hidden');
+    this.openOverlay();
     if (this.net?.mode === 'guest') {
       this.dom.overlay.innerHTML = `<div class="card end ${g.over ? 'bad' : 'good'}">
           <div class="end-status">${g.over ? ICON.alert : ICON.check}${g.over ? 'Serious incident' : 'Shift complete'}</div>
@@ -1228,7 +1315,7 @@ export class App {
     const player = new ReplayPlayer(orig, this.rec.frames);
     this.replay = { player, orig, endHtml: this.dom.overlay.innerHTML, scrubbing: false };
     this.game = player.mirror;
-    this.dom.overlay.classList.add('hidden');
+    this.closeOverlay();
     this.hidePopup();
     this.selected = null;
     this.speedIdx = 1;
@@ -1289,7 +1376,7 @@ export class App {
     this.selected = null;
     this.speedIdx = 1;
     this.dom.overlay.innerHTML = r.endHtml;
-    this.dom.overlay.classList.remove('hidden');
+    this.openOverlay();
   }
 
   private replayRefuse(): void {

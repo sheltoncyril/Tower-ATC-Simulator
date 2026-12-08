@@ -74,7 +74,7 @@
   .mtabs { grid-area: tabs; display: flex; background: var(--surface-1); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
   .strips, .log { grid-area: panel; }
   .game:not(.tab-radio) .log, .game.tab-radio .strips { display: none; }
-  .strips h4 { top: 0; }
+  .strips h2 { top: 0; }
 }
 
 @media (max-width: 700px) and (min-height: 561px) {

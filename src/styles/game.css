@@ -39,6 +39,7 @@
 .zoom { position: absolute; right: var(--s-2); top: var(--s-2); display: flex; flex-direction: column; overflow: hidden; }
 .zoom .btn { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 18px; font-weight: 400; color: var(--text-2); }
 .zoom .btn + .btn { border-top: 1px solid var(--rule); }
+.seg .btn:focus-visible, .zoom .btn:focus-visible, .popup .cmd:focus-visible { outline-offset: -2px; }
 .zoom .btn:hover { background: var(--surface-3); color: var(--text-1); }
 .zoom svg { width: 16px; height: 16px; }
 
@@ -76,9 +77,9 @@
  * type and runway in boxed fields, then the actions.
  */
 .strips { background: var(--surface-1); border-left: 1px solid var(--rule); overflow-y: auto; padding: 0 var(--s-2) var(--s-2); }
-.strips h4 { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding: var(--s-2) var(--s-3); background: var(--surface-1); border-bottom: 1px solid var(--rule); font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-2); }
-.strips h4 span { font-family: var(--font-data); color: var(--text-3); }
-.strips h4 ~ h4 { margin-top: var(--s-3); }
+.strips h2 { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding: var(--s-2) var(--s-3); background: var(--surface-1); border-bottom: 1px solid var(--rule); font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-2); }
+.strips h2 span { font-family: var(--font-data); color: var(--text-3); }
+.strips h2 ~ h2 { margin-top: var(--s-3); }
 .strips .empty { padding: var(--s-3) 0; color: var(--text-3); font-size: var(--fs-sm); }
 .empty-strip { height: 58px; margin-bottom: var(--s-3); border: 1px dashed var(--rule-strong); border-radius: var(--radius-1); }
 
@@ -94,10 +95,10 @@
 .strip.sel { border-color: var(--text-1); box-shadow: 0 0 0 1px var(--text-1); }
 
 .s-row { display: flex; gap: var(--s-2); align-items: center; min-width: 0; }
-.s-cs { font-family: var(--font-data); font-weight: 700; font-size: var(--fs-md); color: var(--text-1); letter-spacing: 0.02em; }
+.s-cs { background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-data); font-weight: 700; font-size: var(--fs-md); color: var(--text-1); letter-spacing: 0.02em; }
 .s-type { font-family: var(--font-data); color: var(--text-2); }
 .s-rwy { margin-left: auto; min-width: 34px; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border: 1px solid var(--rule-strong); border-radius: var(--radius-1); font-family: var(--font-data); font-weight: 700; color: var(--text-1); background: var(--surface-0); }
-.s-em { order: 5; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border-radius: var(--radius-1); background: var(--em); color: var(--text-inverse); font-weight: 800; font-size: var(--fs-2xs); letter-spacing: 0.06em; animation: blink 1s steps(2) infinite; }
+.s-em { order: 5; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border-radius: var(--radius-1); background: var(--em); color: var(--text-inverse); font-weight: 800; font-size: var(--fs-2xs); letter-spacing: 0.06em; animation: blink 1s steps(2) 6; } /* blinks for 6 s, then stays solid */
 .s-wake { height: 20px; display: inline-grid; place-items: center; padding: 0 5px; color: var(--dep); font-family: var(--font-data); font-weight: 700; font-size: var(--fs-2xs); border: 1px solid rgb(242 179 90 / 0.5); border-radius: var(--radius-1); }
 .s-sub { justify-content: space-between; margin-top: 3px; color: var(--text-2); }
 .s-sub > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
