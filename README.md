@@ -14,6 +14,7 @@ shift.
 | Tutorial | KSAN San Diego | Guided | Landing clearance, taxi, line up and wait, takeoff, typed radio calls |
 | Sunny afternoon | KSAN | Easy | Sharing one runway between arrivals and departures |
 | Marine layer | KSAN | Easy | Wet runway, medical and low-fuel emergencies |
+| Santa Ana wind shift | KSAN | Medium | Changing the runway in use from 27 to 9 when the wind swings to a tailwind |
 | Land 22, depart 13 | KLGA LaGuardia | Medium | Crossing runways, runway crossings, the intersection |
 | Thunderstorms | KLGA | Hard | Windshear go-arounds, engine failure, rejected takeoff |
 | South complex | KLAX Los Angeles | Hard | Close parallels, every arrival crosses the departure runway, wake turbulence |

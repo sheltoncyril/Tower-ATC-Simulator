@@ -170,3 +170,68 @@ describe('FAA 3-9-4 ¶3.a.1: landing clearance with line up and wait traffic', (
     expect(penalties(g, 'clearedWithLuaw')).toBe(0);
   });
 });
+
+describe('FAA intersecting runways at LaGuardia (7110.65 3-9-8 ¶2, 3-10-4 ¶1)', () => {
+  /** Taxi to the holding point, crossing runway 22 on the way. */
+  function atHoldingPoint(g: Game): Aircraft {
+    const d = g.spawnDeparture()!;
+    g.issue({ callsign: d.callsign, kind: 'taxi' });
+    const ok = runUntil(g, () => {
+      if (d.waitingCross) g.issue({ callsign: d.callsign, kind: 'cross' });
+      return d.waitReason === 'holdingPoint';
+    }, 900);
+    expect(ok).toBe(true);
+    return d;
+  }
+
+  // Land 22, depart 13: the runways cross.
+  function setup() {
+    const g = quietGame('lga-crossing');
+    const d = atHoldingPoint(g);
+    g.issue({ callsign: d.callsign, kind: 'lineUp' });
+    expect(runUntil(g, () => d.phase === 'lined', 120)).toBe(true);
+    const a = g.spawnArrival({ dist: 500, force: true })!;
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    const node = (g as unknown as { intersectionNode(a: string, b: string): string }).intersectionNode(d.runwayId, a.runwayId);
+    const x = g.airport.nodes.get(node)!.pos;
+    return { g, d, a, xAlong: () => g.alongFrom(a.runway, x) };
+  }
+
+  it('3-9-8: no takeoff roll while a landing aircraft on the crossing runway is still rolling towards the intersection', () => {
+    const { g, d, a, xAlong } = setup();
+    expect(runUntil(g, () => a.phase === 'landing', 60)).toBe(true);
+    expect(g.alongFrom(a.runway, a.pos)).toBeLessThan(xAlong());
+    expect(a.route).toContain((g as unknown as { intersectionNode(a: string, b: string): string }).intersectionNode(d.runwayId, a.runwayId));
+    g.issue({ callsign: d.callsign, kind: 'clearTakeoff' });
+    expect(penalties(g, 'intersectingRunway')).toBe(1);
+  });
+
+  it('3-9-8: rolling once the arrival has passed the intersection is fine', () => {
+    const { g, d, a, xAlong } = setup();
+    expect(runUntil(g, () => g.alongFrom(a.runway, a.pos) > xAlong() + 60 || a.phase !== 'landing' && a.phase !== 'final', 120)).toBe(true);
+    g.issue({ callsign: d.callsign, kind: 'clearTakeoff' });
+    expect(penalties(g, 'intersectingRunway')).toBe(0);
+  });
+
+  it('3-10-4: an arrival may not cross the threshold while a departure on the crossing runway is rolling short of the intersection', () => {
+    const g = quietGame('lga-crossing');
+    const d = atHoldingPoint(g);
+    g.issue({ callsign: d.callsign, kind: 'lineUp' });
+    expect(runUntil(g, () => d.phase === 'lined', 120)).toBe(true);
+    const a = g.spawnArrival({ dist: 1500, force: true })!;
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    runUntil(g, () => a.finalDist < 400, 60);
+    g.issue({ callsign: d.callsign, kind: 'clearTakeoff' });
+    expect(d.phase).toBe('takeoff');
+    expect(penalties(g, 'intersectingRunway')).toBe(0); // the arrival is still airborne: 3-9-8 does not apply yet
+    expect(runUntil(g, () => a.finalDist <= 0 || !!g.over, 30)).toBe(true);
+    expect(penalties(g, 'intersectingRunway')).toBeGreaterThanOrEqual(1);
+    expect(g.scoreEvents.some((e) => e.rule === 'intersectingRunway' && /3-10-4/.test(e.reason))).toBe(true);
+  });
+
+  it('ICAO airports are not checked by the FAA paragraph', () => {
+    const g = quietGame('lgw-summer');
+    const d = atHoldingPoint(g);
+    expect(g.intersectingConflict(d)).toBeNull();
+  });
+});

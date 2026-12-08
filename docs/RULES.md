@@ -576,7 +576,7 @@ in split mode (3-1-3). No "report vacated" yet.
 
 ## 14. Other routine tower and ground items the game lacks (ranked)
 
-1. **Intersecting-runway rules (LGA).** FAA 3-9-8: a departure may roll only when a preceding
+1. ~~**Intersecting-runway rules (LGA).**~~ **Done** (`intersectingConflict` in game.ts, `intersectingRunway` −80, tests in tests/runway-rules.test.ts). FAA 3-9-8: a departure may roll only when a preceding
    departure on the crossing runway *"has departed and passed the intersection or is turning to avert any conflict"*. For an arrival on the crossing runway, one of these must hold:
    - it *"Is clear of the landing runway"*;
    - it *"Has completed landing roll and acknowledged the instruction to hold short of the intersection"*;
@@ -614,7 +614,7 @@ in split mode (3-1-3). No "report vacated" yet.
 | 2 | 3-9-4 ¶3.a.2 | FAA | Penalty: LUAW issued while another aircraft holds a landing clearance for that runway (L3). Add a per-airport `safetyLogicFullCore` flag (default false, UNVERIFIED) that lifts ¶3.a when weather ≥ 800 ft / 2 SM. **Done** for the penalty; the safety-logic flag is not added. | P1 |
 | 3 | Doc 4444 7.10.2 | ICAO | Replace `clearedOccupied` with A3: penalty only if a preceding **arrival** has not yet crossed the threshold. An anticipated landing clearance is legal. Keep the threshold go-around (A1). **Done.** | P1 |
 | 4 | 3-10-3 | FAA | Threshold check: in daylight (game clock), allow touchdown when the preceding lander is ≥ 1,829 m down the runway or the departure is airborne and ≥ 1,829 m ahead. Otherwise go around. **Done.** | P1 |
-| 5 | 3-9-8 / 3-10-4 | FAA (LGA) | Intersecting-runway take-off and landing conditions, with hold-short-of-intersection acknowledgement. | P1 |
+| 5 | 3-9-8 / 3-10-4 | FAA (LGA) | Intersecting-runway take-off and landing conditions, with hold-short-of-intersection acknowledgement. **Done** (roll and threshold checks; LAHSO is not modelled). | P1 |
 | 6 | Doc 4444 12.2.7; SERA.8015(ec) | ICAO | Conditional "behind … line up behind" with visibility, first-to-pass and readback rules (C1–C4). **Done** (conditional.ts). | P1 |
 | 7 | Doc 4444 7.9.2 | ICAO | Departure behind a departure: the leader must have crossed the runway end or started a turn (not merely lifted off). FAA: airborne and ≥ 1,829 m. **Done.** | P2 |
 | 8 | 3-9-4 ¶4, 3-10-5, 3-10-6 | FAA | Auto-append traffic: LUAW "traffic (type), (n) mile final"; landing "traffic holding in position" / "traffic will depart prior to your arrival". | P2 |
