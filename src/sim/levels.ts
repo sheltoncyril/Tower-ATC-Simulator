@@ -13,7 +13,7 @@ export interface Weather {
 export interface LevelDef {
   id: string;
   title: string;
-  airport: 'KSAN' | 'KLGA' | 'KLAX' | 'OMDB' | 'VOBL' | 'EGLL' | 'EIDW' | 'EGKK';
+  airport: 'KSAN' | 'KLGA' | 'KLAX' | 'OMDB' | 'VOBL' | 'EGLL' | 'EIDW' | 'EGKK' | 'EDDF' | 'LFPG';
   difficulty: 'Tutorial' | 'Easy' | 'Medium' | 'Hard' | 'Expert';
   blurb: string;
   arrivalRunway: string;
@@ -49,6 +49,8 @@ const INDIA_LONG = ['SIA', 'UAE', 'BAW', 'DLH', 'AIC'];
 const IRELAND = ['EIN', 'EIN', 'RYR', 'RYR', 'BAWS', 'DLHS', 'AFR', 'KLM'];
 const LONDON_LHR = ['BAWS', 'BAWS', 'EIN', 'DLHS', 'AFR', 'KLM', 'IBE', 'SAS'];
 const LONDON_LGW = ['EZY', 'EZY', 'BAWS', 'WZZ', 'TOM', 'IBE'];
+const GERMANY = ['DLHS', 'DLHS', 'DLHS', 'EZY', 'AFR', 'KLM', 'IBE', 'SAS'];
+const FRANCE = ['AFR', 'AFR', 'AFR', 'EZY', 'DLHS', 'KLM', 'IBE', 'BAWS'];
 const TRANSATLANTIC = ['BAW', 'VIR', 'UAE', 'QFA', 'SIA', 'CPA'];
 const GULF = ['FDB', 'FDB', 'UAE', 'AIC', 'IGO', 'SVA', 'ETD'];
 const GULF_LONG = ['UAE', 'UAE', 'UAE', 'BAW', 'QFA', 'SIA', 'CPA', 'KAL'];
@@ -257,6 +259,47 @@ export const LEVELS: LevelDef[] = [
       { at: 640, kind: 'departureEngine' },
     ],
     seed: 1201,
+  },
+  {
+    id: 'cdg-west',
+    title: 'Paris CDG: west flow',
+    airport: 'LFPG',
+    difficulty: 'Hard',
+    blurb: 'Southern pair: land on the outer runway 26L, depart from the inner 26R. Every arrival has to cross the departure runway to reach Terminal 2.',
+    arrivalRunway: '26L',
+    departureRunway: '26R',
+    departureHeading: 250,
+    missedHeading: 262,
+    goal: 16,
+    arrivalEvery: [85, 115],
+    departureEvery: [80, 110],
+    heavyChance: 0.25,
+    airlines: FRANCE,
+    heavyAirlines: ['AFR', 'DAL', 'UAE', 'SIA', 'CPA'],
+    weather: { windDir: 250, windKt: 12, visibilitySm: 8, ceilingFt: 3000, wet: false, label: 'Overcast' },
+    emergencies: [{ at: 420, kind: 'rejectedTakeoff' }],
+    seed: 1401,
+  },
+  {
+    id: 'fra-west',
+    title: 'Frankfurt: Startbahn West',
+    airport: 'EDDF',
+    difficulty: 'Hard',
+    blurb: 'Land 25C, depart runway 18 West. Departures climb straight through the 25C missed-approach path: never launch one while an arrival might go around.',
+    arrivalRunway: '25C',
+    departureRunway: '18',
+    departureHeading: 180,
+    missedHeading: 249,
+    goal: 16,
+    arrivalEvery: [85, 115],
+    departureEvery: [80, 110],
+    heavyChance: 0.3,
+    airlines: GERMANY,
+    heavyAirlines: ['DLH', 'UAE', 'SIA', 'CPA', 'KAL'],
+    weather: { windDir: 240, windKt: 15, gustKt: 25, visibilitySm: 6, ceilingFt: 1800, wet: true, label: 'Rain showers' },
+    windshearChance: 0.06,
+    emergencies: [{ at: 500, kind: 'fuel' }],
+    seed: 1301,
   },
   {
     id: 'dxb-night',

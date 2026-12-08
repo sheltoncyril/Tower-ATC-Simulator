@@ -694,6 +694,166 @@ export function buildEGKK(): Airport {
   return b.build({ center: [0, 250], radius: 1800 });
 }
 
+// ---------------------------------------------------------------------------
+// EDDF - Frankfurt: parallels 07C/25C and 07R/25L (4000 m, 518 m apart) with the
+// terminals to the north, and the departure-only Startbahn West 18 (4000 m) to the west.
+// Configuration used here: land 25C, depart 18. Departures climb south straight through
+// the 25C missed-approach path, so go-arounds and departures must be timed.
+// ---------------------------------------------------------------------------
+export function buildEDDF(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'EDDF', name: 'Frankfurt am Main', city: 'Frankfurt, Germany', elevationFt: 364, region: 'ICAO' },
+    -21,
+  );
+  b.runway('07C/25C', [-2000, 0], [2000, 0], ['07C', '25C'], {
+    width: 60,
+    holding: ['H07C', 'H25C'],
+    nodes: [
+      { id: 'E_N9', at: 2000 + 200 },
+      { id: 'E_N7', at: 2000 - 500 },
+      { id: 'E_N5', at: 2000 - 1200 },
+      { id: 'E_N3', at: 2000 - 1700 },
+    ],
+  });
+  b.runway('07R/25L', [-2000, -518], [2000, -518], ['07R', '25L'], { width: 60, holding: ['H07R', 'H25L'], nodes: [] });
+  // Startbahn West: heading 180 true = 201 in this rotated design frame.
+  const d = { x: Math.sin((201 * Math.PI) / 180), y: Math.cos((201 * Math.PI) / 180) };
+  const t18: [number, number] = [-3300, 800];
+  b.runway('18/36', t18, [t18[0] + d.x * 4000, t18[1] + d.y * 4000], ['18', '36'], { width: 45, holding: ['H18', 'H36'], nodes: [] });
+  b.runwayNodes();
+  const P = 190;
+  const exits: [string, number, string][] = [
+    ['E_N9', 200, 'N9'],
+    ['E_N7', -500, 'N7'],
+    ['E_N5', -1200, 'N5'],
+    ['E_N3', -1700, 'N3'],
+    ['07C/25C:07C', -2000, 'N1'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, 80, '07C/25C');
+    b.node(`P_${name}`, x, P);
+    b.taxi(name, [rn, `HX_${name}`, `P_${name}`]);
+  }
+  b.hold('H25C', 2000, 80, '07C/25C').hold('H07R', -2000, -598, '07R/25L').hold('H25L', 2000, -598, '07R/25L');
+  b.taxi('_end', ['07C/25C:25C', 'H25C']).taxi('_end', ['07R/25L:07R', 'H07R']).taxi('_end', ['07R/25L:25L', 'H25L']);
+  // Taxiway N (north of 25C) eastbound to the apron entrance; apron lane westbound;
+  // then west on taxiway S to Startbahn West.
+  b.node('P_E', 1500, P);
+  b.taxi('N', ['P_N1', 'P_N3', 'P_N5', 'P_N7', 'P_N9', 'P_E'], true);
+  const ly = 450;
+  const lx = [1500, 1150, 800, 450, 100, -250, -600, -950, -1300, -1650];
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi('L', ['P_E', 'L0'], true);
+  b.taxi('L', lx.map((_, i) => `L${i}`), true);
+  const n = { x: -d.y, y: d.x }; // east side of runway 18 (left of its direction, rotated frame)
+  const side = n.x > 0 ? 1 : -1;
+  const hold18: [number, number] = [t18[0] + n.x * 80 * side, t18[1] + n.y * 80 * side];
+  b.node('S_W', -2900, ly).node('S_N', -3000, hold18[1] + 120);
+  b.taxi('S', [`L${lx.length - 1}`, 'S_W', 'S_N'], true);
+  b.hold('H18', hold18[0], hold18[1], '18/36');
+  b.taxi('S1', ['S_N', 'H18', '18/36:18']);
+  b.hold('H36', t18[0] + d.x * 4000 + 80, t18[1] + d.y * 4000, '18/36');
+  b.taxi('_end', ['18/36:36', 'H36']);
+  b.hold('H07C', -2000, 80, '07C/25C');
+  const gates = ['A12', 'A16', 'A22', 'A26', 'B20', 'B24', 'B44', 'C4', 'C14', 'D2', 'E2', 'E8'];
+  gates.forEach((g, i) => {
+    const li = 1 + Math.floor((i * (lx.length - 2)) / gates.length);
+    const x = lx[li] + (i % 2 ? 70 : -70);
+    b.stand(`G${g}`, x, ly + 110, `Stand ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  b.poly('apron', [[-1800, ly - 70], [1650, ly - 70], [1650, ly + 170], [-1800, ly + 170]]);
+  b.poly('terminal', [[-1700, ly + 170], [-100, ly + 170], [-100, ly + 400], [-1700, ly + 400]], 'Terminal 1');
+  b.poly('terminal', [[200, ly + 170], [1500, ly + 170], [1500, ly + 360], [200, ly + 360]], 'Terminal 2');
+  b.setTower(-200, 250);
+  return b.build({ center: [-1300, -200], radius: 2700 });
+}
+
+// ---------------------------------------------------------------------------
+// LFPG - Paris Charles de Gaulle, southern pair: 08R/26L (outer, 2700 m, landings) and
+// 08L/26R (inner, 4200 m, take-offs), 384 m apart, Terminal 2 to the north. West flow:
+// land 26L, depart 26R. Every arrival crosses the departure runway.
+// ---------------------------------------------------------------------------
+export function buildLFPG(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'LFPG', name: 'Paris Charles de Gaulle', city: 'Paris, France', elevationFt: 392, region: 'ICAO' },
+    -4,
+  );
+  const S = -384;
+  b.runway('08L/26R', [-2100, 0], [2100, 0], ['08L', '26R'], {
+    width: 45,
+    holding: ['H08L', 'H26R'],
+    nodes: [
+      { id: 'X_W40', at: 2100 + 700 },
+      { id: 'X_W30', at: 2100 + 100 },
+      { id: 'X_W20', at: 2100 - 600 },
+    ],
+  });
+  b.runway('08R/26L', [-1600, S], [1100, S], ['08R', '26L'], {
+    width: 60,
+    holding: ['H08R', 'H26L'],
+    nodes: [
+      { id: 'E_V5', at: 1600 + 500 },
+      { id: 'E_V4', at: 1600 },
+      { id: 'E_V3', at: 1600 - 500 },
+    ],
+  });
+  b.runwayNodes();
+  const M = S / 2;
+  const exits: [string, number, string][] = [
+    ['E_V5', 500, 'V5'],
+    ['E_V4', 0, 'V4'],
+    ['E_V3', -500, 'V3'],
+    ['08R/26L:08R', -1600, 'V1'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, S + 80, '08R/26L');
+    b.node(`M_${name}`, x, M);
+    b.taxi(name, [rn, `HX_${name}`, `M_${name}`]);
+  }
+  b.hold('H26L', 1100, S + 80, '08R/26L');
+  b.taxi('_end', ['08R/26L:26L', 'H26L']);
+  // Crossings of 26R from the centre taxiway to the north.
+  const crossings: [string, number, string][] = [
+    ['X_W40', 700, 'W40'],
+    ['X_W30', 100, 'W30'],
+    ['X_W20', -600, 'W20'],
+  ];
+  for (const [rn, x, name] of crossings) {
+    b.node(`M_${name}`, x, M);
+    b.hold(`HS_${name}`, x, -80, '08L/26R');
+    b.hold(`HN_${name}`, x, 80, '08L/26R');
+    b.node(`R_${name}`, x, 190);
+    b.taxi(name, [`M_${name}`, `HS_${name}`, rn, `HN_${name}`, `R_${name}`], true);
+  }
+  b.taxi('M', ['M_V5', 'M_W40', 'M_V4', 'M_W30', 'M_V3', 'M_W20', 'M_V1']);
+  // Roule (north parallel) westbound to the apron lane; lane eastbound; then to 26R.
+  b.node('R_W', -1000, 190);
+  b.taxi('R', ['R_W40', 'R_W30', 'R_W20', 'R_W'], true);
+  const ly = 420;
+  const lx = [-1000, -650, -300, 50, 400, 750, 1100, 1450];
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi('B', ['R_W', 'L0'], true);
+  b.taxi('B', lx.map((_, i) => `L${i}`), true);
+  b.node('Q_N', 1900, ly).node('Q_S', 1900, 190).node('Q_E', 2100, 190);
+  b.taxi('Q', [`L${lx.length - 1}`, 'Q_N', 'Q_S', 'Q_E'], true);
+  b.hold('H26R', 2100, 80, '08L/26R');
+  b.taxi('Q1', ['Q_E', 'H26R', '08L/26R:26R']);
+  b.hold('H08L', -2100, 80, '08L/26R').hold('H08R', -1600, S + 80, '08R/26L');
+  b.taxi('_end', ['08L/26R:08L', 'H08L']).taxi('_end', ['08R/26L:08R', 'H08R']);
+  const gates = ['E20', 'E24', 'E30', 'E36', 'F21', 'F25', 'F33', 'F41', 'C82', 'C86'];
+  gates.forEach((g, i) => {
+    const li = 1 + Math.floor((i * (lx.length - 2)) / gates.length);
+    const x = lx[li] + (i % 2 ? 70 : -70);
+    b.stand(`G${g}`, x, ly + 110, `Stand ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  b.poly('apron', [[-1100, ly - 70], [1550, ly - 70], [1550, ly + 170], [-1100, ly + 170]]);
+  b.poly('terminal', [[-900, ly + 170], [1400, ly + 170], [1400, ly + 380], [-900, ly + 380]], 'Terminal 2 (E/F/C)');
+  b.setTower(1700, 650);
+  return b.build({ center: [200, 50], radius: 2100 });
+}
+
 export const AIRPORTS: Record<string, () => Airport> = {
   KSAN: buildKSAN,
   KLGA: buildKLGA,
@@ -703,4 +863,6 @@ export const AIRPORTS: Record<string, () => Airport> = {
   EGLL: buildEGLL,
   EIDW: buildEIDW,
   EGKK: buildEGKK,
+  EDDF: buildEDDF,
+  LFPG: buildLFPG,
 };
