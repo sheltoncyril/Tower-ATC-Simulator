@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findTaxiRoute, routeCrossings } from '../src/sim/airport';
 import { Game } from '../src/sim/game';
 import { LEVELS } from '../src/sim/levels';
+import { AIRPORTS } from '../src/sim/airports';
 
 describe('airport layouts', () => {
   for (const level of LEVELS) {
@@ -32,9 +33,9 @@ describe('airport layouts', () => {
   });
 
   it('runway headings match designators', () => {
-    for (const id of ['san-day', 'lga-crossing', 'lax-south']) {
-      const g = new Game(LEVELS.find((l) => l.id === id)!);
-      for (const r of g.airport.runways) {
+    for (const build of Object.values(AIRPORTS)) {
+      const ap = build();
+      for (const r of ap.runways) {
         for (const e of r.ends) {
           const num = parseInt(e.name, 10) * 10;
           const diff = Math.abs(((e.heading - num + 540) % 360) - 180);

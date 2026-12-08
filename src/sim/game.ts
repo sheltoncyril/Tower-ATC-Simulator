@@ -1149,8 +1149,10 @@ export class Game {
 
   /** Short tower name, e.g. "Heathrow" for "London Heathrow". */
   get towerName(): string {
+    const special: Record<string, string> = { LFPG: 'De Gaulle', EDDF: 'Frankfurt', VOBL: 'Bengaluru', OMDB: 'Dubai' };
+    if (special[this.airport.icao]) return special[this.airport.icao];
     const n = this.airport.name.replace(/ International$/, '');
-    return n.startsWith('London ') ? n.slice(7) : n.split(' ')[0] === 'Bengaluru' ? 'Bengaluru' : n;
+    return n.startsWith('London ') ? n.slice(7) : n;
   }
 
   get qnh(): number {

@@ -18,6 +18,11 @@ shift.
 | Thunderstorms | KLGA | Hard | Windshear go-arounds, engine failure, rejected takeoff |
 | South complex | KLAX Los Angeles | Hard | Close parallels, every arrival crosses the departure runway, wake turbulence |
 | Evening rush | KLAX | Expert | Peak traffic plus three emergencies |
+| Monday morning | EIDW Dublin | Easy | Parallel runways with ICAO phraseology |
+| Summer Saturday | EGKK Gatwick | Medium | Mixed-mode single runway, departures in the gaps |
+| West flow | LFPG Paris CDG | Hard | Outer runway landings cross the inner departure runway |
+| Startbahn West | EDDF Frankfurt | Hard | Departures from 18 climb through the 25C missed approach |
+| Westerly operations | EGLL Heathrow | Hard | Terminal 4 crossings of the departure runway |
 | Morning bank | VOBL Bengaluru | Medium | Widely spaced parallels, long taxi routes, a medical emergency |
 | Midnight bank | OMDB Dubai | Hard | Mostly heavies, departures cross 30L right by its threshold |
 | Sandstorm | OMDB Dubai | Expert | Low visibility, gusts, fuel emergency, engine failure, rejected takeoff |
