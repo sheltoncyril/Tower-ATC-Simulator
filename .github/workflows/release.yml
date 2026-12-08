@@ -1,14 +1,16 @@
 name: Release
 
-# Pushing a vX.Y.Z tag on master publishes a GitHub Release: notes from CHANGELOG.md, plus the
-# one-file build of the game as a download. See docs/RELEASING.md.
+# Publishes a GitHub Release: notes from CHANGELOG.md, plus the one-file build of the game as a
+# download. Either push a vX.Y.Z tag, or run this workflow by hand (Actions > Release > Run
+# workflow) with the tag: if the tag does not exist yet it is created on the commit the run uses
+# (normally master). See docs/RELEASING.md.
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to (re)publish, e.g. v0.1.0
+        description: Tag to publish, e.g. v0.1.0 (created on the selected branch if missing)
         required: true
 
 permissions:
@@ -28,7 +30,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: Use the tag if it exists
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git checkout -q "refs/tags/$TAG"
+            echo "TARGET=" >> "$GITHUB_ENV"
+          else
+            if ! git merge-base --is-ancestor HEAD origin/master; then echo "::error::Releases are cut from master: run this workflow on master"; exit 1; fi
+            echo "::notice::Tag $TAG does not exist yet; it will be created on $(git rev-parse --short HEAD)"
+            echo "TARGET=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -51,5 +63,6 @@ jobs:
             gh release edit "$TAG" --title "$TAG" --notes-file release/notes.md
             gh release upload "$TAG" "release/tower-atc-simulator-$TAG.html" --clobber
           else
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release/notes.md "release/tower-atc-simulator-$TAG.html"
+            if [ -n "$TARGET" ]; then target=(--target "$TARGET"); else target=(--verify-tag); fi
+            gh release create "$TAG" "${target[@]}" --title "$TAG" --notes-file release/notes.md "release/tower-atc-simulator-$TAG.html"
           fi
