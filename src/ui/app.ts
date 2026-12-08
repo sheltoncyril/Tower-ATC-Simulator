@@ -630,6 +630,8 @@ export class App {
         this.dom.overlay.classList.add('hidden');
       } else if (t.dataset.act === 'next') {
         this.game?.advanceTutorial();
+        // Reading steps pause the clock (see updateTutorial); carry on once the player is ready.
+        if (this.speedIdx === 0) this.speedIdx = 1;
       } else if (t.dataset.act === 'nextlevel') {
         const i = LEVELS.indexOf(this.game!.level);
         this.start(LEVELS[Math.min(LEVELS.length - 1, i + 1)]);
@@ -1008,7 +1010,8 @@ export class App {
       return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };
     });
     const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}`).join(';');
-    if (sig === this.stripSig) return;
+    // Compare against rendered content too: the first frame of a quiet shift has an empty signature.
+    if (sig === this.stripSig && this.dom.strips.childElementCount) return;
     this.stripSig = sig;
     const group = (title: string, items: typeof rows) =>
       items.length
@@ -1020,7 +1023,7 @@ export class App {
                 ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
                 : shortStatus(g, ac);
               return `<div class="${cls}" data-strip="${ac.callsign}">
-                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span><span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
+                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
                 ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`).join('')}</div>` : ''}
               </div>`;
@@ -1031,7 +1034,7 @@ export class App {
     const ground = rows.filter((r) => !g.isAirborne(r.ac));
     const dep = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'departure');
     this.dom.strips.innerHTML =
-      group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty">Frequency quiet. Traffic will call shortly…</div>';
+      group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
   }
 
   private updateLog(): void {
@@ -1084,6 +1087,8 @@ export class App {
     if (!step) return;
     box.dataset.text = step.text;
     box.classList.remove('hidden');
+    // A step that only asks the player to read pauses the clock, so a novice never falls behind while reading.
+    if (step.manual && !this.net) this.speedIdx = 0;
     box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p>${step.manual ? `<button class="btn primary sm" data-act="next">Next${ICON.chevron}</button>` : ''}`;
   }
 
@@ -1120,7 +1125,7 @@ export class App {
       : `<div class="card end good">
           <div class="end-status">${ICON.check}${g.level.tutorial ? 'Tutorial complete' : 'Shift complete'}</div>
           <h2>${esc(g.level.title)}</h2>
-          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars">${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>
+          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars"><small aria-hidden="true">${stars} of 3 stars</small>${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>
           ${this.statsHtml(avgDelay)}
           <div class="end-actions">${isLast ? '' : `<button class="btn primary" data-act="nextlevel">Next shift${ICON.chevron}</button>`}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}</div>
         </div>`;

@@ -408,28 +408,38 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.moveTo(s.x + size * 0.6, s.y - size * 0.6);
     ctx.lineTo(tag.x, tag.y + 12);
     ctx.stroke();
-    ctx.font = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
+    // Lines of the data block, drawn on a dark backing so they stay legible over taxiway labels.
+    const bold = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
+    const small = '10px ui-monospace, Menlo, Consolas, monospace';
+    const line2 = air
+      ? `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''}`
+      : `${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''} ${shortStatus(game, ac)}`;
+    const lines: { text: string; color: string; font: string }[] = [
+      { text: ac.callsign + (ac.emergency ? ` ${ac.emergency === 'medical' ? 'PAN' : 'MAYDAY'}` : ''), color, font: bold },
+      { text: line2, color: '#d6dee6', font: small },
+    ];
+    if (ac.phase === 'final') {
+      lines.push(
+        ac.landingCleared
+          ? { text: `CLRD LAND ${ac.runway.name}`, color: '#6be38b', font: small }
+          : { text: `NO CLNC ${(ac.finalDist / M_PER_NM).toFixed(1)}NM`, color: '#ffcf5a', font: small },
+      );
+    }
+    if (ac.emergency === 'fuel' && ac.fuelLeft !== Infinity) lines.push({ text: `FUEL ${Math.max(0, Math.round(ac.fuelLeft))}s`, color: C.emergency, font: small });
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = color;
-    ctx.fillText(ac.callsign + (ac.emergency ? ` ${ac.emergency === 'medical' ? 'PAN' : 'MAYDAY'}` : ''), tag.x, tag.y + 10);
-    ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
-    ctx.fillStyle = '#d6dee6';
-    let line2: string;
-    if (air) {
-      line2 = `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''}`;
-    } else {
-      line2 = `${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''} ${shortStatus(game, ac)}`;
+    let w = 0;
+    for (const l of lines) {
+      ctx.font = l.font;
+      w = Math.max(w, ctx.measureText(l.text).width);
     }
-    ctx.fillText(line2, tag.x, tag.y + 22);
-    if (ac.phase === 'final') {
-      ctx.fillStyle = ac.landingCleared ? '#6be38b' : '#ffcf5a';
-      ctx.fillText(ac.landingCleared ? `CLRD LAND ${ac.runway.name}` : `NO CLNC ${(ac.finalDist / M_PER_NM).toFixed(1)}NM`, tag.x, tag.y + 33);
-    }
-    if (ac.emergency === 'fuel' && ac.fuelLeft !== Infinity) {
-      ctx.fillStyle = C.emergency;
-      ctx.fillText(`FUEL ${Math.max(0, Math.round(ac.fuelLeft))}s`, tag.x, tag.y + (ac.phase === 'final' ? 44 : 33));
-    }
+    ctx.fillStyle = 'rgba(10, 13, 15, 0.72)';
+    ctx.fillRect(tag.x - 3, tag.y - 1, w + 6, lines.length * 11 + 3);
+    lines.forEach((l, i) => {
+      ctx.font = l.font;
+      ctx.fillStyle = l.color;
+      ctx.fillText(l.text, tag.x, tag.y + 10 + i * 11.5);
+    });
     ctx.restore();
   }
 

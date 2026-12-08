@@ -64,7 +64,8 @@
 .popup .cmd[class*='cmd-'] { border-left-color: var(--intent, transparent); }
 .strip .cmd[class*='cmd-'] { box-shadow: inset 3px 0 0 var(--intent, transparent); padding-left: calc(var(--s-2) + 3px); }
 
-.tutorial { position: absolute; top: var(--s-2); left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 120px)); padding: var(--s-3) var(--s-4); border-color: rgb(180 155 255 / 0.6); border-top: 3px solid var(--info); font-size: var(--fs-md); line-height: 1.5; z-index: 4; }
+/* Bottom centre, between the area map and the scale bar, so it never covers the METAR or the runway labels. */
+.tutorial { position: absolute; bottom: var(--s-3); left: 50%; transform: translateX(-50%); width: min(540px, calc(100% - 420px)); padding: var(--s-3) var(--s-4); border-color: rgb(180 155 255 / 0.6); border-top: 3px solid var(--info); font-size: var(--fs-md); line-height: 1.5; z-index: 4; }
 .tutorial p { margin: var(--s-1) 0 var(--s-3); color: var(--text-1); }
 .tutorial p:last-child { margin-bottom: 0; }
 .tut-step { font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--info); }
@@ -78,7 +79,8 @@
 .strips h4 { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding: var(--s-2) var(--s-3); background: var(--surface-1); border-bottom: 1px solid var(--rule); font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-2); }
 .strips h4 span { font-family: var(--font-data); color: var(--text-3); }
 .strips h4 ~ h4 { margin-top: var(--s-3); }
-.strips .empty { display: grid; place-items: center; height: 100%; color: var(--text-3); font-size: var(--fs-sm); padding: var(--s-5); text-align: center; }
+.strips .empty { padding: var(--s-3) 0; color: var(--text-3); font-size: var(--fs-sm); }
+.empty-strip { height: 58px; margin-bottom: var(--s-3); border: 1px dashed var(--rule-strong); border-radius: var(--radius-1); }
 
 .strip { --kind: var(--text-3); position: relative; background: var(--surface-2); border: 1px solid var(--rule-strong); border-left: 0; border-radius: var(--radius-1); padding: 6px var(--s-2) var(--s-2) calc(var(--s-2) + 6px); margin-bottom: var(--s-1); cursor: pointer; font-size: var(--fs-xs); transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease); }
 .strip::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--kind); border-radius: var(--radius-1) 0 0 var(--radius-1); }
@@ -86,8 +88,9 @@
 .strip.arrival { --kind: var(--arr); }
 .strip.departure { --kind: var(--dep); }
 .strip.emerg { --kind: var(--em); background: linear-gradient(90deg, var(--em-wash), transparent 70%), var(--surface-2); border-color: rgb(255 93 85 / 0.5); }
-.strip.needs { border-color: rgb(242 207 91 / 0.55); }
-.strip.needs::after { content: ''; position: absolute; right: -1px; top: -1px; bottom: -1px; width: 3px; background: var(--warn); border-radius: 0 var(--radius-1) var(--radius-1) 0; }
+.strip.needs { border-color: rgb(242 207 91 / 0.45); }
+.s-act { margin-left: auto; height: 18px; display: inline-grid; place-items: center; padding: 0 5px; border-radius: var(--radius-1); background: var(--warn-wash); color: var(--warn); font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: var(--tracking-label); }
+.s-act + .s-rwy { margin-left: 0; }
 .strip.sel { border-color: var(--text-1); box-shadow: 0 0 0 1px var(--text-1); }
 
 .s-row { display: flex; gap: var(--s-2); align-items: center; min-width: 0; }
@@ -110,7 +113,7 @@
 
 /* ---------- Radio ---------- */
 .radio { display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--surface-0); border-top: 1px solid var(--rule); min-height: 0; }
-.log { overflow-y: auto; padding: var(--s-2) var(--s-3); font-size: var(--fs-sm); line-height: 1.5; }
+.log { overflow-y: auto; padding: var(--s-2) var(--s-3); mask-image: linear-gradient(transparent, black 14px); font-size: var(--fs-sm); line-height: 1.5; }
 .msg { display: grid; grid-template-columns: 44px 84px minmax(0, 1fr); gap: var(--s-2); padding: 1px 0; border-radius: var(--radius-1); }
 .msg[data-strip]:hover { background: var(--surface-1); }
 .msg .ts { color: var(--text-3); font-family: var(--font-data); font-size: var(--fs-xs); padding-top: 1px; }
@@ -137,7 +140,7 @@
 .feedback.bad { color: var(--em); }
 
 /* ---------- After-shift replay ---------- */
-.replay-bar { position: absolute; left: 50%; bottom: var(--s-3); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-color: rgb(242 207 91 / 0.6); z-index: 4; width: min(92%, 640px); }
+.replay-bar { position: absolute; left: 50%; top: var(--s-2); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-color: rgb(242 207 91 / 0.6); z-index: 4; width: min(92%, 640px); }
 .replay-bar input[type='range'] { flex: 1; accent-color: var(--warn); }
 .replay-bar .rp-tag { color: var(--warn); font-weight: 700; letter-spacing: var(--tracking-label); font-size: var(--fs-2xs); }
 .replay-bar .rp-time { font-family: var(--font-data); font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
@@ -151,8 +154,11 @@
   .tb-title span, .tb-stats .ro.ga { display: none; }
 }
 @media (max-width: 800px) {
-  :root { --radio-h: 156px; }
-  .main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 168px; }
+  :root { --radio-h: 150px; }
+  .main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(200px, 36vh); }
+  .tutorial { width: calc(100% - 16px); bottom: var(--s-2); }
+  /* The instruction menu becomes a sheet along the bottom of the map instead of covering the aircraft. */
+  .popup { left: var(--s-2) !important; right: var(--s-2); top: auto !important; bottom: var(--s-2); width: auto; }
   .strips { border-left: 0; border-top: 1px solid var(--rule); }
   .topbar { gap: var(--s-2); overflow-x: auto; }
   .tb-title, .tb-sep, .tv-label, .topbar .lbl { display: none; }
@@ -162,4 +168,10 @@
   .metar .m-code { display: none; }
   .tx input { min-width: 0; }
   .msg { grid-template-columns: 38px 70px minmax(0, 1fr); font-size: var(--fs-xs); }
+}
+@media (max-width: 480px) {
+  /* Phones: the experimental 3D view and the seconds of the clock give way to the controls. */
+  .topbar .tv { display: none; }
+  .tb-stats { gap: var(--s-2); }
+  .clock b { font-size: var(--fs-md); }
 }

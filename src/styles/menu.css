@@ -41,7 +41,6 @@
 .diff-meter i.on { background: var(--text-1); }
 .diff-tutorial .diff { color: var(--info); }
 .diff-tutorial .diff-meter i.on { background: var(--info); }
-.diff-expert .diff-meter i.on { background: var(--em); }
 
 .lc-main { grid-area: main; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lc-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text-1); line-height: var(--lh-tight); }
@@ -70,6 +69,7 @@
 
 /* Side column */
 .side { display: flex; flex-direction: column; gap: var(--s-4); }
+@media (min-width: 961px) { .side { position: sticky; top: calc(var(--topbar-h) + var(--s-4)); align-self: start; max-height: calc(100vh - var(--topbar-h) - var(--s-5)); overflow-y: auto; } }
 .howto .panel-body ul { padding-left: 1em; }
 .howto .legend { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 1px; }
 .howto .legend.arr { background: var(--arr); }
