@@ -16,8 +16,10 @@ releases page. Multiplayer guests are warned when the host runs a different MAJO
 1. Move the `## [Unreleased]` notes in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading.
 2. Set `"version"` in `package.json` (and the lock file) to `X.Y.Z`: `npm version X.Y.Z --no-git-tag-version`.
 3. Merge that to `master` through a pull request as usual.
-4. Tag the merge commit: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z` (or create the tag on
-   GitHub's "Draft a new release" page, targeting `master`).
+4. Publish it, either way:
+   - **One click:** GitHub > Actions > **Release** > Run workflow, branch `master`, tag `vX.Y.Z`.
+     The workflow creates the tag on master's latest commit.
+   - Or tag the merge commit yourself: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`.
 
 The **Release** workflow (`.github/workflows/release.yml`) then checks that the tag matches
 `package.json`, runs lint, typecheck and tests, builds the one-file game, and publishes the release
