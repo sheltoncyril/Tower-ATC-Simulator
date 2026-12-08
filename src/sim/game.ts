@@ -337,6 +337,17 @@ export const PENALTY = {
    * facility directive on a departure-only runway. The sim assumes no such directive.
    */
   luawIntersectionNight: -60,
+  /**
+   * FAA 7110.65 3-9-4 ¶8: no simultaneous line up and wait on one runway in daylight unless a local
+   * assist / local monitor position is staffed (never, working alone); ¶6: one at a time at night.
+   * ICAO allows multiple line-up at different points (SERA App 1 1.4.10 q).
+   */
+  luawMultiple: -60,
+  /**
+   * FAA 7110.65 3-7-2 ¶7: a crossing may not enter a runway ahead of a departure that has not passed the
+   * crossing point or turned (¶7.a), or ahead of a landing aircraft still rolling towards it (¶7.b).
+   */
+  crossAhead: -80,
   /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
   luawTooLong: -60,
   /** A wrong readback the controller did not catch. */
@@ -546,6 +557,7 @@ export class Game {
     this.updateRunwayChange();
     for (const ac of [...this.aircraft]) this.updateAircraft(ac, dt);
     this.aircraft = this.aircraft.filter((a) => !(a.phase === 'parked' && a.doneAt !== null && this.t - a.doneAt > 6));
+    for (const a of this.aircraft) if (a.phase === 'taxi' && a.crossCleared.size) this.checkCrossEntry(a);
     this.checkSafety();
     this.updateTutorial();
     if (!this.over && this.completed >= this.level.goal && !this.level.tutorial) {
@@ -687,6 +699,22 @@ export class Game {
       this.atc(ac, this.phraseFor(ac, cmd.kind));
       this.pilot(ac, `${ac.spoken}, confirm runway ${ac.runway.name} is in use? We see traffic still using ${this.arrEnd.name}.`, 'warn');
       return { ok: false, message: `Runway ${ac.runway.name} is not in use yet: the change completes once runway ${this.runwayChange!.from.arrival} traffic has gone.` };
+    }
+    // Someone already in position on this runway (line up and wait, or lining up).
+    if ((cmd.kind === 'lineUp' || cmd.kind === 'clearTakeoff') && ac.phase === 'holding' && ac.waitReason === 'holdingPoint') {
+      const inPos = this.aircraft.find((o) => o !== ac && o.runwayId === ac.runwayId && (o.phase === 'lineup' || o.phase === 'lined'));
+      if (inPos && this.lineUpNode(inPos) === this.lineUpNode(ac)) {
+        this.atc(ac, this.phraseFor(ac, cmd.kind));
+        this.pilot(ac, `Unable, ${ac.spoken}, traffic in position on the runway.`, 'warn');
+        return { ok: false, message: `${inPos.callsign} is already in position at that point: one aircraft at a time.` };
+      }
+      if (inPos && !this.icao && cmd.kind === 'lineUp') {
+        this.penalize(
+          ac,
+          'luawMultiple',
+          `${ac.callsign} and ${inPos.callsign} in line up and wait on one runway (7110.65 3-9-4 ¶8: not without a local assist position; ¶6 at night: one at a time)`,
+        );
+      }
     }
     // Runway named by the controller must match the situation.
     const expected = this.relevantRunway(ac, cmd.kind);
@@ -1741,6 +1769,40 @@ export class Game {
     );
   }
 
+  /** Parallel runways less than 2,500 ft (762 m) apart (FAA 3-9-6, 3-10-3 ¶2 wake rules). */
+  closeParallel(a: string, b: string): boolean {
+    if (a === b) return false;
+    const ra = runwayById(this.airport, a);
+    const rb = runwayById(this.airport, b);
+    if (Math.abs(hdgDiff(ra.ends[0].heading, rb.ends[0].heading)) > 5 && Math.abs(hdgDiff(ra.ends[0].heading, rb.ends[1].heading)) > 5) return false;
+    // Lateral distance from rb's first threshold to ra's centreline.
+    const d = dirFromHeading(ra.ends[0].heading);
+    const v = sub(rb.ends[0].threshold, ra.ends[0].threshold);
+    return Math.abs(v.x * d.y - v.y * d.x) < 762;
+  }
+
+  /**
+   * FAA 3-10-3 ¶2 / 3-9-4 ¶4 traffic wording added to a landing or line-up clearance:
+   * "caution wake turbulence, heavy Boeing 777 departing runway 25R" for a heavy or super departing a
+   * close parallel; the closest arrival within 6 miles for line up and wait.
+   */
+  private clearanceAdvisory(ac: Aircraft, kind: CommandKind): string {
+    if (this.icao) return '';
+    if (kind === 'clearLand') {
+      const dep = this.aircraft.find(
+        (o) => o.kind === 'departure' && o.type.wake !== 'M' && this.closeParallel(o.runwayId, ac.runwayId) && (o.phase === 'lined' || o.phase === 'takeoff' || this.departureStillOverRunway(o)),
+      );
+      return dep ? `, caution wake turbulence, ${dep.type.wake === 'J' ? 'super' : 'heavy'} ${this.describeTraffic(dep)} departing runway ${dep.runway.name}` : '';
+    }
+    if (kind === 'lineUp') {
+      const arr = this.aircraft
+        .filter((o) => o.phase === 'final' && o.runwayId === ac.runwayId && o.finalDist < 6 * 1852)
+        .sort((a, b) => a.finalDist - b.finalDist)[0];
+      return arr ? `, traffic ${this.describeTraffic(arr)}, ${Math.max(1, Math.round(arr.finalDist / 1852))} mile final` : '';
+    }
+    return '';
+  }
+
   private runwaysConflict(a: string, b: string): boolean {
     if (a === b) return true;
     const ra = runwayById(this.airport, a);
@@ -1937,6 +1999,56 @@ export class Game {
     return null;
   }
 
+  /**
+   * A departure that has lifted off but not yet crossed the runway end or turned away. An arrival may
+   * not cross the threshold behind it (ICAO Doc 4444 7.10.1: "crossed the end of the runway-in-use or
+   * has started a turn"; FAA 7110.65 3-10-3 ¶1.b "departed and crossed the runway end", or in daylight
+   * airborne and 6,000 ft ahead for Category III). A crossing must also wait for it (FAA 3-7-2 ¶7.a).
+   */
+  departureStillOverRunway(o: Aircraft, from?: Aircraft): boolean {
+    if (o.phase !== 'climb' || o.kind !== 'departure') return false;
+    if (this.pastRunwayEnd(o) > 0) return false;
+    if (Math.abs(hdgDiff(o.hdg, o.runway.heading)) > 15) return false;
+    if (!this.icao && this.daylight && from && from.runwayId === o.runwayId && from.kind === 'arrival') {
+      const ahead = this.alongFrom(from.runway, o.pos) - Math.max(0, this.alongFrom(from.runway, from.pos));
+      if (ahead >= FAA_CAT3_DIST) return false;
+    }
+    return true;
+  }
+
+  /**
+   * FAA 7110.65 3-7-2 ¶7, checked as a crossing aircraft enters the runway: no departure still to pass
+   * the crossing point (unless turned away, ¶7.a) and no landing aircraft still rolling towards it
+   * (¶7.b: it must have finished its roll and be exiting before that point). The incursion check in
+   * checkSafety still ends the shift if they actually meet.
+   */
+  private checkCrossEntry(ac: Aircraft): void {
+    if (this.icao) return;
+    for (const rid of ac.crossCleared) {
+      const key = `crossIn:${rid}`;
+      const r = runwayById(this.airport, rid);
+      if (ac.flags.has(key) || !inRunwayStrip(r, ac.pos)) continue;
+      ac.flags.add(key);
+      for (const o of this.aircraft) {
+        if (o === ac || o.runwayId !== rid) continue;
+        const ahead = (end: RunwayEnd) => this.alongFrom(end, ac.pos) - this.alongFrom(end, o.pos);
+        // "Passed" means the whole aircraft is past the crossing point: allow for its length.
+        if ((o.phase === 'takeoff' || this.departureStillOverRunway(o)) && ahead(o.runway) > -60) {
+          this.penalize(ac, 'crossAhead', `${ac.callsign} crossed runway ${this.activeName.get(rid)} ahead of departing ${o.callsign} (7110.65 3-7-2 ¶7.a)`);
+          return;
+        }
+        if (o.phase === 'landing' && ahead(o.runway) > -60) {
+          const exitNode = this.airport.nodes.get(o.route[o.route.length - 2]);
+          const exitBefore = exitNode && this.alongFrom(o.runway, exitNode.pos) < this.alongFrom(o.runway, ac.pos) - 60;
+          if (!exitBefore) {
+            this.penalize(ac, 'crossAhead', `${ac.callsign} crossed runway ${this.activeName.get(rid)} ahead of landing ${o.callsign}, which had not turned off before that point (7110.65 3-7-2 ¶7.b)`);
+            return;
+          }
+        }
+      }
+    }
+  }
+
   /** Can the crew of `ac` see `o` (for a pilot-initiated go-around)? Limited by the actual visibility. */
   private pilotCanSee(ac: Aircraft, o: Aircraft): boolean {
     return dist(ac.pos, o.pos) <= this.wx.state.visibilityM;
@@ -1949,6 +2061,8 @@ export class Game {
       if (this.isAirborne(o)) {
         // Aircraft about to touch down ahead on the same runway.
         if (o.phase === 'final' && o.runwayId === runwayId && o.finalDist < 150) return o;
+        // A departure just airborne, still over the runway (FAA 3-10-3 ¶1.b, ICAO 7.10.1).
+        if (o.phase === 'climb' && o.runwayId === runwayId && this.departureStillOverRunway(o, self)) return o;
         continue;
       }
       if (inRunwayStrip(r, o.pos)) return o;
@@ -2718,7 +2832,7 @@ export class Game {
     }
     switch (kind) {
       case 'clearLand':
-        return `${cs}, runway ${rw}, ${wind}, cleared to land.`;
+        return `${cs}, runway ${rw}, ${wind}, cleared to land${this.clearanceAdvisory(ac, 'clearLand')}.`;
       case 'goAround':
         return `${cs}, go around, fly runway heading, climb and maintain 2000.`;
       case 'taxi':
@@ -2734,8 +2848,8 @@ export class Game {
       }
       case 'lineUp':
         // FAA 3-9-4 "RUNWAY (number) AT (taxiway), LINE UP AND WAIT"; ICAO / SERA 1.4.10 q "... INTERSECTION (name)".
-        if (ac.entry) return this.icao ? `${cs}, line up and wait runway ${rw}, intersection ${ac.entry.name}.` : `${cs}, runway ${rw} at ${ac.entry.name}, line up and wait.`;
-        return `${cs}, runway ${rw}, line up and wait.`;
+        if (ac.entry) return this.icao ? `${cs}, line up and wait runway ${rw}, intersection ${ac.entry.name}.` : `${cs}, runway ${rw} at ${ac.entry.name}, line up and wait${this.clearanceAdvisory(ac, 'lineUp')}.`;
+        return `${cs}, runway ${rw}, line up and wait${this.clearanceAdvisory(ac, 'lineUp')}.`;
       case 'lineUpBehind': {
         const o = conditionTraffic(this, ac);
         return o ? conditionalLineUpPhrase(ac, o) : `${cs}, behind the traffic, runway ${rw}, line up and wait behind.`;

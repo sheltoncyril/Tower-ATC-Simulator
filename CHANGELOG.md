@@ -52,6 +52,18 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   is not clear and you don't send the arrival around, it lands and the shift ends with a runway
   incursion. In good visibility the pilot still goes around on their own, and you are penalised.
 
+### Rule edge cases (from an audit against 7110.65 and Doc 4444)
+- An arrival may not cross the threshold behind a departure that has lifted off but is still over the
+  runway (ICAO 7.10.1; FAA 3-10-3 ¶1.b, or in daylight 6,000 ft ahead). The pilot goes around, and a
+  go-around you give for it now counts as a good call, not "unnecessary".
+- Two aircraft lining up at the same point: the second says "unable, traffic in position" (this used to
+  end the shift with a collision). In the US a second aircraft in line up and wait at another point is
+  penalised (3-9-4 ¶6, ¶8); ICAO multiple line-up stays allowed.
+- US crossings (3-7-2 ¶7): entering a runway ahead of a departure that has not passed the crossing point
+  or turned, or ahead of a landing aircraft that will not turn off before it, is penalised.
+- US phraseology: line up and wait names the closest arrival within 6 miles (3-9-4 ¶4); a landing
+  clearance on a close parallel adds "caution wake turbulence, heavy … departing runway 25R" (3-10-3 ¶2).
+
 ### Map
 - Deselecting an aircraft (Esc or a click on empty map) glides the view back to the airport when it
   had wandered off. A "Back to airport" button appears whenever the airport is out of view; the Home
