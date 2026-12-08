@@ -133,6 +133,7 @@ export class App {
     tutorial: HTMLElement;
     overlay: HTMLElement;
     mic: HTMLButtonElement;
+    home: HTMLElement;
   };
 
   constructor(root: HTMLElement) {
@@ -538,7 +539,8 @@ export class App {
           <div class="sr-only announce" aria-live="polite"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
-          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Re-centre on the airport" aria-label="Re-centre on the airport">${ICON.recentre}</button></div>
+          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Back to the airport (Home)" aria-label="Back to the airport">${ICON.recentre}</button></div>
+          <button class="btn home-pill hidden" data-act="home" title="Back to the airport (Home)">${ICON.recentre}<span>Back to airport</span></button>
         </div>
         <aside class="strips" id="panel-strips" role="tabpanel" aria-labelledby="tab-strips" aria-label="Flight strips"></aside>
       </main>
@@ -571,6 +573,7 @@ export class App {
       tutorial: q('.tutorial'),
       overlay: q('.overlay'),
       mic: q('.mic'),
+      home: q('.home-pill'),
     };
     this.metarSig = '';
     this.updateMetar();
@@ -587,12 +590,42 @@ export class App {
     this.unread = 0;
   }
 
-  /** Frame the airport plus the last couple of miles of final. */
-  private frameAirport(): void {
+  /** The home view: the airport plus the last couple of miles of final. */
+  private homeView(): { center: Pt; radius: number } {
     const g = this.game!;
     const back = dirFromHeading(g.arrEnd.heading);
     const r = g.airport.view.radius;
-    this.renderer!.cam.fit({ x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, r * 1.1);
+    return { center: { x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, radius: r * 1.1 };
+  }
+
+  /** Frame the airport at once (new game, resize). */
+  private frameAirport(): void {
+    const v = this.homeView();
+    this.renderer!.cam.fit(v.center, v.radius);
+  }
+
+  /** Glide back to the home view (button, Home key, deselecting while away). */
+  private goHome(): void {
+    const cam = this.renderer!.cam;
+    const v = this.homeView();
+    cam.animateTo(v.center, cam.fitScale(v.radius));
+  }
+
+  /** Is the airport out of sight? Its centre off-screen, or zoomed so far out it is a speck. */
+  private awayFromAirport(): boolean {
+    const g = this.game;
+    const cam = this.renderer?.cam;
+    if (!g || !cam) return false;
+    if (cam.target) return false;
+    const v = this.homeView();
+    return !cam.inView(g.airport.view.center, 24) || cam.scale < cam.fitScale(v.radius) * 0.25;
+  }
+
+  /** Clear the selection. If the view had wandered off with the aircraft, come back to the airport. */
+  private deselect(): void {
+    this.selected = null;
+    this.hidePopup();
+    if (this.awayFromAirport()) this.goHome();
   }
 
   private onResize(): void {
@@ -632,6 +665,7 @@ export class App {
         const p = pinchStep(prev, other, cur, other);
         const cam = this.renderer!.cam;
         cam.zoomAt({ x: p.mid.x - r.left, y: p.mid.y - r.top }, p.factor);
+        cam.stop();
         cam.center.x -= p.pan.x / cam.scale;
         cam.center.y += p.pan.y / cam.scale;
         pointers.set(e.pointerId, cur);
@@ -645,6 +679,7 @@ export class App {
         if (drag.moved || Math.abs(dx) + Math.abs(dy) > (e.pointerType === 'mouse' ? 4 : 8)) {
           drag.moved = true;
           const cam = this.renderer!.cam;
+          cam.stop();
           cam.center.x -= dx / cam.scale;
           cam.center.y += dy / cam.scale;
           drag.x = e.clientX;
@@ -666,10 +701,7 @@ export class App {
       if (drag && !drag.moved && pointers.size === 1 && this.game) {
         const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top, pickRadius(e.pointerType));
         if (ac) this.select(ac.callsign, true);
-        else {
-          this.selected = null;
-          this.hidePopup();
-        }
+        else this.deselect();
       }
       release(e);
     });
@@ -698,8 +730,8 @@ export class App {
       } else if (t.dataset.act === 'zoomin' || t.dataset.act === 'zoomout') {
         const cam = this.renderer!.cam;
         cam.zoomAt({ x: cam.w / 2, y: cam.h / 2 }, t.dataset.act === 'zoomin' ? 1.3 : 1 / 1.3);
-      } else if (t.dataset.act === 'recentre') {
-        this.frameAirport();
+      } else if (t.dataset.act === 'recentre' || t.dataset.act === 'home') {
+        this.goHome();
       } else if (t.dataset.act === 'tower3d') {
         void this.toggleTower3D();
       } else if (t.dataset.act === 'help') {
@@ -833,8 +865,7 @@ export class App {
     if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Escape') {
       if (typing) this.dom.input.blur();
-      this.selected = null;
-      this.hidePopup();
+      this.deselect();
       return;
     }
     if (typing) return;
@@ -845,6 +876,11 @@ export class App {
     }
     if (e.key === '?') {
       this.showHelp();
+      return;
+    }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      this.goHome();
       return;
     }
     if ((e.key === 'v' || e.key === 'V') && this.speech.available()) {
@@ -891,7 +927,7 @@ export class App {
     const ac = this.game?.byCallsign(cs);
     if (ac && this.renderer && !popup) {
       const s = this.renderer.cam.toScreen(ac.pos);
-      if (s.x < 0 || s.y < 0 || s.x > this.renderer.cam.w || s.y > this.renderer.cam.h) this.renderer.cam.center = { ...ac.pos };
+      if (s.x < 0 || s.y < 0 || s.x > this.renderer.cam.w || s.y > this.renderer.cam.h) this.renderer.cam.animateTo(ac.pos, this.renderer.cam.scale);
     }
   }
 
@@ -1066,7 +1102,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
+            <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -1115,6 +1151,8 @@ export class App {
       this.net.sentLog = g.log.length;
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
+    this.renderer.cam.step(dtReal);
+    this.dom.home.classList.toggle('hidden', !this.awayFromAirport());
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
     this.updateTop();
     this.updateStrips();

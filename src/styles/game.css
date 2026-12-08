@@ -43,6 +43,10 @@
 .zoom .btn:hover { background: var(--surface-3); color: var(--text-1); }
 .zoom svg { width: 16px; height: 16px; }
 
+/* Shown when the airport has gone out of view: one press glides back (also the Home key). */
+.home-pill { position: absolute; left: 50%; bottom: var(--s-3); transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--s-2); box-shadow: var(--shadow-float); z-index: 2; }
+.home-pill svg { width: 14px; height: 14px; }
+
 .tower3d { position: absolute; right: 54px; top: var(--s-2); width: min(46%, 520px); aspect-ratio: 16 / 9; border: 1px solid var(--rule-strong); border-radius: var(--radius-2); overflow: hidden; box-shadow: var(--shadow-float); background: var(--sky); z-index: 3; }
 .tower3d canvas { display: block; }
 .t3-label { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: var(--fs-2xs); color: var(--text-1); background: linear-gradient(transparent, rgb(0 0 0 / 0.6)); pointer-events: none; }
