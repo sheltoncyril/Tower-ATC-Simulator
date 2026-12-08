@@ -11,10 +11,11 @@ import {
   runwayCoords,
 } from './airport';
 import { AIRPORTS } from './airports';
-import { AIRLINES, type AircraftType, TYPES, spellDigits } from './fleet';
+import { AIRLINES, type AircraftType, TYPES, type Wake, spellDigits } from './fleet';
 import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale, sub } from './geom';
 import type { EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
+import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -86,6 +87,8 @@ export interface Aircraft {
   requested: boolean; // has made its current request call
   doneAt: number | null;
   lastCall: number;
+  /** When the aircraft stopped in line up and wait. */
+  linedAt?: number;
   flags: Set<string>;
 }
 
@@ -159,16 +162,20 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
 export const SIM_DT = 0.1;
 const GLIDE = Math.tan((3 * Math.PI) / 180);
 const FINAL_SPAWN_DIST = 11000; // ~6 NM
-const ARRIVAL_SPACING = 5000; // in-trail spacing behind a medium
-const HEAVY_SPACING = 8500; // behind a heavy (wake turbulence)
-const CLEARANCE_LIMIT = 1852; // pilots go around without clearance at 1 NM
-const RUNWAY_CHECK = 550; // pilots go around if the runway is occupied at ~0.3 NM
+// Pilots go around without a landing clearance at about 1 NM (FAA) or at decision altitude, about
+// 0.6 NM (ICAO, where late landing clearances are normal because the runway must be clear first).
+const CLEARANCE_LIMIT_FAA = 1852;
+const CLEARANCE_LIMIT_ICAO = 1100;
+const LUAW_LIMIT = 90; // 7110.65 3-9-4: no more than 90 s in line up and wait without further instructions
+const DEPARTURE_HANDOFF = 926; // 3-9-3: contact departure about 1/2 mile beyond the runway end
+// Arrivals must not cross the threshold until the runway is clear (7110.65 3-10-3); the pilot
+// goes around at about 50 ft if it is not.
+const RUNWAY_CHECK = 80;
 const TOUCHDOWN = 300; // metres past the threshold
 const TAXI_SPEED = 14;
 const LINEUP_SPEED = 6;
 const EXIT_SPEED = 13;
 const HANDOFF_DIST = 9500;
-const WAKE_DEPARTURE_GAP = 120; // seconds behind a heavy departure
 const SEP_H = 1300; // separation minima (tower environment, simplified)
 const SEP_V = 150;
 const NMAC_H = 250;
@@ -178,6 +185,12 @@ const DELAY_GRACE = 90;
 
 export const PENALTY = {
   noClearance: -150,
+  /** FAA 3-10-6: no anticipating separation while traffic is in line up and wait. */
+  clearedWithLuaw: -60,
+  /** ICAO: landing clearance only once the runway is free. */
+  clearedOccupied: -40,
+  /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
+  luawTooLong: -60,
   occupiedGoAround: -200,
   unnecessaryGoAround: -75,
   separation: -250,
@@ -191,6 +204,15 @@ export const REWARD = {
   emergency: 150,
   goodGoAround: 25,
 };
+
+/** A heavy or super lifting off, remembered for departure wake intervals. */
+export interface Liftoff {
+  t: number;
+  runwayId: string;
+  wake: Wake;
+  callsign: string;
+  type: string;
+}
 
 export interface GameOver {
   reason: string;
@@ -238,7 +260,7 @@ export class Game {
   private inbound: { at: number; priority: boolean; ac?: Aircraft; emergency?: Emergency }[] = [];
   private pendingEmergencies: { at: number; kind: EmergencyKind }[];
   private emergencyForNextDeparture: EmergencyKind | null = null;
-  private lastHeavyDeparture = -1e9;
+  private liftoffs: Liftoff[] = [];
   private sepPairs = new Map<string, number>();
   private validExits = new Map<string, { runwayNode: string; hold: string }[]>();
   private usedCallsigns = new Set<string>();
@@ -350,6 +372,7 @@ export class Game {
       case 'clearLand':
         ac.landingCleared = true;
         this.pilot(ac, `Cleared to land runway ${ac.runway.name}, ${ac.spoken}.`);
+        this.checkLandingClearance(ac);
         break;
       case 'goAround': {
         const justified = this.goAroundJustified(ac);
@@ -461,7 +484,7 @@ export class Game {
       this.usedCallsigns.add(callsign);
       const typeId = this.rng.pick(al.fleet);
       const type = TYPES[typeId];
-      return { callsign, spoken: `${al.tel} ${n}${type.wake === 'H' ? ' heavy' : ''}`, type };
+      return { callsign, spoken: `${al.tel} ${n}${wakeSuffix(type.wake)}`, type };
     }
     throw new Error('ran out of callsigns');
   }
@@ -516,7 +539,7 @@ export class Game {
   /** Put an arrival on final. Returns null if there is no room. */
   spawnArrival(opts: { dist?: number; emergency?: Emergency; heavy?: boolean; force?: boolean; ac?: Aircraft } = {}): Aircraft | null {
     const d = opts.dist ?? FINAL_SPAWN_DIST;
-    if (!opts.force && !this.finalHasRoom(d, opts.ac?.type.wake === 'H' || !!opts.heavy)) return null;
+    if (!opts.force && !this.finalHasRoom(d, opts.ac?.type.wake ?? (opts.heavy ? 'H' : 'M'))) return null;
     const ac = opts.ac ?? this.baseAircraft('arrival', opts.heavy ?? this.rng.chance(this.level.heavyChance));
     if (!opts.ac) this.spawned++;
     ac.phase = 'final';
@@ -579,15 +602,34 @@ export class Game {
     return free.length ? this.rng.pick(free) : null;
   }
 
-  private finalHasRoom(d: number, heavy: boolean): boolean {
+  /** Approach control only feeds an arrival in with the in-trail and wake spacing for its category. */
+  private finalHasRoom(d: number, wake: Wake, extra = 0): boolean {
     for (const o of this.aircraft) {
       if (o.phase !== 'final' || o.runway !== this.arrEnd) continue;
       const gap = d - o.finalDist;
-      // Behind a heavy needs wake spacing; a heavy placed ahead of others likewise.
-      const need = (gap > 0 ? o.type.wake === 'H' : heavy) ? HEAVY_SPACING : ARRIVAL_SPACING;
+      const need = extra + (gap > 0 ? approachSpacingMetres(this.region, o.type.wake, wake) : approachSpacingMetres(this.region, wake, o.type.wake));
       if (Math.abs(gap) < need) return false;
     }
     return true;
+  }
+
+  get region(): Region {
+    return this.icao ? 'ICAO' : 'FAA';
+  }
+
+  /**
+   * Seconds this departure must still wait for wake turbulence behind aircraft that lifted off from
+   * its runway (0 when it may roll). `behind` names the aircraft that sets the wait.
+   */
+  wakeWait(ac: Aircraft): { seconds: number; behind: Liftoff | null; required: number } {
+    let best: { seconds: number; behind: Liftoff | null; required: number } = { seconds: 0, behind: null, required: 0 };
+    for (const l of this.liftoffs) {
+      if (l.runwayId !== ac.runwayId) continue;
+      const need = departureWakeSeconds(this.region, l.wake, ac.type.wake);
+      const left = need - (this.t - l.t);
+      if (left > best.seconds) best = { seconds: left, behind: l, required: need };
+    }
+    return best;
   }
 
   private spawnLogic(): void {
@@ -634,10 +676,10 @@ export class Game {
     if (!due.length) return;
     const next = due.find((e) => e.priority) ?? due[0];
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
-    const heavy = next.ac.type.wake === 'H';
     // Emergencies get a shorter final when approach can squeeze them in.
     const dist = next.priority ? 8000 : FINAL_SPAWN_DIST;
-    if (!this.finalHasRoom(dist, heavy)) return;
+    // Approach gives an emergency extra room so it is not followed or led too closely.
+    if (!this.finalHasRoom(dist, next.ac.type.wake, next.priority ? 2800 : 0)) return;
     this.inbound.splice(this.inbound.indexOf(next), 1);
     this.spawnArrival({ dist, ac: next.ac, force: true, emergency: next.emergency ?? next.ac.emergency });
   }
@@ -687,6 +729,7 @@ export class Game {
         return this.updateStopped(ac, dt);
       case 'holding':
       case 'lined':
+        this.checkLuaw(ac);
         this.maybeRemind(ac);
         return;
       case 'parked':
@@ -717,7 +760,8 @@ export class Game {
     ac.alt = d > 0 ? d * GLIDE + 15 : Math.max(0, 15 * (1 + d / TOUCHDOWN));
     // Remind controller of missing landing clearance at 2.5 NM.
     if (!ac.landingCleared && before > 4600 && d <= 4600) this.pilot(ac, `${ac.spoken}, 2 and a half mile final runway ${ac.runway.name}, request landing clearance.`, 'warn');
-    if (!ac.landingCleared && before > CLEARANCE_LIMIT && d <= CLEARANCE_LIMIT) {
+    const limit = this.icao ? CLEARANCE_LIMIT_ICAO : CLEARANCE_LIMIT_FAA;
+    if (!ac.landingCleared && before > limit && d <= limit) {
       this.pilot(ac, `${ac.spoken}, no landing clearance, going around.`, 'bad');
       this.penalize(ac, PENALTY.noClearance, 'No landing clearance: pilot went around');
       this.startGoAround(ac, 'noclearance');
@@ -727,7 +771,7 @@ export class Game {
       const blocker = this.runwayBlocker(ac.runwayId, ac);
       if (blocker) {
         this.pilot(ac, `${ac.spoken}, going around, traffic on the runway!`, 'bad');
-        this.penalize(ac, PENALTY.occupiedGoAround, `Cleared to land on an occupied runway (${blocker.callsign})`);
+        this.penalize(ac, PENALTY.occupiedGoAround, `Runway not clear at the threshold (${blocker.callsign})`);
         this.startGoAround(ac, 'occupied');
         return;
       }
@@ -768,7 +812,7 @@ export class Game {
   }
 
   private decelFor(ac: Aircraft): number {
-    return ac.type.decel * (this.level.weather.wet ? 0.7 : 1);
+    return ac.type.decel * (this.level.weather.wet ? 0.8 : 1);
   }
 
   private updateLanding(ac: Aircraft, dt: number): void {
@@ -850,11 +894,23 @@ export class Game {
       this.inbound.unshift({ at: this.t + 60, priority: true, ac, emergency: 'engine' });
       return;
     }
-    if (dist(ac.pos, this.airport.view.center) > HANDOFF_DIST) {
+    if (!ac.flags.has('handedOff') && ac.engineFailAt === null && this.pastRunwayEnd(ac) > DEPARTURE_HANDOFF) {
+      ac.flags.add('handedOff');
       this.atc(ac, `${ac.spoken}, contact departure, good day.`);
+      this.pilot(ac, `Contact departure, ${ac.spoken}, good day.`);
+    }
+    if (dist(ac.pos, this.airport.view.center) > HANDOFF_DIST) {
+      if (!ac.flags.has('handedOff')) this.atc(ac, `${ac.spoken}, contact departure, good day.`);
       this.completeFlight(ac);
       this.aircraft = this.aircraft.filter((a) => a !== ac);
     }
+  }
+
+  /** Metres flown beyond the departure end of the aircraft's runway (negative before it). */
+  private pastRunwayEnd(ac: Aircraft): number {
+    const r = runwayById(this.airport, ac.runwayId);
+    const along = runwayCoords(r, ac.pos).along;
+    return r.ends[0] === ac.runway ? along - r.length : -along;
   }
 
   private flyFree(ac: Aircraft, dt: number, turnRate: number): void {
@@ -896,6 +952,29 @@ export class Game {
   }
 
   /** Ground aircraft (other than `self`) inside the runway strip. */
+  /** Procedural checks on a landing clearance that was just issued. */
+  private checkLandingClearance(ac: Aircraft): void {
+    const blocker = this.runwayBlocker(ac.runwayId, ac);
+    if (!blocker || this.isAirborne(blocker)) return;
+    const lined = blocker.phase === 'lined' || blocker.phase === 'lineup';
+    if (!this.icao && lined && blocker.runwayId === ac.runwayId) {
+      this.penalize(ac, PENALTY.clearedWithLuaw, `Cleared to land with ${blocker.callsign} in line up and wait (FAA: no anticipated separation with LUAW)`);
+    } else if (this.icao && blocker.phase !== 'takeoff') {
+      this.penalize(ac, PENALTY.clearedOccupied, `Cleared to land with ${blocker.callsign} on the runway (ICAO: clear to land only once the runway is free)`);
+    }
+  }
+
+  /** A departure left in line up and wait too long while an arrival closes in (the LAX 1991 scenario). */
+  private checkLuaw(ac: Aircraft): void {
+    if (ac.phase !== 'lined' || ac.flags.has('luawWarned')) return;
+    if (this.t - (ac.linedAt ?? this.t) < LUAW_LIMIT) return;
+    const arrival = this.aircraft.find((o) => o.phase === 'final' && o.runwayId === ac.runwayId && o.finalDist < 3 * 1852);
+    if (!arrival) return;
+    ac.flags.add('luawWarned');
+    this.pilot(ac, `${ac.spoken}, we've been in position for a while, traffic on final, confirm we are still number one?`, 'warn');
+    this.penalize(ac, PENALTY.luawTooLong, `${ac.callsign} left in line up and wait over 90 s with ${arrival.callsign} on final`);
+  }
+
   runwayBlocker(runwayId: string, self?: Aircraft): Aircraft | null {
     const r = runwayById(this.airport, runwayId);
     for (const o of this.aircraft) {
@@ -1055,8 +1134,7 @@ export class Game {
       ac.waitReason = 'holdingPoint';
       ac.waitTime = 0;
       ac.hdg = headingOf(sub(this.airport.nodes.get(ac.runway.thresholdNode)!.pos, ac.pos));
-      const wake = this.t - this.lastHeavyDeparture < WAKE_DEPARTURE_GAP && ac.type.wake !== 'H' ? '' : '';
-      this.call(ac, this.icao ? `${ac.spoken}, holding point runway ${ac.runway.name}, ready for departure.` : `${ac.spoken}, holding short runway ${ac.runway.name}, ready for departure.${wake}`);
+      this.call(ac, this.icao ? `${ac.spoken}, holding point runway ${ac.runway.name}, ready for departure.` : `${ac.spoken}, holding short runway ${ac.runway.name}, ready for departure.`);
     }
   }
 
@@ -1183,6 +1261,7 @@ export class Game {
         ac.speed = 0;
         ac.phase = 'lined';
         ac.lastCall = this.t;
+        ac.linedAt = this.t;
       }
     }
   }
@@ -1195,11 +1274,12 @@ export class Game {
     ac.pos = { ...this.airport.nodes.get(order[0])!.pos };
     ac.hdg = ac.runway.heading;
     ac.phase = 'takeoff';
-    if (this.t - this.lastHeavyDeparture < WAKE_DEPARTURE_GAP && ac.type.wake !== 'H' && this.lastHeavyRunway === ac.runwayId) {
-      this.penalize(ac, PENALTY.wake, 'Wake turbulence: departed less than 2 minutes behind a heavy');
+    const w = this.wakeWait(ac);
+    if (w.behind && w.seconds > 0) {
+      const mins = w.required / 60;
+      this.penalize(ac, PENALTY.wake, `Wake turbulence: rolled ${Math.round(this.t - w.behind.t)} s behind ${w.behind.callsign} (${w.behind.type}), ${mins} min required`);
     }
   }
-  private lastHeavyRunway = '';
 
   private updateTakeoff(ac: Aircraft, dt: number): void {
     ac.speed += ac.type.accel * dt;
@@ -1219,9 +1299,10 @@ export class Game {
       ac.targetAlt = 1500;
       ac.targetSpeed = 110;
       ac.targetHdg = ac.runway.heading;
-      if (ac.type.wake === 'H') {
-        this.lastHeavyDeparture = this.t;
-        this.lastHeavyRunway = ac.runwayId;
+      if (ac.type.wake !== 'M') {
+        this.liftoffs.push({ t: this.t, runwayId: ac.runwayId, wake: ac.type.wake, callsign: ac.callsign, type: ac.type.icao });
+        // Only the last few minutes matter.
+        this.liftoffs = this.liftoffs.filter((l) => this.t - l.t < 240);
       }
     }
   }

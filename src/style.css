@@ -116,6 +116,7 @@ kbd { background: #0b1115; border: 1px solid var(--line); border-bottom-width: 2
 .s-type, .s-rwy { color: var(--muted); font-family: ui-monospace, monospace; }
 .s-rwy { margin-left: auto; }
 .s-em { color: var(--em); font-weight: 700; font-size: 11px; animation: blink 0.8s steps(2) infinite; }
+.s-wake { color: #ffb74d; font-weight: 700; font-size: 11px; font-variant-numeric: tabular-nums; border: 1px solid #ffb74d66; border-radius: 3px; padding: 0 4px; }
 .s-sub { justify-content: space-between; color: #b9c8d4; margin-top: 2px; }
 .s-info { font-family: ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
 .late { color: #ff7b7b; }

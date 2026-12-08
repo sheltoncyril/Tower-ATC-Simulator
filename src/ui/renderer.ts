@@ -410,9 +410,9 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.fillStyle = '#d6dee6';
     let line2: string;
     if (air) {
-      line2 = `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake === 'H' ? '/H' : ''}`;
+      line2 = `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''}`;
     } else {
-      line2 = `${ac.type.icao}${ac.type.wake === 'H' ? '/H' : ''} ${shortStatus(game, ac)}`;
+      line2 = `${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''} ${shortStatus(game, ac)}`;
     }
     ctx.fillText(line2, tag.x, tag.y + 22);
     if (ac.phase === 'final') {
