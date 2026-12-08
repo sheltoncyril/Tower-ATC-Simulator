@@ -75,6 +75,18 @@ export const AIRLINES: Record<string, Airline> = {
   AXB: { icao: 'AXB', tel: 'Express India', fleet: ['B738', 'A320'], numbers: [1000, 2999] },
   SVA: { icao: 'SVA', tel: 'Saudia', fleet: ['A320', 'B789'], numbers: [500, 599] },
   ETD: { icao: 'ETD', tel: 'Etihad', fleet: ['B789', 'A320'], numbers: [1, 999] },
+  BAWS: { icao: 'BAW', tel: 'Speedbird', fleet: ['A320', 'A321', 'A320'], numbers: [300, 999] },
+  EIN: { icao: 'EIN', tel: 'Shamrock', fleet: ['A320', 'A321'], numbers: [100, 999] },
+  RYR: { icao: 'RYR', tel: 'Ryanair', fleet: ['B738'], numbers: [1000, 9999] },
+  EZY: { icao: 'EZY', tel: 'Easy', fleet: ['A320', 'A321'], numbers: [10, 9999] },
+  VIR: { icao: 'VIR', tel: 'Virgin', fleet: ['B789', 'A359'], numbers: [1, 499] },
+  AFR: { icao: 'AFR', tel: 'Airfrance', fleet: ['A320', 'A321'], numbers: [1000, 1999] },
+  KLM: { icao: 'KLM', tel: 'KLM', fleet: ['B737', 'E175'], numbers: [1000, 1999] },
+  IBE: { icao: 'IBE', tel: 'Iberia', fleet: ['A320', 'A321'], numbers: [3000, 3999] },
+  SAS: { icao: 'SAS', tel: 'Scandinavian', fleet: ['A320', 'CRJ9'], numbers: [500, 1599] },
+  WZZ: { icao: 'WZZ', tel: 'Wizz Air', fleet: ['A321', 'A320'], numbers: [1000, 9999] },
+  TOM: { icao: 'TOM', tel: 'Tomjet', fleet: ['B738', 'B789'], numbers: [1, 999] },
+  DLHS: { icao: 'DLH', tel: 'Lufthansa', fleet: ['A320', 'A321'], numbers: [900, 999] },
   SIA: { icao: 'SIA', tel: 'Singapore', fleet: ['A359', 'B77W'], numbers: [500, 509] },
 };
 

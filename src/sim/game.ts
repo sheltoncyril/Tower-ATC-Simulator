@@ -387,7 +387,7 @@ export class Game {
         break;
       case 'clearTakeoff':
         ac.takeoffCleared = true;
-        this.pilot(ac, `Cleared for takeoff runway ${ac.runway.name}, ${ac.spoken}.`);
+        this.pilot(ac, `Cleared for ${this.icao ? 'take-off' : 'takeoff'} runway ${ac.runway.name}, ${ac.spoken}.`);
         if (ac.phase === 'holding') this.startLineup(ac, true);
         else if (ac.phase === 'lined') this.startTakeoffRoll(ac);
         break;
@@ -427,7 +427,7 @@ export class Game {
           case 'vacated':
             return 'Runway vacated, request taxi';
           case 'holdingPoint':
-            return `Holding short ${ac.runway.name}, ready`;
+            return this.icao ? `Holding point ${ac.runway.name}, ready` : `Holding short ${ac.runway.name}, ready`;
           case 'runway':
             return 'Stopped on runway, request taxi';
         }
@@ -542,7 +542,7 @@ export class Game {
     } else if (ac.emergency === 'engine') {
       this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, engine failure, ${nm} mile final runway ${ac.runway.name}, we will stop on the runway, request fire services.`, 'emergency');
     } else {
-      this.pilot(ac, `${this.airport.name} tower, ${ac.spoken}, ${nm} mile final runway ${ac.runway.name}.`);
+      this.pilot(ac, this.icao ? `${this.towerName} Tower, ${ac.spoken}, established ILS runway ${ac.runway.name}, ${nm} miles.` : `${this.airport.name} tower, ${ac.spoken}, ${nm} mile final runway ${ac.runway.name}.`);
     }
     if (ac.emergency && !ac.flags.has('emergencyCounted')) {
       ac.flags.add('emergencyCounted');
@@ -568,7 +568,7 @@ export class Game {
     if (opts.emergency === 'rejectedTakeoff') ac.rejectAt = ac.type.vR * 0.55;
     if (opts.emergency === 'departureEngine') ac.engineFailAt = 320;
     this.aircraft.push(ac);
-    this.pilot(ac, `Tower, ${ac.spoken}, ${node.stand}, ready to taxi, information Alpha.`);
+    this.pilot(ac, this.icao ? `${this.towerName} Tower, ${ac.spoken}, ${node.stand}, information Alpha, request taxi.` : `Tower, ${ac.spoken}, ${node.stand}, ready to taxi, information Alpha.`);
     ac.requested = true;
     return ac;
   }
@@ -1056,7 +1056,7 @@ export class Game {
       ac.waitTime = 0;
       ac.hdg = headingOf(sub(this.airport.nodes.get(ac.runway.thresholdNode)!.pos, ac.pos));
       const wake = this.t - this.lastHeavyDeparture < WAKE_DEPARTURE_GAP && ac.type.wake !== 'H' ? '' : '';
-      this.call(ac, `${ac.spoken}, holding short runway ${ac.runway.name}, ready for departure.${wake}`);
+      this.call(ac, this.icao ? `${ac.spoken}, holding point runway ${ac.runway.name}, ready for departure.` : `${ac.spoken}, holding short runway ${ac.runway.name}, ready for departure.${wake}`);
     }
   }
 
@@ -1107,7 +1107,13 @@ export class Game {
     const crossings = routeCrossings(ap, route).map((r) => this.activeName.get(r));
     const where = ac.kind === 'arrival' ? ap.nodes.get(dest)!.stand : `runway ${ac.runway.name}`;
     const hs = crossings.length ? `, hold short of runway ${crossings[0]}` : '';
-    const clearance = ac.kind === 'arrival' ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}` : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${hs}`;
+    const clearance = this.icao
+      ? ac.kind === 'arrival'
+        ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}`
+        : `taxi to holding point runway ${ac.runway.name}${via ? ` via ${via}` : ''}${hs}, QNH ${this.qnh}`
+      : ac.kind === 'arrival'
+        ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}`
+        : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${hs}`;
     const atcPhrase = `${ac.spoken}, ${clearance}.`;
     this.atc(ac, atcPhrase);
     this.pilot(ac, `${clearance.charAt(0).toUpperCase()}${clearance.slice(1)}, ${ac.spoken}.`);
@@ -1139,6 +1145,16 @@ export class Game {
     const ahead = order.filter((id, i) => i <= exitIdx && along(ap.nodes.get(id)!.pos) > my + 0.5);
     const behind = exitIdx >= 0 && along(ap.nodes.get(exit.runwayNode)!.pos) < my - 1;
     return behind ? [here, exit.runwayNode, exit.hold] : [here, ...ahead, exit.hold];
+  }
+
+  /** Short tower name, e.g. "Heathrow" for "London Heathrow". */
+  get towerName(): string {
+    const n = this.airport.name.replace(/ International$/, '');
+    return n.startsWith('London ') ? n.slice(7) : n.split(' ')[0] === 'Bengaluru' ? 'Bengaluru' : n;
+  }
+
+  get qnh(): number {
+    return 1000 + (this.level.seed % 27);
   }
 
   private freeStandFor(ac: Aircraft): string {
@@ -1356,11 +1372,32 @@ export class Game {
   }
 
   /** Controller phraseology (FAA style) for a command. */
+  /** ICAO (Europe/Asia/Middle East) or FAA (US) phraseology. */
+  get icao(): boolean {
+    return this.airport.region === 'ICAO';
+  }
+
   phraseFor(ac: Aircraft, kind: CommandKind, runwayOverride?: string): string {
     const cs = ac.spoken;
     const rw = runwayOverride ?? ac.runway.name;
     const w = this.level.weather;
-    const wind = `wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gust ${w.gustKt}` : ''}`;
+    const wind = this.icao
+      ? `wind ${pad3(w.windDir)} degrees ${w.windKt} knots${w.gustKt ? ` gusting ${w.gustKt}` : ''}`
+      : `wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gust ${w.gustKt}` : ''}`;
+    if (this.icao) {
+      switch (kind) {
+        case 'clearLand':
+          return `${cs}, ${wind}, runway ${rw}, cleared to land.`;
+        case 'goAround':
+          return `${cs}, go around, I say again, go around. Climb to altitude 3000 feet.`;
+        case 'clearTakeoff':
+          return `${cs}, ${wind}, runway ${rw}, cleared for take-off.`;
+        case 'cancelTakeoff':
+          return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, ${cs} stop immediately.` : `${cs}, hold position, cancel take-off, I say again, cancel take-off.`;
+        case 'taxi':
+          return ac.kind === 'arrival' ? `${cs}, taxi to stand.` : `${cs}, taxi to holding point runway ${rw}.`;
+      }
+    }
     switch (kind) {
       case 'clearLand':
         return `${cs}, runway ${rw}, ${wind}, cleared to land.`;
