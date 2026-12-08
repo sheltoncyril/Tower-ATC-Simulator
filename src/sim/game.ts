@@ -13,7 +13,7 @@ import {
 import { AIRPORTS } from './airports';
 import { AIRLINES, type AircraftType, TYPES, type Wake, spellDigits } from './fleet';
 import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale, sub } from './geom';
-import type { EmergencyKind, LevelDef } from './levels';
+import type { DisruptionKind, EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
 import { type Role, roleCan, ROLE_NAMES } from './roles';
@@ -120,6 +120,7 @@ export interface GameSnapshot {
   aircraft: AircraftSnapshot[];
   wx: { state: WeatherState; reported: WeatherState; atisIndex: number; cells: Cell[] };
   liftoffs: Liftoff[];
+  inspection: Inspection | null;
   logFrom: number;
   log: RadioMsg[];
 }
@@ -225,6 +226,10 @@ const DELAY_GRACE = 90;
 
 export const PENALTY = {
   noClearance: -150,
+  /** A landing, takeoff, line-up or crossing clearance on a runway closed for inspection. */
+  clearedClosed: -100,
+  /** Kept using a runway that airport operations needed to inspect. */
+  inspectionDelayed: -60,
   /** FAA 3-10-6: no anticipating separation while traffic is in line up and wait. */
   clearedWithLuaw: -60,
   /** ICAO: landing clearance only once the runway is free. */
@@ -267,6 +272,27 @@ export interface ReadbackError {
   runwayId?: string;
   at: number;
 }
+
+/** Airport operations inspecting a runway after a bird strike or debris report. */
+export interface Inspection {
+  runwayId: string;
+  reason: DisruptionKind;
+  /** pending: waiting for the controller to give the runway up; active: vehicle on the runway. */
+  state: 'pending' | 'active';
+  since: number;
+  /** Metres driven along the runway. */
+  progress: number;
+  pos: Vec;
+  hdg: number;
+  delayed: boolean;
+  /** Aircraft already lined up when the inspection was called: they may still depart first. */
+  exempt: string[];
+}
+
+/** Inspection vehicle speed along the runway (about 40 kt, a careful look). */
+const INSPECTION_SPEED = 20;
+/** How long the controller has to give the runway to airport operations before it counts as delayed. */
+const INSPECTION_GRACE = 120;
 
 /** A heavy or super lifting off, remembered for departure wake intervals. */
 export interface Liftoff {
@@ -344,11 +370,16 @@ export class Game {
     for (const r of this.airport.runways) this.activeName.set(r.id, r.ends[1].name);
     this.activeName.set(d.runway.id, d.end.name);
     this.activeName.set(a.runway.id, a.end.name);
+    this.closedTaxiways = new Set(level.closedTaxiways ?? []);
+    for (const name of this.closedTaxiways) {
+      if (!this.airport.edges.some((e) => e.name === name)) throw new Error(`${this.airport.icao}: no taxiway ${name} to close`);
+    }
     this.computeExits();
     if (!this.validExits.get(`${a.runway.id}|${a.end.name}`)?.length) throw new Error(`${this.airport.icao}: runway ${a.end.name} has no exit that leads to a gate`);
     this.nextArrival = level.tutorial ? Infinity : 5;
     this.nextDeparture = level.tutorial ? Infinity : 15;
     this.pendingEmergencies = [...(level.emergencies ?? [])].sort((p, q) => p.at - q.at);
+    this.pendingDisruptions = [...(level.disruptions ?? [])].sort((p, q) => p.at - q.at);
     this.wx = new WeatherSim(
       { ...level.weather, qnh: level.weather.qnh ?? 1000 + (level.seed % 27) },
       this.airport.view.center,
@@ -359,6 +390,10 @@ export class Game {
     const w = this.wx.reported;
     this.sys(`${this.airport.name} (${this.airport.icao}) tower is open. Landing runway ${a.end.name}, departing runway ${d.end.name}. Wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gusting ${w.gustKt}` : ''} knots. Information ${this.wx.atisWord} is current.`);
     if (this.wx.lvp) this.sys('Low visibility procedures are in force.', 'warn');
+    if (this.closedTaxiways.size) {
+      const list = [...this.closedTaxiways];
+      this.sys(`NOTAM: taxiway${list.length > 1 ? 's' : ''} ${list.join(', ')} closed (works in progress). Routes avoid ${list.length > 1 ? 'them' : 'it'}.`, 'warn');
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -389,6 +424,7 @@ export class Game {
     this.t += dt;
     if (this.wx.update(dt)) this.onAtisChange();
     this.spawnLogic();
+    this.updateDisruptions(dt);
     for (const ac of [...this.aircraft]) this.updateAircraft(ac, dt);
     this.aircraft = this.aircraft.filter((a) => !(a.phase === 'parked' && a.doneAt !== null && this.t - a.doneAt > 6));
     this.checkSafety();
@@ -446,6 +482,12 @@ export class Game {
   }
 
   private issuer: Role | undefined;
+  inspection: Inspection | null = null;
+  private pendingDisruptions: { at: number; kind: DisruptionKind }[];
+  /** A disruption that will happen to the next suitable aircraft. */
+  private armedDisruption: DisruptionKind | null = null;
+  /** Taxiways closed by NOTAM for this shift (works in progress); never routed through. */
+  readonly closedTaxiways: ReadonlySet<string>;
   private readonly rareRng: Rng;
   /** Spawn number at which a similar callsign joins (-1: not this shift). */
   private readonly similarAt: number;
@@ -488,6 +530,7 @@ export class Game {
       this.pilot(ac, `Unable, ${ac.spoken}, there's a cell on the departure path. We'll wait for it to pass.`, 'warn');
       return { ok: false, message: `${ac.callsign} won't take off into the storm cell on the departure path.` };
     }
+    this.checkClosedRunway(ac, cmd.kind);
     switch (cmd.kind) {
       case 'clearLand': {
         ac.landingCleared = true;
@@ -845,7 +888,10 @@ export class Game {
     // First due entry, priority (emergency) entries first.
     const due = this.inbound.filter((e) => e.at <= this.t);
     if (!due.length) return;
-    const next = due.find((e) => e.priority) ?? due[0];
+    // Approach holds normal arrivals while the landing runway is closed for an inspection.
+    const closed = !!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id);
+    const next = due.find((e) => e.priority) ?? (closed ? undefined : due[0]);
+    if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
     // Emergencies get a shorter final when approach can squeeze them in.
     const dist = next.priority ? 8000 : FINAL_SPAWN_DIST;
@@ -853,6 +899,107 @@ export class Game {
     if (!this.finalHasRoom(dist, next.ac.type.wake, next.priority ? 2800 : 0)) return;
     this.inbound.splice(this.inbound.indexOf(next), 1);
     this.spawnArrival({ dist, ac: next.ac, force: true, emergency: next.emergency ?? next.ac.emergency });
+  }
+
+  // -------------------------------------------------------------------------
+  // Disruptions: bird strikes and debris close a runway for an inspection
+  // -------------------------------------------------------------------------
+
+  private updateDisruptions(dt: number): void {
+    while (this.pendingDisruptions.length && this.pendingDisruptions[0].at <= this.t) {
+      this.armedDisruption = this.pendingDisruptions.shift()!.kind;
+    }
+    if (this.armedDisruption && !this.inspection) {
+      if (this.armedDisruption === 'birdStrike') {
+        const ac = this.aircraft.find((a) => a.kind === 'departure' && a.phase === 'climb' && a.alt > 60 && a.alt < 400 && !a.emergency);
+        if (ac) {
+          this.pilot(ac, `${ac.spoken}, we hit a flock of birds on the climb out, engines look normal, continuing.`, 'warn');
+          this.startInspection(ac.runwayId, 'birdStrike');
+        }
+      } else {
+        const ac = this.aircraft.find(
+          (a) => a.flags.has('fodWitness') && !this.isAirborne(a) && a.phase !== 'landing' && !inRunwayStrip(runwayById(this.airport, a.runwayId), a.pos),
+        );
+        if (ac) {
+          ac.flags.delete('fodWitness');
+          this.pilot(ac, `Tower, ${ac.spoken}, be advised, there's debris on runway ${ac.runway.name}, looks like a piece of metal around midfield.`, 'warn');
+          this.startInspection(ac.runwayId, 'fod');
+        }
+      }
+    }
+    const insp = this.inspection;
+    if (!insp) return;
+    const r = runwayById(this.airport, insp.runwayId);
+    const name = this.activeName.get(r.id);
+    if (insp.state === 'pending') {
+      if (this.runwayFreeForInspection(insp.runwayId)) {
+        insp.state = 'active';
+        insp.since = this.t;
+        const [a, b] = r.ends;
+        insp.pos = { ...a.threshold };
+        insp.hdg = headingOf(sub(b.threshold, a.threshold));
+        this.sys(`Ops 1 is on runway ${name} for the inspection. Runway ${name} is closed.`, 'warn');
+      } else if (!insp.delayed && this.t - insp.since > INSPECTION_GRACE) {
+        insp.delayed = true;
+        this.penalize(null, 'inspectionDelayed', `Runway ${name} inspection delayed: the runway was kept in use for over 2 minutes`);
+      }
+      return;
+    }
+    insp.progress += INSPECTION_SPEED * dt;
+    const [a, b] = r.ends;
+    const f = Math.min(1, insp.progress / r.length);
+    insp.pos = { x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f };
+    if (f >= 1) {
+      this.inspection = null;
+      const found = insp.reason === 'birdStrike' ? 'bird remains removed' : 'debris removed';
+      this.sys(`Ops 1 is off runway ${name}: inspection complete, ${found}. Runway ${name} is open.`, 'good');
+    }
+  }
+
+  private startInspection(runwayId: string, reason: DisruptionKind): void {
+    this.armedDisruption = null;
+    const exempt = this.aircraft.filter((o) => (o.phase === 'lineup' || o.phase === 'lined') && this.runwaysConflict(o.runwayId, runwayId)).map((o) => o.callsign);
+    this.inspection = { runwayId, reason, state: 'pending', since: this.t, progress: 0, pos: { x: 0, y: 0 }, hdg: 0, delayed: false, exempt };
+    const name = this.activeName.get(runwayId);
+    const why = reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris';
+    this.sys(
+      `Airport operations need runway ${name} for an inspection after ${why}. Stop clearing aircraft onto it; Ops 1 will enter as soon as it is free. Approach is holding new arrivals for it.`,
+      'warn',
+    );
+  }
+
+  /** Nothing on, cleared onto, or about to use the runway (or one that intersects it). */
+  private runwayFreeForInspection(runwayId: string): boolean {
+    const r = runwayById(this.airport, runwayId);
+    for (const o of this.aircraft) {
+      if (o.phase === 'parked') continue;
+      if (!this.isAirborne(o) && inRunwayStrip(r, o.pos)) return false;
+      if (!this.runwaysConflict(o.runwayId, runwayId)) continue;
+      if (o.phase === 'final' && o.landingCleared) return false;
+      if (o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'takeoff' || o.phase === 'landing' || o.phase === 'stopped') return false;
+      if (o.kind === 'departure' && o.takeoffCleared && !this.isAirborne(o)) return false;
+    }
+    // Cleared to cross but not across yet.
+    return !this.aircraft.some((o) => o.phase === 'taxi' && o.crossCleared.has(runwayId) && this.nextCrossing(o) === runwayId);
+  }
+
+  /** Clearances onto a runway closed for inspection are a serious error. */
+  private checkClosedRunway(ac: Aircraft, kind: CommandKind): void {
+    const insp = this.inspection;
+    if (!insp) return;
+    if (kind === 'clearTakeoff' && insp.state === 'pending' && insp.exempt.includes(ac.callsign)) return;
+    const onto =
+      kind === 'clearLand' || kind === 'clearTakeoff' || kind === 'lineUp'
+        ? this.runwaysConflict(ac.runwayId, insp.runwayId)
+        : kind === 'cross' && this.nextCrossing(ac) === insp.runwayId;
+    if (onto) this.penalize(ac, 'clearedClosed', `Cleared ${ac.callsign} onto runway ${this.activeName.get(insp.runwayId)} while it was closed for inspection`);
+  }
+
+  /** True while a runway is closed or waiting to close for an inspection (for the UI and bots). */
+  runwayClosed(runwayId: string, ac?: Aircraft): boolean {
+    const insp = this.inspection;
+    if (!insp || !this.runwaysConflict(insp.runwayId, runwayId)) return false;
+    return !(ac && insp.state === 'pending' && insp.exempt.includes(ac.callsign));
   }
 
   // -------------------------------------------------------------------------
@@ -991,6 +1138,7 @@ export class Game {
     while (ac.seg < exitIdx && along(order[ac.seg + 1]) < TOUCHDOWN) ac.seg++;
     ac.pos = add(ac.runway.threshold, scale(dirFromHeading(ac.runway.heading), TOUCHDOWN));
     if (ac.emergency === 'engine') ac.flags.add('disabledStop');
+    if (this.armedDisruption === 'fod') ac.flags.add('fodWitness');
   }
 
   private decelFor(ac: Aircraft): number {
@@ -1116,6 +1264,7 @@ export class Game {
 
   private goAroundJustified(ac: Aircraft): boolean {
     if (this.runwayBlocker(ac.runwayId, ac)) return true;
+    if (this.inspection && this.runwaysConflict(this.inspection.runwayId, ac.runwayId)) return true;
     // Traffic about to use the runway or an intersecting runway.
     for (const o of this.aircraft) {
       if (o === ac) continue;
@@ -1450,7 +1599,7 @@ export class Game {
     } else {
       dest = ac.runway.holdingPoint;
     }
-    const route = findTaxiRoute(ap, start, dest, avoid);
+    const route = findTaxiRoute(ap, start, dest, avoid, this.closedTaxiways);
     if (!route) {
       this.atc(ac, this.phraseFor(ac, 'taxi'));
       this.pilot(ac, `${ac.spoken}, unable to find a route, holding.`, 'warn');
@@ -1504,7 +1653,7 @@ export class Game {
     };
     const my = along(ac.pos);
     const ok = (hold: string, rn: string) =>
-      dest ? !!findTaxiRoute(ap, hold, dest, rn) : ap.stands.some((s) => findTaxiRoute(ap, hold, s, rn));
+      dest ? !!findTaxiRoute(ap, hold, dest, rn, this.closedTaxiways) : ap.stands.some((s) => findTaxiRoute(ap, hold, s, rn, this.closedTaxiways));
     const exits = this.allExits(r.id, endIdx).filter((e) => ok(e.hold, e.runwayNode));
     const exit = exits.find((e) => along(ap.nodes.get(e.runwayNode)!.pos) >= my - 1) ?? exits[exits.length - 1];
     if (!exit) return [];
@@ -1551,6 +1700,7 @@ export class Game {
       })),
       wx: { state: { ...this.wx.state }, reported: { ...this.wx.reported }, atisIndex: this.wx.atisIndex, cells: this.wx.cells.map((c) => ({ ...c })) },
       liftoffs: [...this.liftoffs],
+      inspection: this.inspection ? { ...this.inspection, pos: { ...this.inspection.pos }, exempt: [...this.inspection.exempt] } : null,
       logFrom,
       log: this.log.slice(logFrom),
     };
@@ -1585,6 +1735,7 @@ export class Game {
     this.wx.atisIndex = s.wx.atisIndex;
     this.wx.cells = s.wx.cells;
     this.liftoffs = s.liftoffs;
+    this.inspection = s.inspection ? { ...s.inspection, pos: { ...s.inspection.pos } } : null;
     this.log.length = Math.min(this.log.length, s.logFrom);
     this.log.push(...s.log);
   }
@@ -1747,6 +1898,24 @@ export class Game {
 
   private checkSafety(): void {
     const acs = this.aircraft;
+    const insp = this.inspection;
+    if (insp?.state === 'active') {
+      const r = runwayById(this.airport, insp.runwayId);
+      for (const a of acs) {
+        if (this.isAirborne(a) || a.phase === 'parked' || !inRunwayStrip(r, a.pos)) continue;
+        // Landing or taking off on the closed runway, or anything close to the vehicle (an intersecting runway's traffic at the intersection).
+        const near = dist(a.pos, insp.pos);
+        if ((this.highSpeedRunwayOp(a) && (a.runwayId === insp.runwayId || near < 400)) || near < 150) {
+          this.gameOver(
+            'Runway incursion',
+            `${a.callsign} was on runway ${this.activeName.get(r.id)} while the inspection vehicle was on it. A runway closed for inspection must not be used until operations report it clear.`,
+            [a],
+            insp.pos,
+          );
+          return;
+        }
+      }
+    }
     // Runway incursions during takeoff or landing.
     for (const a of acs) {
       if (!this.highSpeedRunwayOp(a)) continue;
@@ -1950,7 +2119,7 @@ export class Game {
     const res: { runwayNode: string; hold: string }[] = [];
     for (const id of order.slice(1)) {
       for (const e of ap.out.get(id) ?? []) {
-        if (e.runway) continue;
+        if (e.runway || this.closedTaxiways.has(e.name)) continue;
         const to = ap.nodes.get(e.to)!;
         if (to.holdShort === runwayId) res.push({ runwayNode: id, hold: e.to });
       }
@@ -1962,7 +2131,7 @@ export class Game {
     for (const r of this.airport.runways) {
       for (const idx of [0, 1] as const) {
         const exits = this.allExits(r.id, idx).filter((e) =>
-          this.airport.stands.some((s) => findTaxiRoute(this.airport, e.hold, s, e.runwayNode)),
+          this.airport.stands.some((s) => findTaxiRoute(this.airport, e.hold, s, e.runwayNode, this.closedTaxiways)),
         );
         this.validExits.set(`${r.id}|${r.ends[idx].name}`, exits);
       }

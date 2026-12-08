@@ -5,6 +5,14 @@ import type { PenaltyRule, ScoreEvent } from './game';
  * behind each, worst first, so a shift ends with something to learn.
  */
 export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
+  clearedClosed: {
+    title: 'Clearances onto a closed runway',
+    tip: 'Once airport operations need a runway for an inspection, no landing, takeoff, line-up or crossing clearances on it until they report it clear. Send close-in arrivals around and hold departures at the holding point.',
+  },
+  inspectionDelayed: {
+    title: 'Runway inspection delayed',
+    tip: 'After a bird strike or debris report the runway must be checked before the next aircraft uses it. Give it up promptly: stop clearing aircraft onto it and let the vehicle in.',
+  },
   noClearance: {
     title: 'Landing clearances too late',
     tip: 'Pilots need a landing clearance by about 1 NM (US) or decision altitude (elsewhere), or they must go around. Clear each arrival as soon as you know the runway will be free.',

@@ -24,15 +24,18 @@ export function botTick(g: Game): void {
     const cs = ac.callsign;
     // A careful controller listens to every readback.
     if (ac.readbackError && cmds.includes('correctReadback')) g.issue({ callsign: cs, kind: 'correctReadback' });
-    if (cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
+    // A runway closed for inspection: send close-in uncleared arrivals around, clear nothing onto it.
+    const closed = g.runwayClosed(ac.runwayId);
+    if (closed && ac.phase === 'final' && !ac.landingCleared && ac.finalDist < 3000 && cmds.includes('goAround')) g.issue({ callsign: cs, kind: 'goAround' });
+    if (!closed && cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
     if (cmds.includes('taxi')) g.issue({ callsign: cs, kind: 'taxi' });
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
-      if (!runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
+      if (!g.runwayClosed(ac.waitingCross) && !runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
     }
     if ((ac.phase === 'holding' && ac.waitReason === 'holdingPoint') || (ac.phase === 'lined' && cmds.includes('clearTakeoff'))) {
       const wakeOk = g.wakeWait(ac).seconds === 0;
       const airborneAhead = g.aircraft.some((o) => o.phase === 'climb' && o.runwayId === ac.runwayId && o.alt < 250);
-      if ((ac.phase === 'lined' || !runwayBusy(ac.runwayId, ac)) && !arrivalSoon(ac.runwayId, 5500) && wakeOk && !airborneAhead && !g.weatherOnDeparture(ac)) {
+      if (!g.runwayClosed(ac.runwayId, ac) && (ac.phase === 'lined' || !runwayBusy(ac.runwayId, ac)) && !arrivalSoon(ac.runwayId, 5500) && wakeOk && !airborneAhead && !g.weatherOnDeparture(ac)) {
         g.issue({ callsign: cs, kind: 'clearTakeoff' });
       }
     }

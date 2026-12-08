@@ -63,6 +63,8 @@ const C = {
   emergency: '#ff4d4d',
   selected: '#ffffff',
   final: 'rgba(79, 209, 255, 0.35)',
+  closed: '#ff5a4f',
+  vehicle: '#ffb000',
 };
 
 export class Canvas2DRenderer implements GameRenderer {
@@ -119,6 +121,7 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.fillStyle = `rgba(150,160,170,${(0.28 * (1 - vis / 3000)).toFixed(3)})`;
       ctx.fillRect(0, 0, this.cam.w, this.cam.h);
     }
+    this.drawInspection(game, view.now);
     for (const ac of game.aircraft) if (!game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     for (const ac of game.aircraft) if (game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     this.drawOffscreen(game, view);
@@ -202,6 +205,24 @@ export class Canvas2DRenderer implements GameRenderer {
       }
     }
     ctx.globalAlpha = 1;
+    // Taxiways closed by NOTAM: red dashes and an X, like the barricades on the field.
+    if (game.closedTaxiways.size) {
+      ctx.save();
+      ctx.strokeStyle = C.closed;
+      ctx.lineWidth = Math.max(2, 6 * k);
+      ctx.setLineDash([Math.max(3, 20 * k), Math.max(3, 14 * k)]);
+      for (const e of ap.edges) {
+        if (!game.closedTaxiways.has(e.name)) continue;
+        const a = this.cam.toScreen(ap.nodes.get(e.from)!.pos);
+        const b = this.cam.toScreen(ap.nodes.get(e.to)!.pos);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        this.cross({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, Math.max(4, 14 * k), C.closed);
+      }
+      ctx.restore();
+    }
     // Hold-short lines.
     ctx.strokeStyle = C.hold;
     for (const n of ap.nodes.values()) {
@@ -263,6 +284,60 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.fillStyle = C.label;
     ctx.font = '10px system-ui, sans-serif';
     ctx.fillText('TWR', t.x, t.y + 13);
+  }
+
+  /** An X (closure marking) centred on a screen point. */
+  private cross(c: Vec, half: number, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, half / 3);
+    ctx.beginPath();
+    ctx.moveTo(c.x - half, c.y - half);
+    ctx.lineTo(c.x + half, c.y + half);
+    ctx.moveTo(c.x + half, c.y - half);
+    ctx.lineTo(c.x - half, c.y + half);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Runway closed for an inspection: X markings near each end, and the ops vehicle. */
+  private drawInspection(game: Game, now: number): void {
+    const insp = game.inspection;
+    if (!insp) return;
+    const r = game.airport.runways.find((x) => x.id === insp.runwayId);
+    if (!r) return;
+    const k = this.cam.scale;
+    for (const end of r.ends) {
+      const d = dirFromHeading(end.heading);
+      const p = this.cam.toScreen({ x: end.threshold.x + d.x * 300, y: end.threshold.y + d.y * 300 });
+      this.cross(p, Math.max(6, (r.width / 2) * k), insp.state === 'active' ? C.closed : C.vehicle);
+    }
+    if (insp.state !== 'active') return;
+    const ctx = this.ctx;
+    const s = this.cam.toScreen(insp.pos);
+    const sz = Math.max(4, 8 * k);
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate((insp.hdg * Math.PI) / 180);
+    ctx.fillStyle = C.vehicle;
+    ctx.fillRect(-sz / 2, -sz, sz, sz * 2);
+    ctx.restore();
+    // Rotating beacon.
+    if (Math.floor(now / 400) % 2 === 0) {
+      ctx.fillStyle = C.vehicle;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, sz * 1.4, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.35;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = C.vehicle;
+    ctx.font = `bold ${Math.max(10, Math.min(12, 30 * k))}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('OPS 1', s.x + sz + 4, s.y);
   }
 
   private drawRunway(r: Runway, game: Game): void {

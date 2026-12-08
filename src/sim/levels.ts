@@ -1,4 +1,6 @@
 export type EmergencyKind = 'medical' | 'fuel' | 'engine' | 'departureEngine' | 'rejectedTakeoff';
+/** birdStrike: a departure reports hitting birds; fod: an arrival reports debris on the runway. */
+export type DisruptionKind = 'birdStrike' | 'fod';
 
 import type { CellSpec, WeatherChange, WeatherSpec } from './weather';
 
@@ -35,6 +37,8 @@ export interface LevelDef {
   startHour?: number;
   /** Scripted emergencies at given sim times (seconds). */
   emergencies?: { at: number; kind: EmergencyKind }[];
+  /** Scripted disruptions that close a runway for an inspection (from about `at` seconds). */
+  disruptions?: { at: number; kind: DisruptionKind }[];
   /** Chance per gusty approach of a pilot-initiated go-around (not penalised). */
   windshearChance?: number;
   tutorial?: boolean;
@@ -42,6 +46,8 @@ export interface LevelDef {
   readbackErrorChance?: number;
   /** Chance per routine instruction that it is blocked by another transmission (default by difficulty). */
   blockedChance?: number;
+  /** Taxiways closed by NOTAM for the whole shift (works in progress). */
+  closedTaxiways?: string[];
   /** Chance per shift that two similar callsigns share the frequency (default by difficulty). */
   similarCallsignChance?: number;
   /** Star thresholds as a fraction of the maximum score. */
@@ -110,7 +116,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Dublin: Monday morning',
     airport: 'EIDW',
     difficulty: 'Easy',
-    blurb: 'Land 28L, depart the new north runway 28R. Terminals sit between the runways, so no crossings: a gentle start with ICAO phraseology.',
+    blurb: 'Land 28L, depart the new north runway 28R. Terminals sit between the runways, so no crossings: a gentle start with ICAO phraseology. Taxiway E3 is closed for works.',
     arrivalRunway: '28L',
     departureRunway: '28R',
     departureHeading: 280,
@@ -128,6 +134,7 @@ export const LEVELS: LevelDef[] = [
       { at: 420, over: 240, windDir: 280, windKt: 18, gustKt: 28, visibilityM: 5000, ceilingFt: 1200, precip: 'RA', qnh: 1006, label: 'Cold front, rain' },
       { at: 900, over: 300, windDir: 300, windKt: 14, gustKt: 0, visibilityM: 9999, ceilingFt: 3500, precip: '-SHRA', qnh: 1009, label: 'Clearing behind the front' },
     ],
+    closedTaxiways: ['E3'],
     seed: 1001,
   },
   {
@@ -135,7 +142,7 @@ export const LEVELS: LevelDef[] = [
     title: 'San Diego: marine layer, medical emergency',
     airport: 'KSAN',
     difficulty: 'Easy',
-    blurb: 'Busier, misty, damp runway (longer rollouts). A medical emergency and a low-fuel aircraft will need priority.',
+    blurb: 'Busier, misty, damp runway (longer rollouts). A medical emergency and a low-fuel aircraft will need priority. Taxiway B4 is closed for works.',
     arrivalRunway: '27',
     departureRunway: '27',
     departureHeading: 290,
@@ -157,6 +164,7 @@ export const LEVELS: LevelDef[] = [
       { at: 240, over: 240, visibilityM: 500, ceilingFt: 200, precip: 'FG', label: 'Fog' },
       { at: 780, over: 420, visibilityM: 8000, ceilingFt: 1800, precip: 'BR', label: 'Fog burning off' },
     ],
+    closedTaxiways: ['B4'],
     seed: 202,
   },
   {
@@ -164,7 +172,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Gatwick: summer Saturday',
     airport: 'EGKK',
     difficulty: 'Medium',
-    blurb: "The world's busiest single runway: arrivals and departures share 26L. Squeeze departures into the gaps between landings.",
+    blurb: "The world's busiest single runway: arrivals and departures share 26L. Squeeze departures into the gaps between landings. Expect a runway inspection.",
     arrivalRunway: '26L',
     departureRunway: '26L',
     departureHeading: 255,
@@ -178,6 +186,7 @@ export const LEVELS: LevelDef[] = [
     weather: { windDir: 240, windKt: 9, visibilitySm: 10, wet: false, tempC: 24, dewC: 14, label: 'Fair weather cumulus' },
     startHour: 10,
     cells: { from: 500, every: [400, 600], maxIntensity: 2, spread: 7000 },
+    disruptions: [{ at: 480, kind: 'fod' }],
     seed: 1101,
   },
   {
@@ -185,7 +194,7 @@ export const LEVELS: LevelDef[] = [
     title: 'LaGuardia: land 22, depart 13',
     airport: 'KLGA',
     difficulty: 'Medium',
-    blurb: 'Crossing runways. Departures must cross runway 22 and roll through the intersection that landing traffic uses.',
+    blurb: 'Crossing runways. Departures must cross runway 22 and roll through the intersection that landing traffic uses. Watch for birds off Flushing Bay.',
     arrivalRunway: '22',
     departureRunway: '13',
     departureHeading: 160,
@@ -198,6 +207,8 @@ export const LEVELS: LevelDef[] = [
     heavyAirlines: [],
     weather: { windDir: 200, windKt: 12, visibilitySm: 10, wet: false, tempC: 26, dewC: 17, label: 'Scattered clouds' },
     startHour: 17,
+    // LaGuardia sits on Flushing Bay: bird strikes are a known hazard there.
+    disruptions: [{ at: 420, kind: 'birdStrike' }],
     seed: 303,
   },
   {
@@ -275,7 +286,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Los Angeles: south complex',
     airport: 'KLAX',
     difficulty: 'Hard',
-    blurb: 'Close parallel runways: land 25L, depart 25R. Every arrival must cross the departure runway. Heavies need wake turbulence spacing.',
+    blurb: 'Close parallel runways: land 25L, depart 25R. Every arrival must cross the departure runway. Heavies need wake turbulence spacing. Taxiway Y is closed for works.',
     arrivalRunway: '25L',
     departureRunway: '25R',
     departureHeading: 250,
@@ -288,6 +299,7 @@ export const LEVELS: LevelDef[] = [
     heavyAirlines: LONG_HAUL,
     weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, tempC: 21, dewC: 12, label: 'Clear, sea breeze' },
     startHour: 13,
+    closedTaxiways: ['Y'],
     seed: 505,
   },
   {
