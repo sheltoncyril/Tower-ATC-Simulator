@@ -70,3 +70,33 @@ test('help overlay opens and closes', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.locator('.overlay')).toBeHidden();
 });
+
+test('after a shift ends, the replay plays the last moments back and returns to the results', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  await page.locator('[data-speed="4"]').click();
+  await expect(page.locator('.strip').first()).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(3000);
+  // End the shift as an incident would.
+  await page.evaluate(() => {
+    (window as any).__atc.game.over = { reason: 'Test incident', detail: 'Ended by the test.', callsigns: [] };
+  });
+  const replay = page.locator('[data-act="replay"]');
+  await expect(replay).toBeVisible();
+  await replay.click();
+  await expect(page.locator('.replay-bar')).toBeVisible();
+  await expect(page.locator('.overlay')).toBeHidden();
+  const t0 = await page.evaluate(() => (window as any).__atc.game.t);
+  await page.waitForTimeout(600);
+  const t1 = await page.evaluate(() => (window as any).__atc.game.t);
+  expect(t1).toBeGreaterThan(t0);
+  // Instructions are refused while watching.
+  await page.locator('.tx input').fill('go around');
+  await page.locator('.tx input').press('Enter');
+  await expect(page.locator('.feedback')).toContainText('replay');
+  await page.locator('[data-act="replayexit"]').click();
+  await expect(page.locator('.replay-bar')).toHaveCount(0);
+  await expect(page.locator('.card.end')).toBeVisible();
+  expect(errors).toEqual([]);
+});

@@ -66,6 +66,10 @@ seven right, cleared to land". The transcript goes through the same parser as ty
   send. The game sends the callsigns on frequency, the runways and the taxiway names as Whisper's
   prompt, which makes ATC transcripts much more accurate.
 
+## Replay
+
+When a shift ends, **⟲ Replay** plays back the last two minutes: positions, radio calls and score as they were. Drag the slider to scrub, Space to pause, and **Back to results** to return. It is a good way to see exactly how an incident built up. Instructions are off while watching.
+
 ## Weather
 
 Each shift has live weather. The wind drifts and gusts, fronts and fog come and go on a script, and
