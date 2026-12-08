@@ -17,7 +17,10 @@ describe('dialogs over the live map', () => {
   it('the in-game overlay has no backdrop blur (a blur over a canvas redrawn every frame halves the frame rate)', () => {
     const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.overlay\b[^{}]*)\{([^}]*)\}/g)].filter((m) => !/mp-dialog|data-style/.test(m[2]));
     expect(rules.length).toBeGreaterThan(0);
-    for (const r of rules) expect(r[3]).not.toMatch(/backdrop-filter\s*:\s*(?!none)/);
+    for (const r of rules) {
+      const value = r[3].match(/backdrop-filter\s*:\s*([^;]*)/)?.[1].trim();
+      if (value !== undefined) expect(value).toBe('none');
+    }
   });
 });
 
@@ -63,6 +66,26 @@ describe('pilot voices keep up with the radio', () => {
     for (let i = 0; i < 5; i++) s.say(`call ${i}`, false, synth);
     s.say('PAN PAN, PAN PAN, PAN PAN', true, synth);
     expect(queue.map((u) => u.text)).toEqual(['PAN PAN, PAN PAN, PAN PAN']);
+  });
+
+  it('an urgent call cuts in even behind a single unfinished call', () => {
+    const s = voiced();
+    s.say('long routine call', false, synth);
+    s.say('MAYDAY', true, synth);
+    expect(queue.map((u) => u.text)).toEqual(['MAYDAY']);
+  });
+
+  it('late end events from cancelled calls do not free room in the new queue', () => {
+    const s = voiced();
+    s.say('a', false, synth);
+    s.say('b', false, synth);
+    const [a, b] = queue;
+    s.say('PAN PAN', true, synth);
+    a.onend!();
+    b.onerror!();
+    s.say('c', false, synth);
+    s.say('d', false, synth);
+    expect(queue.map((u) => u.text)).toEqual(['PAN PAN', 'c']);
   });
 
   it('says nothing with voices off', () => {

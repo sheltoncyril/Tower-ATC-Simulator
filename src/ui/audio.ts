@@ -68,6 +68,14 @@ export class Sound {
 
   /** Utterances handed to the speech engine that have not finished yet. */
   private speaking = 0;
+  /** Bumped on every cancel, so late end events from cancelled calls do not count. */
+  private generation = 0;
+
+  private cancelSpeech(synth: SpeechSynthesisLike | null): void {
+    this.generation++;
+    this.speaking = 0;
+    synth?.cancel();
+  }
 
   /**
    * Speaks a pilot call. The speech engine plays calls one after another, so at 2x to 8x, or after
@@ -77,24 +85,21 @@ export class Sound {
    */
   say(text: string, urgent = false, synth: SpeechSynthesisLike | null = 'speechSynthesis' in globalThis ? (globalThis.speechSynthesis as SpeechSynthesisLike) : null): void {
     if (!this.voices || this.muted || !synth) return;
-    if (this.speaking >= MAX_SPEECH_BACKLOG) {
-      if (!urgent) return;
-      synth.cancel();
-      this.speaking = 0;
-    }
+    if (urgent && this.speaking > 0) this.cancelSpeech(synth);
+    else if (this.speaking >= MAX_SPEECH_BACKLOG) return;
     const u = new SpeechSynthesisUtterance(text);
     u.rate = 1.15;
     u.pitch = 0.9 + Math.random() * 0.3;
     this.speaking++;
+    const gen = this.generation;
     u.onend = u.onerror = () => {
-      this.speaking = Math.max(0, this.speaking - 1);
+      if (gen === this.generation) this.speaking = Math.max(0, this.speaking - 1);
     };
     synth.speak(u);
   }
 
   /** Stops speech and forgets the queue (leaving a shift). */
   hush(synth: SpeechSynthesisLike | null = 'speechSynthesis' in globalThis ? (globalThis.speechSynthesis as SpeechSynthesisLike) : null): void {
-    synth?.cancel();
-    this.speaking = 0;
+    this.cancelSpeech(synth);
   }
 }
