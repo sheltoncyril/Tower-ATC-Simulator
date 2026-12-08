@@ -17,6 +17,9 @@ import { pickRadius, pinchStep, type Pt } from './gestures';
 import { applyDisplayStyle, canvasRatio, DISPLAY_STYLES, type DisplayStyle, isDisplayStyle } from './theme';
 import { whisperPrompt } from './wav';
 import { WhisperServerSpeechInput } from './whisper';
+import { VERSION, compatibleVersions, versionLabel } from '../version';
+
+const RELEASES_URL = 'https://github.com/sheltoncyril/Tower-ATC-Simulator/releases';
 
 const SPEEDS = [0, 1, 2, 4, 8];
 const BEST_KEY = 'tower-atc-best';
@@ -262,7 +265,10 @@ export class App {
           </section>
         </aside>
       </div>
-      <footer class="menu-foot">Airport layouts are simplified for gameplay and are not for real-world navigation.</footer>`;
+      <footer class="menu-foot">
+        <span>Airport layouts are simplified for gameplay and are not for real-world navigation.</span>
+        <a class="version" href="${RELEASES_URL}" target="_blank" rel="noopener" title="Release notes">${versionLabel(true)}</a>
+      </footer>`;
     const list = menu.querySelector('.levels')!;
     for (const lv of LEVELS) {
       const ap = AIRPORTS[lv.airport]();
@@ -443,6 +449,10 @@ export class App {
         this.root.querySelector('.mp-dialog')?.remove();
         this.role = m.role;
         this.start(levelById(m.levelId));
+        if (!m.version || !compatibleVersions(m.version, VERSION)) {
+          const host = m.version ? `v${m.version}` : 'an older version';
+          this.game?.sys(`The host runs game ${host} and you run ${versionLabel()}. Reload both pages to get the same version, or the game may not stay in step.`, 'warn');
+        }
       } else if (m.t === 'snap' && this.game) {
         this.game.applySnapshot(m.s);
       } else if (m.t === 'result' && this.game) {
@@ -484,7 +494,7 @@ export class App {
       const net = this.net;
       net.sentLog = 0;
       net.link.onMessage = (m) => this.onNetMessage(m);
-      if (net.mode === 'host') net.link.send({ t: 'welcome', levelId: level.id, role: net.guestRole, hostRole: this.role });
+      if (net.mode === 'host') net.link.send({ t: 'welcome', levelId: level.id, role: net.guestRole, hostRole: this.role, version: VERSION });
     } else {
       this.role = 'solo';
     }
@@ -937,10 +947,23 @@ export class App {
         return `Taxi to runway ${ac.runway.name}`;
       case 'lineUp':
         return `Line up and wait ${ac.runway.name}`;
+      case 'lineUpBehind':
+        return `Behind ${g.conditionTrafficFor(ac)?.callsign ?? 'traffic'}, line up and wait behind`;
       case 'clearTakeoff':
         return `Cleared for takeoff ${ac.runway.name}`;
       case 'cancelTakeoff':
         return ac.phase === 'takeoff' ? 'STOP immediately' : 'Cancel takeoff clearance';
+      case 'holdShortOf':
+        return `Hold short of ${g.suggestions(ac).holdShort ?? 'taxiway'}`;
+      case 'follow':
+      case 'giveWay':
+      case 'behind': {
+        const t = g.suggestions(ac).traffic ?? 'traffic';
+        return k === 'follow' ? `Follow ${t}` : k === 'giveWay' ? `Give way to ${t}` : `Behind ${t}`;
+      }
+      case 'expedite':
+        if (ac.crossCleared.size) return g.icao ? 'Expedite crossing' : 'Cross without delay';
+        return g.icao ? 'Expedite taxi' : 'Taxi without delay';
       default:
         return COMMAND_LABELS[k];
     }
@@ -1040,7 +1063,7 @@ export class App {
           <div>
             <h3>Instructions</h3>
             <table>
-              ${(Object.keys(COMMAND_LABELS) as CommandKind[]).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
+              ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
             <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
@@ -1054,8 +1077,11 @@ export class App {
               <li><code>DAL45 runway ${g.depEnd.name} taxi</code></li>
               <li><code>DAL45 cross runway …</code></li>
               <li><code>DAL45 runway ${g.depEnd.name} line up and wait</code></li>
+              ${g.icao ? `<li><code>DAL45 behind the landing UAL9, runway ${g.depEnd.name} line up and wait behind</code> (conditional line-up: only with the traffic in sight, and it must be the first to pass)</li>` : ''}
               <li><code>DAL45 runway ${g.depEnd.name} cleared for takeoff</code></li>
-              <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>UAL9 continue taxi</code></li>
+              <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>${g.icao ? 'UAL9 taxi to holding point (resume)' : 'UAL9 continue taxiing'}</code></li>
+              <li><code>DAL45 ${g.icao ? `taxi to holding point runway ${g.depEnd.name} via K, hold short of Z` : `runway ${g.depEnd.name} taxi via B, hold short of B3`}</code> · <code>DAL45 hold short of B3</code></li>
+              <li><code>DAL45 follow UAL9</code> · <code>${g.icao ? 'DAL45 give way to UAL9' : 'DAL45 behind UAL9'}</code> · <code>${g.icao ? 'DAL45 expedite taxi' : 'DAL45 taxi without delay'}</code></li>
             </ul>
             <h3>Safety</h3>
             <p>Only one aircraft may use a runway (or a runway intersection) during a takeoff or landing. Wait until a departure is airborne or an arrival has turned off before using the runway again. Keep 2 minutes behind a departing heavy and 3 minutes behind an A380 ("super"); the strip shows a WAKE timer. Don't leave a departure in line up and wait for more than 90 seconds while an arrival is on short final.</p>
@@ -1177,9 +1203,11 @@ export class App {
     const list = this.sortedAircraft();
     const rows = list.map((ac) => {
       // "Negative" stays in the popup and on the N key: on every strip it would just be clutter.
-      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback');
-      const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || (ac.phase === 'lined' && !ac.takeoffCleared));
-      const wait = ac.phase === 'holding' || ac.waitingCross || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
+      // Hold short of a taxiway and expedite are offered on every moving aircraft: popup and keys only.
+      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback' && k !== 'holdShortOf' && k !== 'expedite');
+      const taxiWait = g.needsTaxiInstruction(ac);
+      const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || taxiWait || (ac.phase === 'lined' && !ac.takeoffCleared));
+      const wait = ac.phase === 'holding' || ac.waitingCross || taxiWait || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
       // Wake turbulence stopwatch for departures waiting behind a heavy or super.
       const wakeLeft = ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'takeoff' ? Math.ceil(g.wakeWait(ac).seconds) : 0;
       return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };

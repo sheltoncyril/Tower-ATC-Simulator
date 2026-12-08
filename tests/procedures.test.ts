@@ -37,18 +37,24 @@ describe('wake turbulence tables', () => {
 });
 
 describe('aerodrome procedures', () => {
-  it('ICAO: a landing clearance with the runway occupied is a procedural penalty', () => {
+  it('ICAO: a landing clearance may anticipate the runway being clear (Doc 4444 7.10.2)', () => {
     const g = quietGame('dub-morning');
-    const dep = g.spawnDeparture()!;
-    g.issue({ callsign: dep.callsign, kind: 'taxi' });
-    expect(runUntil(g, () => dep.waitReason === 'holdingPoint', 900)).toBe(true);
-    // Dublin departs a different runway; put an arrival on the departure runway's own final instead.
     const arr = g.spawnArrival({ dist: 9000, force: true })!;
     const blocker = g.spawnArrival({ dist: 200, force: true })!;
     runUntil(g, () => blocker.phase === 'landing', 30);
     const before = g.score;
     g.issue({ callsign: arr.callsign, kind: 'clearLand' });
+    expect(g.score - before).toBe(0);
+  });
+
+  it('ICAO: but not before the preceding arrival has crossed the threshold (Doc 4444 7.10.2)', () => {
+    const g = quietGame('dub-morning');
+    const lead = g.spawnArrival({ dist: 3000, force: true })!;
+    const arr = g.spawnArrival({ dist: 9000, force: true })!;
+    const before = g.score;
+    g.issue({ callsign: arr.callsign, kind: 'clearLand' });
     expect(g.score - before).toBe(PENALTY.clearedOccupied);
+    expect(lead.phase).toBe('final');
   });
 
   it('ICAO: clearing to land once the runway is free costs nothing', () => {

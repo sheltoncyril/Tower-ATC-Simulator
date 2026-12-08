@@ -53,3 +53,24 @@ describe('phraseology parser', () => {
     expect(r.ok && r.command.runway).toBe('25L');
   });
 });
+
+describe('heavy / super in the callsign', () => {
+  it('ICAO (SERA.14090): only in the initial contact; FAA (7110.65 2-4-14): in every transmission', async () => {
+    const { quietGame } = await import('./helpers');
+    let checked = 0;
+    for (const [id, icao] of [['lgw-summer', true], ['lhr-westerly', true], ['dxb-night', true], ['lax-south', false], ['lax-rush', false]] as const) {
+      const g = quietGame(id);
+      let heavy = null;
+      for (let i = 0; i < 40 && !heavy; i++) {
+        const a = g.spawnArrival({ dist: 9000 + i * 2000, force: true });
+        if (a && a.type.wake !== 'M') heavy = a;
+      }
+      if (!heavy) continue;
+      expect(heavy.spoken.endsWith(' heavy') || heavy.spoken.endsWith(' super')).toBe(!icao);
+      const first = g.log.find((m) => m.who === 'pilot' && m.callsign === heavy.callsign)!;
+      expect(first.text).toMatch(/ (heavy|super)\b/);
+      checked |= icao ? 1 : 2;
+    }
+    expect(checked).toBe(3);
+  });
+});

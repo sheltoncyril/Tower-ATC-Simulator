@@ -17,6 +17,8 @@ import type { DisruptionKind, EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
 import { type Role, roleCan, ROLE_NAMES } from './roles';
+import { CONDITION_REACTION, conditionPassed, conditionTraffic, conditionalLineUpPhrase, conditionalReadback, notInSight } from './conditional';
+import { type Expedite, type HoldShort, type TaxiSequence, type TaxiSuggestions, TaxiRules } from './taxi';
 import { type Cell, WeatherSim, type WeatherState } from './weather';
 
 // ---------------------------------------------------------------------------
@@ -95,6 +97,17 @@ export interface Aircraft {
   readbackAt?: number;
   /** An incorrect readback the controller has not corrected yet. */
   readbackError?: ReadbackError | null;
+  // Taxi instructions beyond the route (see taxi.ts)
+  /** Hold short of a taxiway inside the taxi clearance (FAA 3-7-2 / ICAO 1.4.8 d). */
+  holdShort?: HoldShort | null;
+  /** Follow / give way to / behind another aircraft (FAA 3-7-2, ICAO 1.4.7 t, x). */
+  sequence?: TaxiSequence | null;
+  /** Id of the aircraft met head-on: stopped and asking for instructions. */
+  headOn?: number | null;
+  /** Expedite taxi / crossing (FAA 3-7-2 ¶10, ICAO 1.4.7 aa, 1.4.9 c). */
+  expedite?: Expedite | null;
+  /** ICAO conditional line-up: line up once this aircraft has passed (Doc 4444 12.2.7, conditional.ts). */
+  lineUpBehind?: { id: number; callsign: string } | null;
   flags: Set<string>;
 }
 
@@ -154,15 +167,27 @@ export type CommandKind =
   | 'continueTaxi'
   | 'cross'
   | 'lineUp'
+  | 'lineUpBehind'
   | 'clearTakeoff'
   | 'cancelTakeoff'
-  | 'correctReadback';
+  | 'correctReadback'
+  | 'holdShortOf'
+  | 'follow'
+  | 'giveWay'
+  | 'behind'
+  | 'expedite';
 
 export interface Command {
   callsign: string;
   kind: CommandKind;
   /** Runway the controller named, if any (validated against the aircraft's situation). */
   runway?: string;
+  /** Taxiway to hold short of (taxi, continue taxiing, hold short of). Default: the next one on the route. */
+  taxiway?: string;
+  /** Traffic callsign for follow / give way / behind. Default: the nearest conflicting aircraft. */
+  traffic?: string;
+  /** "Cross runway X without delay" / "expedite crossing". */
+  expedite?: boolean;
 }
 
 export interface CommandResult {
@@ -175,12 +200,18 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   goAround: 'Go around',
   taxi: 'Taxi',
   holdPosition: 'Hold position',
-  continueTaxi: 'Continue taxi',
+  continueTaxi: 'Continue taxiing',
   cross: 'Cross runway',
   lineUp: 'Line up and wait',
+  lineUpBehind: 'Behind (traffic), line up and wait behind (ICAO)',
   clearTakeoff: 'Cleared for takeoff',
   cancelTakeoff: 'Cancel takeoff / stop',
   correctReadback: 'Negative (correct the readback)',
+  holdShortOf: 'Hold short of (taxiway)',
+  follow: 'Follow (traffic)',
+  giveWay: 'Give way to (traffic) (ICAO)',
+  behind: 'Behind (traffic) (FAA)',
+  expedite: 'Expedite / without delay',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -191,9 +222,15 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   continueTaxi: 'C',
   cross: 'X',
   lineUp: 'U',
+  lineUpBehind: 'Y',
   clearTakeoff: 'K',
   cancelTakeoff: 'S',
   correctReadback: 'N',
+  holdShortOf: 'O',
+  follow: 'F',
+  giveWay: 'W',
+  behind: 'B',
+  expedite: 'E',
 };
 
 // ---------------------------------------------------------------------------
@@ -232,8 +269,21 @@ export const PENALTY = {
   inspectionDelayed: -60,
   /** FAA 3-10-6: no anticipating separation while traffic is in line up and wait. */
   clearedWithLuaw: -60,
-  /** ICAO: landing clearance only once the runway is free. */
+  /** ICAO Doc 4444 7.10.2: no landing clearance until a preceding landing aircraft has crossed the threshold. */
   clearedOccupied: -40,
+  /**
+   * Line up in front of a landing aircraft. ICAO Doc 4444 7.6.3.1.3.2: not until the landing aircraft
+   * has passed the point of intended holding. FAA 7110.65 3-9-4 ¶3.a.2: no LUAW once an aircraft has
+   * been cleared to land on the same runway (no safety-logic credit is assumed).
+   */
+  lineUpLanding: -80,
+  /**
+   * Conditional line-up misused: FAA (7110.65 3-9-4 ¶1 forbids conditional phrases), traffic not the
+   * first to pass, or not seen by controller and pilot (ICAO Doc 4444 12.2.7 / SERA.8015(ec)).
+   */
+  conditionalMisuse: -60,
+  /** Departure roll behind a departure that has not crossed the runway end (ICAO 7.9.2) or is not 6,000 ft ahead (FAA 3-9-6). */
+  departureRunwaySep: -60,
   /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
   luawTooLong: -60,
   /** A wrong readback the controller did not catch. */
@@ -258,6 +308,8 @@ export const REWARD = {
 
 /** Seconds the controller has to correct a readback. */
 const READBACK_WINDOW = 20;
+/** FAA 3-10-3 / 3-9-6: 6,000 ft when either aircraft is Category III (every jet in the game). */
+const FAA_CAT3_DIST = 1829;
 
 /**
  * Pilots sometimes read back an instruction wrongly; catching it ("hearback") is a core tower
@@ -265,7 +317,7 @@ const READBACK_WINDOW = 20;
  */
 export interface ReadbackError {
   /** wrongAircraft: this pilot took a clearance meant for a similar callsign. */
-  kind: 'holdShort' | 'runway' | 'wrongAircraft';
+  kind: 'holdShort' | 'runway' | 'wrongAircraft' | 'condition';
   /** Runway the pilot should have read back (active name), or for wrongAircraft the callsign the instruction was for. */
   correct: string;
   /** Runway id for hold-short errors. */
@@ -446,12 +498,18 @@ export class Game {
         res.push('goAround');
         break;
       case 'holding':
-        if (ac.waitReason === 'holdingPoint') res.push('lineUp', 'clearTakeoff');
-        else res.push('taxi');
+        if (ac.waitReason === 'holdingPoint') {
+          res.push('lineUp');
+          if (this.icao && !ac.lineUpBehind && conditionTraffic(this, ac)) res.push('lineUpBehind');
+          res.push('clearTakeoff');
+        } else res.push('taxi');
         break;
       case 'taxi':
         if (this.nextCrossing(ac)) res.push('cross');
-        res.push(ac.heldByAtc ? 'continueTaxi' : 'holdPosition');
+        // Resume: FAA "continue taxiing", ICAO re-issued taxi instruction (taxi.ts).
+        if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
+        if (!ac.heldByAtc) res.push('holdPosition');
+        res.push(...this.taxi.available(ac));
         break;
       case 'lineup':
       case 'lined':
@@ -465,11 +523,33 @@ export class Game {
     return res;
   }
 
+  /** Defaults for parameterised taxi commands: next taxiway to hold short of, nearest conflicting traffic. */
+  suggestions(ac: Aircraft): TaxiSuggestions {
+    return this.taxi.suggestions(ac);
+  }
+
+  /** A taxiing aircraft stopped for a taxi instruction (hold short reached, head-on) and waiting for you. */
+  needsTaxiInstruction(ac: Aircraft): boolean {
+    return this.taxi.needsInstruction(ac);
+  }
+
+  /** The traffic an ICAO conditional line-up would name: the first to pass in front (conditional.ts). */
+  conditionTrafficFor(ac: Aircraft): Aircraft | null {
+    return conditionTraffic(this, ac);
+  }
+
+  /** Short traffic description, e.g. "Southwest Boeing 737". */
+  describeTraffic(ac: Aircraft): string {
+    return this.taxi.describe(ac);
+  }
+
   issue(cmd: Command, role: Role = 'solo'): CommandResult {
     if (this.over || this.won) return { ok: false, message: 'The shift has ended.' };
     const ac = this.byCallsign(cmd.callsign);
     if (!ac) return { ok: false, message: `No aircraft ${cmd.callsign} on frequency.` };
-    if (!roleCan(role, cmd.kind)) {
+    cmd = this.taxi.normalize(ac, cmd);
+    const owner = cmd.kind === 'expedite' && role !== 'solo' ? this.taxi.expediteOwner(ac) : null;
+    if (!roleCan(role, cmd.kind) || (owner && owner !== role)) {
       const other = role === 'tower' ? 'Ground' : 'Tower';
       return { ok: false, message: `"${COMMAND_LABELS[cmd.kind]}" is ${other}'s job: you are working ${ROLE_NAMES[role]}.` };
     }
@@ -482,6 +562,13 @@ export class Game {
   }
 
   private issuer: Role | undefined;
+  private readonly taxi = new TaxiRules({
+    game: this,
+    atc: (ac, text) => this.atc(ac, text),
+    pilot: (ac, text, tone) => this.pilot(ac, text, tone),
+    call: (ac, text, tone) => this.call(ac, text, tone),
+    readback: (ac, text) => this.readback(ac, text),
+  });
   inspection: Inspection | null = null;
   private pendingDisruptions: { at: number; kind: DisruptionKind }[];
   /** A disruption that will happen to the next suitable aircraft. */
@@ -495,8 +582,18 @@ export class Game {
   private similarConfused = false;
 
   private issueChecked(cmd: Command, ac: Aircraft): CommandResult {
+    if (cmd.kind === 'lineUpBehind' && !this.icao && ac.phase === 'holding' && ac.waitReason === 'holdingPoint') {
+      const o = (cmd.traffic && this.byCallsign(cmd.traffic)) || conditionTraffic(this, ac);
+      this.atc(ac, o ? conditionalLineUpPhrase(ac, o) : `${ac.spoken}, behind the traffic, line up and wait behind.`);
+      this.pilot(ac, `${ac.spoken}, say again, are we cleared to line up and wait runway ${ac.runway.name}?`, 'warn');
+      this.penalize(ac, 'conditionalMisuse', 'Conditional line-up used in the US: 7110.65 3-9-4 ¶1 forbids "behind landing traffic" phrases');
+      return { ok: false, message: 'No conditional line-up in the US (7110.65 3-9-4 ¶1). Give "line up and wait" once the runway is free, with a traffic advisory.' };
+    }
     if (!this.available(ac).includes(cmd.kind)) {
-      this.atc(ac, this.phraseFor(ac, cmd.kind));
+      if (cmd.kind === 'lineUpBehind' && ac.phase === 'holding' && ac.waitReason === 'holdingPoint' && !ac.lineUpBehind) {
+        return { ok: false, message: 'No traffic will pass in front: no condition is needed. A plain "line up and wait" is fine (Doc 4444 7.6.3.1.3.2).' };
+      }
+      this.atc(ac, this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind));
       this.pilot(ac, `Unable, ${this.statusText(ac).toLowerCase()}.`, 'warn');
       return { ok: false, message: `${ac.callsign} cannot "${COMMAND_LABELS[cmd.kind]}" now.` };
     }
@@ -507,7 +604,10 @@ export class Game {
       this.pilot(ac, `Say again the runway? We are ${ac.kind === 'arrival' ? 'landing' : 'departing'} runway ${expected}.`, 'warn');
       return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
     }
-    let phrase = this.phraseFor(ac, cmd.kind);
+    let phrase = this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind);
+    // Log the condition the controller actually gave, even if it named the wrong traffic.
+    const said = cmd.kind === 'lineUpBehind' && cmd.traffic ? this.byCallsign(cmd.traffic) : undefined;
+    if (said) phrase = conditionalLineUpPhrase(ac, said);
     const routine = !ac.emergency && cmd.kind !== 'goAround' && cmd.kind !== 'cancelTakeoff' && cmd.kind !== 'correctReadback';
     if (routine && this.aircraft.length > 1 && this.rareRng.chance(this.chanceOf('blockedChance'))) {
       // Two stations keyed up at once: nobody copied the instruction.
@@ -553,32 +653,58 @@ export class Game {
         break;
       }
       case 'taxi': {
-        const p = this.commandTaxi(ac);
-        if (!p) return { ok: false, message: `${ac.callsign} could not find a taxi route.` };
-        phrase = p;
+        const p = this.commandTaxi(ac, cmd);
+        if ('error' in p) return { ok: false, message: p.error };
+        phrase = p.phrase;
         break;
       }
       case 'holdPosition':
         ac.heldByAtc = true;
-        this.pilot(ac, `Holding position, ${ac.spoken}.`);
+        // ICAO 1.4.8 e: "HOLDING" (ROGER / WILCO is not enough).
+        this.pilot(ac, `${this.icao ? 'Holding' : 'Holding position'}, ${ac.spoken}.`);
         break;
       case 'continueTaxi':
-        ac.heldByAtc = false;
-        this.pilot(ac, `Continuing, ${ac.spoken}.`);
+      case 'holdShortOf':
+      case 'follow':
+      case 'giveWay':
+      case 'behind':
+      case 'expedite': {
+        const err = this.taxi.issue(ac, cmd);
+        if (err) return { ok: false, message: err };
         break;
+      }
       case 'cross': {
         const r = this.nextCrossing(ac)!;
         ac.crossCleared.add(r);
-        this.pilot(ac, `Cross runway ${this.activeName.get(r)}, ${ac.spoken}.`);
+        if (cmd.expedite) ac.expedite = { mode: 'cross', moved: false };
+        this.pilot(ac, `Cross runway ${this.activeName.get(r)}${cmd.expedite ? (this.icao ? ', expediting' : ' without delay') : ''}, ${ac.spoken}.`);
         if (ac.waitingCross === r) ac.waitingCross = null;
         break;
       }
-      case 'lineUp':
+      case 'lineUpBehind': {
+        const r = this.conditionalLineUp(ac, cmd);
+        if (r) return r;
+        break;
+      }
+      case 'lineUp': {
+        this.clearCondition(ac);
+        const lander = this.lineUpConflict(ac);
+        if (lander) {
+          this.penalize(
+            ac,
+            'lineUpLanding',
+            this.icao
+              ? `Lined up ${ac.callsign} before landing ${lander.callsign} had passed its line-up point (Doc 4444 7.6.3.1.3.2)`
+              : `Line up and wait for ${ac.callsign} with ${lander.callsign} cleared to land on the same runway (7110.65 3-9-4)`,
+          );
+        }
         this.startLineup(ac, false);
         this.pilot(ac, `Line up and wait runway ${ac.runway.name}, ${ac.spoken}.`);
         break;
+      }
       case 'clearTakeoff':
         ac.takeoffCleared = true;
+        this.clearCondition(ac);
         this.pilot(ac, `Cleared for ${this.icao ? 'take-off' : 'takeoff'} runway ${ac.runway.name}, ${ac.spoken}.`);
         if (ac.phase === 'holding') this.startLineup(ac, true);
         else if (ac.phase === 'lined') this.startTakeoffRoll(ac);
@@ -599,6 +725,76 @@ export class Game {
     return { ok: true, message: phrase };
   }
 
+  /**
+   * ICAO conditional line-up (Doc 4444 12.2.7 / SERA.8015(ec), docs/RULES.md C1–C4). Returns a
+   * result when the clearance is refused; null when the pilot accepted it.
+   */
+  private conditionalLineUp(ac: Aircraft, cmd: Command): CommandResult | null {
+    const first = conditionTraffic(this, ac)!;
+    const named = cmd.traffic ? this.byCallsign(cmd.traffic) : first;
+    if (!named || named !== first) {
+      this.pilot(ac, `${ac.spoken}, unable, ${first.spoken} is the first traffic to pass in front of us. Confirm the condition?`, 'warn');
+      this.penalize(ac, 'conditionalMisuse', `Conditional line-up behind ${cmd.traffic ?? 'traffic'}, but ${first.callsign} passes first (Doc 4444 12.2.7)`);
+      return { ok: false, message: `The condition must name the first aircraft to pass in front: ${first.callsign}.` };
+    }
+    const sight = notInSight(this, ac, first);
+    if (sight) {
+      this.pilot(ac, `${ac.spoken}, unable, traffic not in sight.`, 'warn');
+      if (sight.rule) this.penalize(ac, 'conditionalMisuse', `Conditional line-up for ${ac.callsign} but ${sight.why}: both pilot and controller must see the traffic (SERA.8015(ec))`);
+      return { ok: false, message: `Conditional clearances need the traffic in sight of both pilot and controller: ${sight.why}.` };
+    }
+    ac.lineUpBehind = { id: first.id, callsign: first.callsign };
+    if (this.maybeReadbackError(ac)) {
+      // C4: the condition dropped from the readback. Uncorrected, the pilot lines up straight away.
+      ac.readbackError = { kind: 'condition', correct: first.callsign, at: this.t };
+      this.readback(ac, `Lining up runway ${ac.runway.name}, ${ac.spoken}.`);
+    } else this.readback(ac, conditionalReadback(ac, first));
+    return null;
+  }
+
+  /** Line up once the condition is met; a go-around by the traffic cancels it. */
+  private updateConditional(ac: Aircraft): void {
+    const c = ac.lineUpBehind!;
+    if (ac.phase !== 'holding') {
+      this.clearCondition(ac);
+      return;
+    }
+    const o = this.aircraft.find((a) => a.id === c.id);
+    if (o?.phase === 'goaround') {
+      this.clearCondition(ac);
+      this.call(ac, `${ac.spoken}, traffic going around, holding short runway ${ac.runway.name}.`, 'warn');
+      return;
+    }
+    const err = ac.readbackError?.kind === 'condition' ? ac.readbackError : null;
+    if (err && this.t - err.at >= CONDITION_REACTION && !conditionPassed(this, ac, o)) {
+      this.clearCondition(ac);
+      this.penalize(ac, 'missedReadback', `${ac.callsign} dropped the condition "behind ${c.callsign}" in its readback and lined up ahead of it`);
+      this.startLineup(ac, false);
+      return;
+    }
+    if (!conditionPassed(this, ac, o)) return;
+    this.clearCondition(ac);
+    this.startLineup(ac, false);
+  }
+
+  /** Drop a conditional line-up together with any uncorrected readback of it. */
+  private clearCondition(ac: Aircraft): void {
+    ac.lineUpBehind = null;
+    if (ac.readbackError?.kind === 'condition') {
+      ac.readbackError = null;
+      ac.readbackAt = undefined;
+    }
+  }
+
+  /**
+   * Callsign for a pilot's first call to the tower. ICAO (SERA.14090 / Doc 4444): "HEAVY" / "SUPER"
+   * only in the initial radiotelephony contact. FAA 7110.65 2-4-14 ¶2–3: in all communications,
+   * so it is already part of `spoken` there.
+   */
+  private firstContact(ac: Aircraft): string {
+    return this.icao ? `${ac.spoken}${wakeSuffix(ac.type.wake)}` : ac.spoken;
+  }
+
   /** Short state text for strips and labels. */
   statusText(ac: Aircraft): string {
     switch (ac.phase) {
@@ -611,7 +807,7 @@ export class Game {
       case 'taxi':
         if (ac.heldByAtc) return 'Holding position';
         if (ac.waitingCross) return `Holding short of ${this.activeName.get(ac.waitingCross)}`;
-        return ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}`;
+        return this.taxi.status(ac) ?? (ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}`);
       case 'holding':
         switch (ac.waitReason) {
           case 'stand':
@@ -619,6 +815,7 @@ export class Game {
           case 'vacated':
             return 'Runway vacated, request taxi';
           case 'holdingPoint':
+            if (ac.lineUpBehind) return `Line up behind ${ac.lineUpBehind.callsign}`;
             if (this.weatherOnDeparture(ac)) return 'Ready, but storm on the departure path';
             return this.icao ? `Holding point ${ac.runway.name}, ready` : `Holding short ${ac.runway.name}, ready`;
           case 'runway':
@@ -658,7 +855,7 @@ export class Game {
       this.usedCallsigns.add(callsign);
       const typeId = this.rng.pick(al.fleet);
       const type = TYPES[typeId];
-      return { callsign, spoken: `${al.tel} ${n}${wakeSuffix(type.wake)}`, type };
+      return { callsign, spoken: `${al.tel} ${n}${this.icao ? '' : wakeSuffix(type.wake)}`, type };
     }
     throw new Error('ran out of callsigns');
   }
@@ -682,7 +879,7 @@ export class Game {
       this.usedCallsigns.add(callsign);
       const type = TYPES[this.rareRng.pick(al.fleet)];
       this.similarPair = [other.callsign, callsign];
-      return { callsign, spoken: `${al.tel} ${+n}${wakeSuffix(type.wake)}`, type };
+      return { callsign, spoken: `${al.tel} ${+n}${this.icao ? '' : wakeSuffix(type.wake)}`, type };
     }
     return null;
   }
@@ -771,13 +968,13 @@ export class Game {
     this.aircraft.push(ac);
     const nm = Math.round(d / 1852);
     if (ac.emergency === 'medical') {
-      this.pilot(ac, `PAN PAN, PAN PAN, PAN PAN, ${this.airport.name} tower, ${ac.spoken}, medical emergency on board, ${nm} mile final runway ${ac.runway.name}, request priority and medical services at the gate.`, 'emergency');
+      this.pilot(ac, `PAN PAN, PAN PAN, PAN PAN, ${this.airport.name} tower, ${this.firstContact(ac)}, medical emergency on board, ${nm} mile final runway ${ac.runway.name}, request priority and medical services at the gate.`, 'emergency');
     } else if (ac.emergency === 'fuel') {
-      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, minimum fuel, declaring emergency, ${nm} mile final runway ${ac.runway.name}. We have fuel for this approach only.`, 'emergency');
+      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, minimum fuel, declaring emergency, ${nm} mile final runway ${ac.runway.name}. We have fuel for this approach only.`, 'emergency');
     } else if (ac.emergency === 'engine') {
-      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, engine failure, ${nm} mile final runway ${ac.runway.name}, we will stop on the runway, request fire services.`, 'emergency');
+      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, engine failure, ${nm} mile final runway ${ac.runway.name}, we will stop on the runway, request fire services.`, 'emergency');
     } else {
-      this.pilot(ac, this.icao ? `${this.towerName} Tower, ${ac.spoken}, established ILS runway ${ac.runway.name}, ${nm} miles.` : `${this.airport.name} tower, ${ac.spoken}, ${nm} mile final runway ${ac.runway.name}.`);
+      this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, established ILS runway ${ac.runway.name}, ${nm} miles.` : `${this.airport.name} tower, ${this.firstContact(ac)}, ${nm} mile final runway ${ac.runway.name}.`);
     }
     if (ac.emergency && !ac.flags.has('emergencyCounted')) {
       ac.flags.add('emergencyCounted');
@@ -803,7 +1000,7 @@ export class Game {
     if (opts.emergency === 'rejectedTakeoff') ac.rejectAt = ac.type.vR * 0.55;
     if (opts.emergency === 'departureEngine') ac.engineFailAt = 320;
     this.aircraft.push(ac);
-    this.pilot(ac, this.icao ? `${this.towerName} Tower, ${ac.spoken}, ${node.stand}, information ${this.wx.atisWord}, request taxi.` : `Tower, ${ac.spoken}, ${node.stand}, ready to taxi, information ${this.wx.atisWord}.`);
+    this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, ${node.stand}, information ${this.wx.atisWord}, request taxi.` : `Tower, ${this.firstContact(ac)}, ${node.stand}, ready to taxi, information ${this.wx.atisWord}.`);
     ac.requested = true;
     return ac;
   }
@@ -989,7 +1186,7 @@ export class Game {
     if (!insp) return;
     if (kind === 'clearTakeoff' && insp.state === 'pending' && insp.exempt.includes(ac.callsign)) return;
     const onto =
-      kind === 'clearLand' || kind === 'clearTakeoff' || kind === 'lineUp'
+      kind === 'clearLand' || kind === 'clearTakeoff' || kind === 'lineUp' || kind === 'lineUpBehind'
         ? this.runwaysConflict(ac.runwayId, insp.runwayId)
         : kind === 'cross' && this.nextCrossing(ac) === insp.runwayId;
     if (onto) this.penalize(ac, 'clearedClosed', `Cleared ${ac.callsign} onto runway ${this.activeName.get(insp.runwayId)} while it was closed for inspection`);
@@ -1048,6 +1245,7 @@ export class Game {
         return this.updateStopped(ac, dt);
       case 'holding':
       case 'lined':
+        if (ac.lineUpBehind) this.updateConditional(ac);
         this.checkLuaw(ac);
         this.maybeRemind(ac);
         return;
@@ -1088,7 +1286,7 @@ export class Game {
     }
     if (ac.landingCleared && before > RUNWAY_CHECK && d <= RUNWAY_CHECK) {
       const blocker = this.runwayBlocker(ac.runwayId, ac);
-      if (blocker) {
+      if (blocker && !this.faaLandedAhead(ac, blocker)) {
         this.pilot(ac, `${ac.spoken}, going around, traffic on the runway!`, 'bad');
         this.penalize(ac, 'occupiedGoAround', `Runway not clear at the threshold (${blocker.callsign})`);
         this.startGoAround(ac, 'occupied');
@@ -1324,6 +1522,8 @@ export class Game {
         return `Cleared for ${this.icao ? 'take-off' : 'takeoff'} runway ${rw}`;
       case 'lineUp':
         return `Line up and wait runway ${rw}`;
+      case 'lineUpBehind':
+        return 'Lining up behind';
       case 'taxi':
         return `Taxi to runway ${rw}`;
       case 'cross':
@@ -1356,6 +1556,12 @@ export class Game {
       this.reward(ac, REWARD.hearback, `Good hearback: ${ac.callsign} took a call meant for ${err.correct}`);
       return;
     }
+    if (err.kind === 'condition') {
+      const o = this.byCallsign(err.correct);
+      this.pilot(ac, o ? conditionalReadback(ac, o).replace(/\.$/, ', correction.') : `Holding short, ${ac.spoken}.`);
+      this.reward(ac, REWARD.hearback, 'Good hearback: the dropped condition was caught');
+      return;
+    }
     if (err.kind === 'holdShort') this.pilot(ac, `Hold short of runway ${err.correct}, ${ac.spoken}, sorry about that.`);
     else this.pilot(ac, `Runway ${err.correct}, cleared to land, ${ac.spoken}, correction.`);
     this.reward(ac, REWARD.hearback, 'Good hearback: wrong readback corrected');
@@ -1379,14 +1585,19 @@ export class Game {
 
   /** Procedural checks on a landing clearance that was just issued. */
   private checkLandingClearance(ac: Aircraft): void {
-    const blocker = this.runwayBlocker(ac.runwayId, ac);
-    if (!blocker || this.isAirborne(blocker)) return;
-    const lined = blocker.phase === 'lined' || blocker.phase === 'lineup';
-    if (!this.icao && lined && blocker.runwayId === ac.runwayId) {
-      this.penalize(ac, 'clearedWithLuaw', `Cleared to land with ${blocker.callsign} in line up and wait (FAA: no anticipated separation with LUAW)`);
-    } else if (this.icao && blocker.phase !== 'takeoff') {
-      this.penalize(ac, 'clearedOccupied', `Cleared to land with ${blocker.callsign} on the runway (ICAO: clear to land only once the runway is free)`);
+    // ICAO Doc 4444 7.10.2: a landing clearance may anticipate the runway being clear, but not
+    // before a preceding landing aircraft has crossed the threshold.
+    if (this.icao) {
+      const ahead = this.aircraft.find((o) => o !== ac && o.phase === 'final' && o.runwayId === ac.runwayId && o.finalDist > 0 && o.finalDist < ac.finalDist);
+      if (ahead) this.penalize(ac, 'clearedOccupied', `Cleared ${ac.callsign} to land before ${ahead.callsign} ahead had crossed the threshold (Doc 4444 7.10.2)`);
     }
+    // FAA 3-9-4 ¶3.a.1 / 3-10-6 ¶2: no landing clearance while a departure is holding in position or
+    // taxiing to line up and wait on the same runway (anticipated separation not allowed with LUAW).
+    if (this.icao) return;
+    const luaw = this.aircraft.find(
+      (o) => o !== ac && o.runwayId === ac.runwayId && (o.phase === 'lined' || (o.phase === 'lineup' && !o.takeoffCleared)),
+    );
+    if (luaw) this.penalize(ac, 'clearedWithLuaw', `Cleared to land with ${luaw.callsign} in line up and wait (FAA: no anticipated separation with LUAW)`);
   }
 
   /** A departure left in line up and wait too long while an arrival closes in (the LAX 1991 scenario). */
@@ -1398,6 +1609,63 @@ export class Game {
     ac.flags.add('luawWarned');
     this.pilot(ac, `${ac.spoken}, we've been in position for a while, traffic on final, confirm we are still number one?`, 'warn');
     this.penalize(ac, 'luawTooLong', `${ac.callsign} left in line up and wait over 90 s with ${arrival.callsign} on final`);
+  }
+
+  /**
+   * FAA 3-10-3 ¶1.a: between sunrise and sunset an arrival may cross the threshold behind a
+   * preceding arrival that has landed and is 6,000 ft (Category III) down the runway.
+   */
+  private faaLandedAhead(ac: Aircraft, o: Aircraft): boolean {
+    if (this.icao || !this.daylight || o.kind !== 'arrival' || this.isAirborne(o) || o.runwayId !== ac.runwayId) return false;
+    return this.alongFrom(ac.runway, o.pos) >= FAA_CAT3_DIST;
+  }
+
+  /** Distance of `p` past `end`'s threshold, measured in that end's landing / takeoff direction. */
+  alongFrom(end: RunwayEnd, p: Vec): number {
+    const d = dirFromHeading(end.heading);
+    return (p.x - end.threshold.x) * d.x + (p.y - end.threshold.y) * d.y;
+  }
+
+  /** Between sunrise and sunset by the shift's clock (FAA 3-10-3 / 3-9-6 distance alternatives). */
+  get daylight(): boolean {
+    const [rise, set] = this.level.sun ?? [6.5, 19.5];
+    const h = (this.clock / 3600) % 24;
+    return h >= rise && h < set;
+  }
+
+  /** On the runway in the landing phase: crossed the threshold, not yet slowed to taxi speed and off. */
+  private isLanding(o: Aircraft): boolean {
+    return (o.phase === 'final' && o.finalDist <= 0) || o.phase === 'landing';
+  }
+
+  /**
+   * Landing aircraft on `dep`'s runway that have not yet passed the point where `dep` lines up
+   * (ICAO Doc 4444 7.6.3.1.3.2), or, FAA, any aircraft holding a landing clearance for it (3-9-4 ¶3.a.2).
+   */
+  lineUpConflict(dep: Aircraft): Aircraft | null {
+    const point = this.airport.nodes.get(dep.runway.thresholdNode)!.pos;
+    for (const o of this.aircraft) {
+      if (o === dep || o.runwayId !== dep.runwayId) continue;
+      if (!this.icao && o.phase === 'final' && o.landingCleared) return o;
+      if (this.isLanding(o) && this.alongFrom(o.runway, o.pos) < this.alongFrom(o.runway, point) + 60) return o;
+    }
+    return null;
+  }
+
+  /**
+   * Same-runway departure separation at the start of the roll for a preceding departure.
+   * ICAO 7.9.2: it must have crossed the end of the runway (or turned). FAA 3-9-6 ¶1: crossed the
+   * runway end, or (distances judged by landmarks) airborne and 6,000 ft ahead for Category III.
+   */
+  private departureAheadTooClose(ac: Aircraft): Aircraft | null {
+    for (const o of this.aircraft) {
+      if (o === ac || o.kind !== 'departure' || o.runwayId !== ac.runwayId) continue;
+      if (o.phase !== 'climb') continue; // still on the ground: the incursion check covers it
+      if (this.pastRunwayEnd(o) > 0) continue;
+      if (!this.icao && this.alongFrom(ac.runway, o.pos) - this.alongFrom(ac.runway, ac.pos) >= FAA_CAT3_DIST) continue;
+      return o;
+    }
+    return null;
   }
 
   runwayBlocker(runwayId: string, self?: Aircraft): Aircraft | null {
@@ -1508,6 +1776,8 @@ export class Game {
       if (cos < Math.cos((40 * Math.PI) / 180)) continue;
       // Mutual block: the aircraft that has waited less gives way.
       if (o.blockedBy === ac.id && o.id > ac.id) continue;
+      // Holding clear of our path for us (give way / follow / head-on hold).
+      if (this.taxi.yieldsTo(o, ac)) continue;
       best = o;
       bestD = d;
     }
@@ -1520,9 +1790,11 @@ export class Game {
     const ahead = this.trafficAhead(ac);
     ac.blockedBy = ahead ? ahead.id : null;
     if (ahead) dStop = Math.min(dStop, Math.max(0, dist(ac.pos, ahead.pos) - 70));
+    dStop = Math.min(dStop, this.taxi.stopDistance(ac));
     if (ac.heldByAtc) dStop = 0;
-    const vMax = Math.min(TAXI_SPEED * (this.wx.lvp ? 0.6 : 1), Math.sqrt(2 * 1.5 * Math.max(0, dStop)));
-    if (ac.speed < vMax) ac.speed = Math.min(vMax, ac.speed + 1.5 * dt);
+    const fast = this.taxi.speedFactor(ac);
+    const vMax = Math.min(TAXI_SPEED * (this.wx.lvp ? 0.6 : 1) * fast, Math.sqrt(2 * 1.5 * Math.max(0, dStop)));
+    if (ac.speed < vMax) ac.speed = Math.min(vMax, ac.speed + 1.5 * fast * dt);
     else ac.speed = Math.max(vMax, ac.speed - 3 * dt);
     let atEnd: boolean;
     if (dStop < 1 && ac.speed < 1) {
@@ -1549,6 +1821,7 @@ export class Game {
     } else if (ac.waitingCross && ac.speed > 0) {
       ac.waitingCross = null;
     }
+    this.taxi.afterMove(ac);
     if (atEnd) this.onTaxiComplete(ac);
   }
 
@@ -1556,6 +1829,7 @@ export class Game {
     this.airport.nodes.delete(`__here${ac.id}`);
     ac.speed = 0;
     ac.waitingCross = null;
+    this.taxi.reset(ac);
     if (ac.kind === 'arrival') {
       ac.phase = 'parked';
       ac.doneAt = this.t;
@@ -1572,7 +1846,9 @@ export class Game {
   }
 
   /** Issues the taxi clearance; returns the controller phrase used. */
-  private commandTaxi(ac: Aircraft): string | null {
+  private commandTaxi(ac: Aircraft, cmd: Command): { phrase: string } | { error: string } {
+    // Already taxiing: ICAO re-issues the taxi instruction to resume (Doc 4444 12.3.4.7).
+    if (ac.phase === 'taxi') return this.taxi.resume(ac, cmd);
     const ap = this.airport;
     let start = ac.route[ac.route.length - 1];
     let prefix: string[] = [];
@@ -1587,7 +1863,7 @@ export class Game {
       if (!prefix.length) {
         this.atc(ac, this.phraseFor(ac, 'taxi'));
         this.pilot(ac, `${ac.spoken}, unable to vacate, no exit available.`, 'warn');
-        return null;
+        return { error: `${ac.callsign} has no exit to vacate by.` };
       }
       start = prefix[prefix.length - 1];
       avoid = prefix[prefix.length - 2];
@@ -1603,9 +1879,17 @@ export class Game {
     if (!route) {
       this.atc(ac, this.phraseFor(ac, 'taxi'));
       this.pilot(ac, `${ac.spoken}, unable to find a route, holding.`, 'warn');
-      return null;
+      return { error: `${ac.callsign} could not find a taxi route.` };
     }
     const full = prefix.length ? [...prefix, ...route.slice(1)] : route;
+    // Optional hold short of a taxiway (FAA 3-7-2 "VIA (route), HOLD SHORT OF (location)"; ICAO 1.4.8 d).
+    const twyHs = cmd.taxiway ? this.taxi.holdShortInClearance(ac, full, cmd.taxiway) : null;
+    if (twyHs && 'error' in twyHs) {
+      this.atc(ac, this.phraseFor(ac, 'taxi').replace(/\.$/, `, hold short of ${cmd.taxiway!.toUpperCase()}.`));
+      this.pilot(ac, `${ac.spoken}, ${twyHs.error}.`, 'warn');
+      return { error: `${ac.callsign}: ${twyHs.error}.` };
+    }
+    const twyText = twyHs ? twyHs.text : '';
     const fromStand = ac.waitReason === 'stand';
     ac.route = full;
     ac.seg = 0;
@@ -1613,6 +1897,7 @@ export class Game {
     ac.waitReason = undefined;
     ac.heldByAtc = false;
     ac.waitingCross = null;
+    this.taxi.reset(ac);
     if (!fromStand && ac.kind === 'departure') ac.takeoffCleared = false;
     const via = routeTaxiways(ap, route).join(', ');
     const crossings = routeCrossings(ap, route).map((r) => this.activeName.get(r));
@@ -1620,11 +1905,11 @@ export class Game {
     const hs = crossings.length ? `, hold short of runway ${crossings[0]}` : '';
     const clearance = this.icao
       ? ac.kind === 'arrival'
-        ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}`
-        : `taxi to holding point runway ${ac.runway.name}${via ? ` via ${via}` : ''}${hs}, QNH ${this.qnh}`
+        ? `taxi to ${where}${via ? ` via ${via}` : ''}${twyText}${hs}`
+        : `taxi to holding point runway ${ac.runway.name}${via ? ` via ${via}` : ''}${twyText}${hs}, QNH ${this.qnh}`
       : ac.kind === 'arrival'
-        ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}`
-        : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${hs}`;
+        ? `taxi to ${where}${via ? ` via ${via}` : ''}${twyText}${hs}`
+        : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${twyText}${hs}`;
     const atcPhrase = `${ac.spoken}, ${clearance}.`;
     this.atc(ac, atcPhrase);
     // The classic hearback trap: the pilot reads back the route but drops the hold short.
@@ -1634,8 +1919,9 @@ export class Game {
       rb = clearance.replace(hs, '');
       ac.readbackError = { kind: 'holdShort', correct: crossings[0] ?? '', runwayId: firstCrossing, at: this.t };
     }
+    if (twyHs) this.taxi.armHoldShort(ac, twyHs);
     this.readback(ac, `${rb.charAt(0).toUpperCase()}${rb.slice(1)}, ${ac.spoken}.`);
-    return atcPhrase;
+    return { phrase: atcPhrase };
   }
 
   /**
@@ -1697,6 +1983,12 @@ export class Game {
         fuelLeft: Number.isFinite(a.fuelLeft) ? a.fuelLeft : null,
         pos: { ...a.pos },
         route: [...a.route],
+        // Nested state that taxi.ts updates in place: copy, so replay frames keep their moment.
+        holdShort: a.holdShort ? { ...a.holdShort } : a.holdShort,
+        sequence: a.sequence ? { ...a.sequence } : a.sequence,
+        expedite: a.expedite ? { ...a.expedite } : a.expedite,
+        lineUpBehind: a.lineUpBehind ? { ...a.lineUpBehind } : a.lineUpBehind,
+        readbackError: a.readbackError ? { ...a.readbackError } : a.readbackError,
       })),
       wx: { state: { ...this.wx.state }, reported: { ...this.wx.reported }, atisIndex: this.wx.atisIndex, cells: this.wx.cells.map((c) => ({ ...c })) },
       liftoffs: [...this.liftoffs],
@@ -1728,7 +2020,10 @@ export class Game {
       };
       // Keep object identity where possible so UI selections survive.
       const old = prev.get(a.id);
-      return old ? Object.assign(old, ac) : ac;
+      if (!old) return ac;
+      // JSON drops keys whose value is undefined: clear them here too, or stale values linger.
+      for (const k of Object.keys(old) as (keyof Aircraft)[]) if (!(k in ac)) delete old[k];
+      return Object.assign(old, ac);
     });
     this.wx.state = s.wx.state;
     this.wx.reported = s.wx.reported;
@@ -1851,6 +2146,16 @@ export class Game {
     ac.pos = { ...this.airport.nodes.get(order[0])!.pos };
     ac.hdg = ac.runway.heading;
     ac.phase = 'takeoff';
+    const leader = this.departureAheadTooClose(ac);
+    if (leader) {
+      this.penalize(
+        ac,
+        'departureRunwaySep',
+        this.icao
+          ? `${ac.callsign} rolled before ${leader.callsign} had crossed the runway end (Doc 4444 7.9.2)`
+          : `${ac.callsign} rolled with ${leader.callsign} less than 6,000 ft ahead and not past the runway end (7110.65 3-9-6)`,
+      );
+    }
     const w = this.wakeWait(ac);
     if (w.behind && w.seconds > 0) {
       const mins = w.required / 60;
@@ -1922,6 +2227,12 @@ export class Game {
       const ra = runwayById(this.airport, a.runwayId);
       for (const b of acs) {
         if (b === a || this.isAirborne(b) || b.phase === 'parked') continue;
+        // Only traffic ahead of the landing or departing aircraft is in its way: lining up behind a
+        // lander that has passed (Doc 4444 7.6.3.1.3.2) or behind a departing aircraft is legal.
+        const gap = this.alongFrom(a.runway, b.pos) - this.alongFrom(a.runway, a.pos);
+        if (gap < -80) continue;
+        // FAA 3-10-3: landing behind a landed arrival far enough ahead in daylight.
+        if (a.kind === 'arrival' && a.runwayId === ra.id && this.faaLandedAhead(a, b) && gap > 300) continue;
         if (inRunwayStrip(ra, b.pos)) {
           const what = a.phase === 'takeoff' ? 'taking off' : 'landing';
           this.gameOver(
@@ -2046,7 +2357,9 @@ export class Game {
       const r = this.nextCrossing(ac);
       return r ? this.activeName.get(r) ?? null : null;
     }
-    if (kind === 'clearLand' || kind === 'lineUp' || kind === 'clearTakeoff') return ac.runway.name;
+    if (kind === 'clearLand' || kind === 'lineUp' || kind === 'lineUpBehind' || kind === 'clearTakeoff') return ac.runway.name;
+    // A departure's taxi clearance names its departure runway (FAA 3-7-2 "RUNWAY (number), TAXI VIA").
+    if (kind === 'taxi' && ac.kind === 'departure' && ac.waitReason === 'stand') return ac.runway.name;
     return null;
   }
 
@@ -2087,13 +2400,18 @@ export class Game {
       case 'holdPosition':
         return `${cs}, hold position.`;
       case 'continueTaxi':
-        return `${cs}, continue taxi.`;
+        // 7110.65 3-7-2 ¶1: "TAXI/CONTINUE TAXIING/PROCEED VIA (route)".
+        return `${cs}, continue taxiing.`;
       case 'cross': {
         const r = this.nextCrossing(ac);
         return `${cs}, cross runway ${runwayOverride ?? (r ? this.activeName.get(r) : '')}.`;
       }
       case 'lineUp':
         return `${cs}, runway ${rw}, line up and wait.`;
+      case 'lineUpBehind': {
+        const o = conditionTraffic(this, ac);
+        return o ? conditionalLineUpPhrase(ac, o) : `${cs}, behind the traffic, runway ${rw}, line up and wait behind.`;
+      }
       case 'clearTakeoff':
         return `${cs}, runway ${rw}, ${wind}, cleared for takeoff.`;
       case 'cancelTakeoff':
@@ -2105,6 +2423,12 @@ export class Game {
         if (err?.kind === 'wrongAircraft') return `${cs}, negative, that was for ${this.byCallsign(err.correct)?.spoken ?? err.correct}. Caution, similar callsign.`;
         return `${cs}, verify readback.`;
       }
+      case 'holdShortOf':
+      case 'follow':
+      case 'giveWay':
+      case 'behind':
+      case 'expedite':
+        return this.taxi.phrase(ac, { callsign: ac.callsign, kind }) ?? `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
     }
   }
 

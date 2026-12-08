@@ -383,6 +383,8 @@ export function significantChange(reported: WeatherState, now: WeatherState): bo
   if (Math.abs(r.windKt - n.windKt) >= 10) return true;
   if (n.gustKt >= Math.max(r.gustKt, r.windKt) + 10) return true;
   if (crossed(VIS_STEPS, r.visibilityM, n.visibilityM)) return true;
+  // Entering or leaving low visibility procedures always needs a new report (else the ATIS never says LVP).
+  if (crossed([LVP_VIS_M], r.visibilityM, n.visibilityM)) return true;
   if (crossed(CEIL_STEPS, r.ceilingFt ?? 99999, n.ceilingFt ?? 99999)) return true;
   const sig = (p: Precip) => (p.includes('TS') ? 'TS' : p === 'FG' ? 'FG' : p === 'RA' || p === '+RA' || p === 'SHRA' ? 'RA' : '');
   if (sig(r.precip) !== sig(n.precip)) return true;

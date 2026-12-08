@@ -1,0 +1,632 @@
+# Runway, separation, clearance and phraseology rules (primary-source reference)
+
+This file states the rules the simulator must follow, quoted from the primary sources, and turns each
+one into a testable "simulator rule". It was written on 2026-12-08. Quotes are short extracts. The
+full paragraph is at the URL given. Anything I could not check against a primary source is marked
+**UNVERIFIED**. Do not build it as a hard rule until someone checks it.
+
+## Sources and editions
+
+| Short name | Document | Where read |
+| --- | --- | --- |
+| **7110.65** | FAA JO 7110.65BB *Air Traffic Control*, as shown on the FAA HTML edition (page dated 2026; pointsixtyfive.com mirror says Change 3, effective 9 Jul 2026) | [§3-1](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_1.html), [§3-7](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_7.html), [§3-8](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_8.html), [§3-9](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_9.html), [§3-10](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_10.html), [§2-4](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap2_section_4.html) |
+| **AIM** | FAA Aeronautical Information Manual ch. 4 §3 (pilot side) | [AIM 4-3](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap4_section_3.html) |
+| **N 7210.979** | FAA Notice JO 7210.979 *LUAW Operations Watch Supervision Requirement*. Amends JO 7210.3 10-3-8. Effective 24 Nov 2026, cancels 9 Jun 2027 | [PDF](https://www.faa.gov/documentLibrary/media/Notice/2026-10-09_NOTICE_7210.979_10-3-8_LUAW_Operations_FINALv2.pdf) |
+| **Doc 4444** | ICAO PANS-ATM, 16th edition (10/11/16). Read from an online copy because icao.int is not reachable from here. Later amendments not checked except where noted | [ch. 4–5](https://anyflip.com/hfqv/ghsb/basic/51-100), [ch. 5–7](https://anyflip.com/hfqv/ghsb/basic/101-150), [ch. 7](https://anyflip.com/hfqv/ghsb/basic/151-200), [ch. 12](https://anyflip.com/hfqv/ghsb/basic/251-300) |
+| **SERA** | Reg. (EU) 923/2012 as retained in UK law (UK SERA), SERA.8015; SERA.3210 (right-of-way, read 2026-12-08) | [SERA.8015](https://regulatorylibrary.caa.co.uk/923-2012/Content/Regs/01900_SERA8015_Air_traffic_control_clearances.htm), [SERA.3210](https://regulatorylibrary.caa.co.uk/923-2012/Content/Regs/00850_SERA3210_Right-of-way.htm) |
+| **SERA App 1** | UK AMC1 SERA.14001 Appendix 1 (phraseology; same text as Doc 4444 ch. 12) | [App 1](https://regulatorylibrary.caa.co.uk/923-2012/Content/SERA%20AMC%20GM/Appendix%201%20to%20AMC1%20SERA%2014001.htm) |
+| **CAP 493** | UK CAA MATS Part 1, Edition 12 (effective 31 Oct 2025) | [PDF](https://www.caa.co.uk/media/eegmhceu/cap493-edition-12.pdf). **Only the first ~120 kB could be read** (Section 1 ch. 1–3). The table of contents puts conditional clearances in S1 Ch4 §4 and line-up / take-off / landing in S2 Ch1 §§14, 15, 19. **The text of those paragraphs is UNVERIFIED.** |
+
+Which source applies where. US airports (KSAN, KLGA, KLAX) follow 7110.65. EGLL and EGKK follow
+Doc 4444 plus UK SERA, with CAP 493 on top (UNVERIFIED where it differs). EIDW, EDDF, EDDM and LFPG
+follow Doc 4444 plus EU SERA. The EU SERA.8015 and SERA.14001 text is the same as the UK text quoted
+here. OMDB, VOBL and WSSS follow Doc 4444.
+
+The 7110.65 HTML numbers its subparagraphs 1, 2, 3… where the PDF uses a, b, c… This file uses the
+HTML position, for example "3-9-4 ¶3.a.2".
+
+---
+
+## 1. Line up and wait, including with a landed aircraft on the runway or an arrival on final
+
+### (a) FAA
+
+- 3-9-4 ¶1: *"The intent of LUAW is to position aircraft for an imminent departure."* The same
+  paragraph says: *"Do not use conditional phrases such as "behind landing traffic" or "after the departing aircraft.""*
+  It also says: *"Traffic information may be omitted when the traffic is another aircraft which has landed on or is taking off the runway"* … and is clearly visible to the holding aircraft.
+- 3-9-4 ¶2 NOTE: *"An aircraft should not be in LUAW status for more than 90 seconds without additional instructions."*
+- 3-9-4 ¶3.a applies to facilities **without** a safety logic system, or with it in limited configuration:
+  - ¶3.a.1: *"Do not clear an aircraft for a full‐stop, touch‐and‐go, stop‐and‐go, low approach, or option on the same runway"* while an aircraft is holding in position or taxiing to LUAW, *"until the aircraft in position has exited the runway or starts takeoff roll."*
+  - ¶3.a.2: *"Do not authorize an aircraft to LUAW if an aircraft has been cleared for a full‐stop, touch‐and‐go, stop‐and‐go, low approach, or option on the same runway."*
+- 3-9-4 ¶3.b applies to facilities with safety logic in **full core alert** mode, *"Except when reported weather conditions are less than ceiling 800 feet or visibility less than 2 miles"*:
+  - ¶3.b.1 *"May issue clearance for a full‐stop…"* to an arrival with traffic holding in position.
+  - ¶3.b.2 *"May authorize an aircraft to LUAW when an aircraft has been cleared"* for a full stop and so on.
+- 3-9-4 ¶4: when LUAW is authorized, inform the aircraft of the closest traffic within 6 flying miles
+  that is requesting a full-stop, touch-and-go, stop-and-go, low approach or option on the same runway.
+- 3-9-4 ¶5: do not authorize LUAW when the departure point is not visible from the tower, unless ASDE
+  verifies the aircraft's position or the runway is used for departures only.
+- 3-9-4 also restricts LUAW at intersections at night, and simultaneous LUAW on the same runway by
+  day, which needs local assist/monitor staffed. Neither is modelled.
+- **New from 24 Nov 2026 (N 7210.979):** *"A stand-alone watch supervision (OS/CIC) position must be staffed and must not be combined with any other position."*
+  It also says: *"Local control position must not be consolidated/combined with any other non−local control position."*
+  In other words, a tower where Local is combined with Ground must not use LUAW.
+- Takeoff roll is a separate rule. 3-9-6 ¶2 says the departure must not begin its takeoff roll until *"A preceding landing aircraft is clear of the runway."*
+- ASDE-X (and so safety logic) is installed at SAN, LGA and LAX ([FAA ASDE-X list](https://www.faa.gov/air_traffic/technology/asde-x)).
+  Whether each tower runs it in **full core alert mode** is **UNVERIFIED**. That mode is what 3-9-4 ¶3.b needs.
+
+### (b) ICAO / UK
+
+- Doc 4444 7.6.3.1.3.2: *"Aircraft shall not be permitted to line up and hold on the approach end of a runway-in-use whenever another aircraft is effecting a landing until the landing aircraft has passed the point of intended holding."*
+- Doc 4444 7.6.3.1.3.1: aircraft *"shall not be held closer to a runway-in-use than at a runway-holding position"* unless otherwise provided.
+- Doc 4444 7.9.2: take-off must not start until the preceding departure has crossed the end of the
+  runway or started a turn, or all preceding landing aircraft are clear of the runway. Partial quote:
+  *"…departing aircraft has crossed the end of the runway-in-use…"*.
+- Multiple line-up is recognised in the phraseology: SERA App 1 1.4.10 q) *"LINE UP AND WAIT RUNWAY (number), INTERSECTION (name of intersection), (essential local traffic information)"*.
+- Conditional line-up behind a landing aircraft is covered in topic 4.
+- UK CAP 493 S2 Ch1 §14 (Line-Up Clearance) may add UK limits, for example at night or for multiple
+  line-ups. **UNVERIFIED** (the paragraph could not be read).
+
+### (c) Phraseology
+
+| Region | Line up | Traffic / condition |
+| --- | --- | --- |
+| FAA | "RUNWAY (number), LINE UP AND WAIT." / "RUNWAY (number) AT (taxiway), LINE UP AND WAIT." / "RUNWAY (number), FULL-LENGTH, LINE UP AND WAIT." (3-9-4) | Traffic is given as a separate statement, e.g. "Traffic a Boeing Seven Thirty Seven, six mile final." No conditional wording is allowed. |
+| ICAO/UK | "LINE UP [AND WAIT]" / "LINE UP RUNWAY (number)" / "LINE UP. BE READY FOR IMMEDIATE DEPARTURE" (Doc 4444 12.3.4.10 f–h; SERA App 1 1.4.10 f–h) | "(condition) LINE UP (brief reiteration of the condition)" (1.4.10 i) |
+
+### (d) Simulator rule
+
+- **L1 (all regions).** A departure must not start its take-off roll while any other aircraft is on
+  the runway (strip) or a preceding departure has not passed the runway end (or, FAA, the distance
+  rules in topic 3 are met). Breaking this is a runway incursion. This rule is the same everywhere and
+  is the real safety backstop.
+- **L2 (ICAO).** "Line up" is an **error** if it is issued, or the aircraft enters the runway, while
+  an aircraft landing on the same runway has crossed the threshold and has not yet passed the
+  departure's lining-up point. The lining-up point is the along-runway position of the holding point
+  or intersection used. Lining up behind a landing aircraft **after** it has passed that point is
+  **legal**, even while it is still rolling at speed.
+- **L3 (FAA, no safety-logic credit; the default until full core alert is verified per airport).**
+  "Line up and wait" is an **error** while another aircraft on final holds a landing clearance (or
+  option / touch-and-go / low approach) for the same runway (¶3.a.2). A landing clearance is an
+  **error** while an aircraft is lining up or lined up on that runway and has not started its roll
+  (¶3.a.1).
+  - With a landed aircraft still rolling out ahead: the text of ¶3.a.2 does not say when a landed
+    aircraft stops being "cleared for a full-stop". ¶1 expressly expects LUAW with "another aircraft
+    which has landed on … the runway" as traffic. Simulator rule: LUAW behind a landed aircraft is
+    legal once it has passed the departure's lining-up point **and** no other aircraft holds a
+    landing clearance for that runway. Mark this reading as an interpretation.
+- **L4 (FAA, safety logic full core alert, if enabled per airport).** L3 does not apply when the
+  reported ceiling is ≥ 800 ft and visibility ≥ 2 SM (¶3.b).
+- **L5 (FAA).** Conditional wording ("behind…", "after…") is not available in FAA mode.
+- **L6.** After 90 s in position with no further instruction, the pilot queries (FAA NOTE; a
+  "should", so a penalty is optional).
+- **L7 (FAA).** When LUAW is issued, the closest traffic within 6 flying miles for that runway must
+  be issued as traffic (¶4). Either automate it in the phrase or score its absence.
+- **L8 (FAA, optional realism flag).** From 24 Nov 2026, LUAW is not authorized when Local is
+  combined with Ground (N 7210.979). This applies to solo mode at US airports. Suggest an
+  "N 7210.979" difficulty toggle instead of a hard ban, because it is a staffing rule.
+
+### (e) Code today: **Mostly** (game.ts `lineUpConflict`, tests/runway-rules.test.ts)
+
+- L2 (ICAO 7.6.3.1.3.2): `lineUpLanding` (−80) only while a landing aircraft has not yet passed the
+  line-up point (+60 m). Lining up behind one that has passed is legal, even while it still rolls.
+- L3 (FAA ¶3.a.2): `lineUpLanding` when another aircraft holds a landing clearance for that runway.
+  ¶3.a.1 is checked by `clearedWithLuaw`.
+- `checkSafety` only counts an aircraft **ahead** on the runway as an incursion, so the departure
+  lined up behind a passed lander is no longer a game over.
+- L5 (no FAA conditional wording) is enforced (topic 4). LUAW > 90 s is penalised with an arrival
+  inside 3 NM. Still missing: L7 (traffic advisory with LUAW) and L8 (N 7210.979 flag).
+
+### Direct answer: "Is it wrong to line up when a landing aircraft is already on the ground?"
+
+- **ICAO, UK, EU, India, Singapore, UAE:** not wrong once the landing aircraft *has passed the point
+  of intended holding* (Doc 4444 7.6.3.1.3.2). It **is** wrong to line up at the approach end before
+  the landing aircraft has passed that point. Lining up "behind" a landing aircraft that has not yet
+  passed needs a correct conditional clearance, with both aircraft in sight (topic 4). In every case
+  the take-off roll must wait until the landed aircraft is clear of the runway (7.9.2).
+- **FAA:** not prohibited as such. 3-9-4 ¶1 expects it and lets traffic information be omitted if
+  the landed aircraft is clearly visible. "Behind landing traffic" wording is prohibited. Without
+  full-core-alert safety logic, LUAW is prohibited if **another** aircraft has been cleared to land
+  on that runway (¶3.a.2). Takeoff roll must wait until the landed aircraft is clear (3-9-6 ¶2).
+  Since 24 Nov 2026, LUAW at all is barred where Local is combined with Ground (N 7210.979).
+
+---
+
+## 2. Landing clearance with the runway occupied
+
+### (a) FAA
+
+- 3-10-3: separate an arriving aircraft from another aircraft using the same runway by ensuring it
+  *"does not cross the landing threshold until one of the following conditions exists"*:
+  - ¶1.a *"The other aircraft has landed and is clear of the runway."* Distance alternative: *"Between sunrise and sunset, if you can determine distances by reference to suitable landmarks"*, the other aircraft need only have landed, with these distances between them.
+  - ¶1.b *"The other aircraft has departed and crossed the runway end."* Alternative: *"If you can determine distances by reference to suitable landmarks and the other aircraft is airborne"*, the other aircraft need only be airborne, with these distances.
+  - Distances: *"When a Category I aircraft is landing behind a Category I or II- 3,000 feet."* / *"When a Category II aircraft is landing behind a Category I or II- 4,500 feet."* / *"When either is a category III aircraft- 6,000 feet."*
+    Every jet in the game is Category III, so the distance is 6,000 ft (1,829 m).
+- 3-10-5 ¶1: *"When issuing a clearance to land, first state the runway number followed by the landing clearance."*
+  Phraseology: "RUNWAY (number) CLEARED TO LAND."
+  3-10-5 also covers LUAW: inform the closest arrival when traffic is in LUAW. Example: *"Delta One, Runway One‐Eight, cleared to land. Traffic holding in position."*
+- 3-10-6 ¶1: *"Landing clearance to succeeding aircraft in a landing sequence need not be withheld if you observe the positions"* of the aircraft and determine that prescribed runway separation will exist when the aircraft crosses the landing threshold.
+  The same paragraph says: *"Issue traffic information to the succeeding aircraft if a preceding arrival has not been previously reported."*
+  3-10-6 ¶2: *"Anticipating separation must not be applied when conducting LUAW operations, except as authorized in subparagraph"* (the 3-9-4 ¶3.b safety-logic exception).
+  Example: *"…cleared to land. Traffic will depart prior to your arrival."*
+- 3-10-1: "CONTINUE" phraseology. NOTE: *"Additional information should normally be issued with instructions to continue."*
+
+### (b) ICAO / UK
+
+- Doc 4444 7.10.1: a landing aircraft will not normally be permitted to cross the runway threshold
+  on its final approach until the preceding departing aircraft has crossed the end of the
+  runway-in-use or started a turn, or all preceding landing aircraft are clear of the runway.
+- Doc 4444 7.10.2 (Clearance to land) is summarised here, with one verbatim fragment. A landing
+  clearance may be issued when there is reasonable assurance that the 7.10.1 / 7.11 separation will
+  exist when the aircraft crosses the threshold, *"provided that a clearance to land shall not be issued until a preceding landing aircraft has crossed the runway threshold"*.
+  The clearance *"shall include the designator of the landing runway."*
+  **So under Doc 4444 an anticipated landing clearance is allowed. "Runway must be vacated before
+  clearing to land" is not an ICAO rule.**
+- Doc 4444 7.11 (reduced runway separation minima, RRSM). Only where the ATS authority has
+  prescribed it after a safety assessment and published it in the AIP. Daylight only, *"30 minutes after local sunrise to 30 minutes before local sunset"*.
+  Conditions (7.11.6): wake minima still applied; visibility ≥ 5 km and ceiling *"not lower than 300 m (1 000 ft)"*; tailwind *"shall not exceed 5 kt"*; landmarks or surface surveillance; traffic information to the succeeding aircraft; braking not affected by contaminants.
+  Minima (7.11.7) for a Category 3 leader (all jets): *"at least 2 400 m"*. Under 7.11.5, RRSM does
+  not apply between a departing aircraft and a preceding landing aircraft.
+- Doc 4444 12.3.4.15 d) "CONTINUE APPROACH [PREPARE FOR POSSIBLE GO AROUND]". 12.3.4.16 b) (RRSM): "(traffic information) RUNWAY (number) CLEARED TO LAND".
+- UK: "LAND AFTER" is a UK-specific procedure with conditions in CAP 493 and CAP 413. **UNVERIFIED**:
+  neither document's aerodrome chapter could be read. It does **not** appear in SERA App 1 or in Doc
+  4444 ch. 12 as checked. Do not implement "land after" until the CAP 493 text is checked.
+- Whether CAP 493 adds a UK restriction on anticipated landing clearance beyond Doc 4444 7.10.2 is
+  **UNVERIFIED**.
+- RRSM publication for OMDB, VOBL, WSSS, EDDF, EDDM, LFPG, EIDW, EGLL and EGKK is **UNVERIFIED**.
+  Assume it is not authorized.
+
+### (c) Phraseology
+
+| Region | Clearance | Not yet |
+| --- | --- | --- |
+| FAA | "RUNWAY (number), CLEARED TO LAND." (+ "TRAFFIC HOLDING IN POSITION" / "TRAFFIC WILL DEPART PRIOR TO YOUR ARRIVAL" where applicable) | "CONTINUE" (3-10-1), "NUMBER (n)", "FOLLOW (traffic)" (3-8-1) |
+| ICAO/UK | "RUNWAY (number) CLEARED TO LAND" (12.3.4.16 a) | "CONTINUE APPROACH" (12.3.4.15 d) |
+
+### (d) Simulator rule
+
+- **A1 (all).** An arrival must not cross the threshold unless the runway condition below is met. If
+  it is not met, the pilot goes around and the controller is penalised.
+  - ICAO: every preceding landing aircraft is clear of the runway, and every preceding departure has
+    passed the far end or turned (7.10.1). RRSM is off.
+  - FAA: the same, **or**, between sunrise and sunset only (game clock), the preceding lander has
+    landed and is ≥ 6,000 ft (1,829 m) past the threshold, or the preceding departure is airborne and
+    ≥ 6,000 ft past the threshold (3-10-3, all jets Cat III). Visibility of landmarks is assumed.
+- **A2 (FAA).** A landing clearance may be issued at any time (anticipating, 3-10-6 ¶1). It is an
+  **error** only in the LUAW cases of L3. If the runway will not be clear in time, A1 produces the
+  go-around penalty.
+- **A3 (ICAO).** A landing clearance may be issued with an aircraft still on the runway (anticipated,
+  7.10.2). It is an **error** only if a preceding **arrival** to the same runway has not yet crossed
+  the threshold.
+- **A4.** When a clearance is anticipated (FAA 3-10-6) or LUAW traffic exists (3-10-5), the phrase
+  should carry the traffic ("TRAFFIC WILL DEPART PRIOR TO YOUR ARRIVAL" / "TRAFFIC HOLDING IN
+  POSITION"). Automate this rather than penalise it.
+- **A5 (ICAO).** "Continue approach" is available and has no effect except stopping the pilot's
+  "request landing clearance" reminder.
+
+### (e) Code today: **Partly**
+
+The go-around at the threshold (`RUNWAY_CHECK`) matches A1 for ICAO. FAA 3-10-3 daylight: an
+arrival may now cross the threshold when the preceding lander is 6,000 ft (1,829 m) down the runway
+between sunrise and sunset (`level.sun`, default 06:30–19:30), not at night or under ICAO.
+`clearedOccupied` (−40) now follows A3 (Doc 4444 7.10.2): an anticipated ICAO landing clearance is
+legal; only clearing an arrival before a preceding arrival has crossed the threshold is penalised.
+The FAA LUAW check matches ¶3.a.1. The traffic wording in A4 and "continue approach" are missing.
+
+---
+
+## 3. Takeoff clearance and departure runway separation
+
+### (a) FAA
+
+- 3-9-5: *"Takeoff clearance need not be withheld until prescribed separation exists"* if there is
+  reasonable assurance it will exist when the aircraft starts its takeoff roll.
+- 3-9-6: *"Separate a departing aircraft from a preceding departing or arriving aircraft using the same runway"* by ensuring that it does not begin takeoff roll until:
+  - ¶1 *"The other aircraft has departed and crossed the runway end or turned to avert any conflict."*
+    Alternative: *"If you can determine distances by reference to suitable landmarks, the other aircraft needs only be airborne"* and the distance applies: Cat I/I 3,000 ft, Cat II 4,500 ft, *"When either is a Category III aircraft- 6,000 feet."*
+  - ¶2 *"A preceding landing aircraft is clear of the runway."*
+- 3-9-10 phraseology: "RUNWAY (number), CLEARED FOR TAKEOFF." / "RUNWAY (number) AT (taxiway designator) CLEARED FOR TAKEOFF." / "…INTERSECTION DEPARTURE SHORTENED, CLEARED FOR TAKEOFF." / "CROSS RUNWAY (number), RUNWAY (number) CLEARED FOR TAKEOFF." A form with wind is also listed. Whether the wind form is limited to military users, as the 3-10-5 ¶7 wind requirement is, is **UNVERIFIED**.
+- Conditional takeoff: 3-9-4 ¶1 forbids conditional phrases for LUAW. No FAA phraseology for a
+  conditional takeoff exists in 3-9-10.
+
+### (b) ICAO / UK
+
+- Doc 4444 7.9.2: no take-off until the preceding departure has crossed the runway end or started a
+  turn, or all preceding landing aircraft are clear of the runway.
+- 7.9.3.1: take-off clearance *"may be issued to an aircraft when there is reasonable assurance that the separation"* will exist when the aircraft starts its take-off.
+- 7.9.3.4: the take-off clearance is to be issued when the aircraft is ready at or approaching the
+  runway and traffic permits, and must include the runway designator (summary).
+- 7.9.3.5: a clearance for immediate take-off *"may be issued to an aircraft before it enters the runway"*. The aircraft then taxis out and takes off in one continuous movement.
+- Conditional take-off: the only conditional form in Doc 4444 12.3.4.10 / SERA App 1 is "(condition)
+  LINE UP …". SERA.8015(ec) bans conditional phrases for movements affecting the active runway except
+  with both parties seeing the traffic, and gives no take-off form. **Simulator: no conditional
+  take-off clearance in any region.**
+- RRSM departures (7.11.7): a Cat 3 leader needs to be airborne and ≥ 2 400 m ahead, only where
+  published. Assume off.
+
+### (c) Phraseology
+
+| Region | Clearance | Other |
+| --- | --- | --- |
+| FAA | "RUNWAY (number), CLEARED FOR TAKEOFF." | intersection forms above |
+| ICAO/UK | "RUNWAY (number) CLEARED FOR TAKE-OFF [REPORT AIRBORNE]" (1.4.11 a) | "(traffic information) RUNWAY (number) CLEARED FOR TAKE-OFF" (b, RRSM); "TAKE OFF IMMEDIATELY OR VACATE RUNWAY" (c); "TAKE OFF IMMEDIATELY OR HOLD SHORT OF RUNWAY" (d); "LINE UP. BE READY FOR IMMEDIATE DEPARTURE" (1.4.10 h) |
+
+### (d) Simulator rule
+
+- **T1.** A take-off clearance may be issued early (anticipated). The **error** is the roll starting
+  while the runway is not clear: a preceding lander still in the strip, or a preceding departure not
+  yet past the end or turned. FAA also allows a preceding departure that is airborne and ≥ 6,000 ft
+  ahead (3-9-6 ¶1).
+- **T2.** In the game, a cleared pilot starts rolling at once. That is the real pilot behaviour, so
+  an early clearance is the controller's risk. Keep the game over for a roll into an occupied runway,
+  because it is an actual incursion.
+- **T3.** No conditional take-off.
+- **T4 (ICAO, optional).** "Line up, be ready for immediate departure" and "cleared for immediate
+  take-off" (shorter line-up time).
+
+### (e) Code today: **Partly**
+
+The roll starts immediately on clearance (T2 OK). A roll with any ground aircraft ahead in the strip
+ends the game. Departure behind departure (`departureRunwaySep`, −60): ICAO 7.9.2, the leader must
+have crossed the runway end; FAA 3-9-6, crossed the runway end or airborne and 6,000 ft ahead
+(Category III). T3 holds: there is no conditional take-off. Immediate departure is not available.
+
+---
+
+## 4. Conditional clearances
+
+### (a) FAA
+
+- 3-9-4 ¶1: *"Do not use conditional phrases such as "behind landing traffic" or "after the departing aircraft.""*
+- 3-7-2 phraseology does contain *"FOLLOW (traffic) (restrictions as necessary)"* and *"BEHIND (traffic)."* These are **taxi** sequencing words for taxiways, not runway-entry conditions.
+  3-7-2 ¶4 adds that you must *"issue a runway crossing clearance in addition to the follow instructions and/or hold short instructions"*.
+
+### (b) ICAO / UK
+
+- SERA.8015(ec) is the same text as Doc 4444 12.2.7 (as reproduced by [SKYbrary](https://skybrary.aero/articles/conditional-clearance)):
+  *"Conditional phrases, such as 'behind landing aircraft' or 'after departing aircraft', shall not be used for movements affecting the active runway(s), except when the aircraft or vehicles concerned are seen by the appropriate controller and pilot. The aircraft or vehicle causing the condition in the clearance issued shall be the first aircraft/vehicle to pass in front of the other aircraft concerned. In all cases, a conditional clearance shall be given in the following order and consist of: (1) the call sign; (2) the condition; (3) the clearance; and (4) a brief reiteration of the condition."*
+- Readback: Doc 4444 4.5.7.5.1.1: *"Other clearances or instructions, including conditional clearances, shall be read back or acknowledged in a manner to clearly indicate that they have been understood and will be complied with."*
+  The pilot form is SERA App 1 1.4.10 j) "(condition) LINING UP (brief reiteration of the condition)". The controller confirms with k) "[THAT IS] CORRECT (or NEGATIVE) [I SAY AGAIN]".
+- Example given by SKYbrary: "SAS 941, BEHIND DC9 ON SHORT FINAL, LINE UP BEHIND."
+- A conditional **crossing** ("behind … cross") follows the same SERA.8015(ec) rule, because it is a
+  movement affecting the active runway. There is no separate App 1 line for it.
+- CAP 493 S1 Ch4 §4 (UK conditional clearance rules) is **UNVERIFIED**.
+
+### (c) Phraseology
+
+ICAO/UK: "(call sign), BEHIND (the) LANDING (type) [ON SHORT FINAL], LINE UP [AND WAIT] BEHIND."
+Pilot: "BEHIND THE LANDING (type), LINING UP BEHIND, (call sign)." FAA: none.
+
+### (d) Simulator rule
+
+- **C1 (ICAO only).** Add the command `lineUpBehind <traffic>`. It is valid only when all of these
+  hold:
+  - (i) the traffic is the next aircraft to pass in front of the holding point on that runway: the
+    next arrival to land on that runway, with no other arrival or departure due to pass first, or a
+    departure that is rolling;
+  - (ii) the traffic is visible: for an arrival, within visual range by the current visibility and
+    inside ~4 NM;
+  - (iii) only one condition is given.
+  Anything else is an **error** (penalty) and the pilot replies "unable, traffic not in sight".
+- **C2.** Pilot behaviour: the pilot reads back the condition. It holds until the traffic has passed
+  its holding point (lander past that point, or departure rolled past it), then lines up. It never
+  lines up early.
+- **C3.** In FAA mode the command is unavailable.
+- **C4 (hearback).** One possible readback error is dropping the condition ("lining up"). An
+  uncorrected readback error makes the pilot line up straight away, which should normally produce an
+  L2 incursion.
+
+### (e) Code today: **Yes** (src/sim/conditional.ts, tests/conditional.test.ts)
+
+- C1: `lineUpBehind` (key Y, Tower). Offered only in ICAO, at the holding point, when traffic will pass
+  in front. The traffic must be the first to pass (a departure on the runway, else a landing
+  aircraft, else the nearest arrival on final) and in sight: no LVP, within the visibility, inside
+  4 NM and below the cloud base. Otherwise the pilot says "unable" and `conditionalMisuse` (−60).
+- C2: the pilot lines up by itself once the traffic is 60 m past the line-up point. A go-around by
+  the traffic cancels the condition and the pilot keeps holding.
+- C3: FAA mode does not offer it. Said anyway, the pilot queries it and it is penalised (3-9-4 ¶1).
+- C4: a readback can drop the condition. "Negative" within 8 s earns the hearback; otherwise the
+  pilot lines up at once and `missedReadback` applies.
+- A take-off clearance replaces the condition (T3: take-off clearances are never conditional).
+
+---
+
+## 5. Taxi instructions
+
+### (a) FAA
+
+- 3-7-1 ¶1: *"Issue by radio or directional light signals specific instructions which approve or disapprove the movement of aircraft…"*
+- 3-7-2 ¶1: *"The taxi clearance/route must include the specific route to follow."*
+  ¶2: *"state the departure runway followed by the specific taxi route."*
+  Also: *"Do not use the word 'cleared' in conjunction with authorization for aircraft to taxi"*.
+- 3-7-2 readback: *"Request a read back of runway hold short instructions when it is not received from the pilot/vehicle operator."*
+  2-4-3: *"Ensure the read back of hold short instructions, whether a part of taxi instructions or a LAHSO clearance."* and *"Ensure that items read back are correct."*
+  AIM 4-3-18: *"ATC is required to obtain a readback from the pilot of all runway hold short instructions."*
+- AIM 4-3-18 (pilot side): a taxi clearance to the assigned takeoff runway *"does not authorize the aircraft to "enter" or "cross" the assigned departure runway at any point."*
+- Phraseology (3-7-2 and 3-7-4): "RUNWAY (number), TAXI VIA (route)"; "VIA (route), HOLD SHORT OF (location)"; "HOLD POSITION."; "FOLLOW (traffic)"; "BEHIND (traffic)"; "HOLD SHORT OF/AT (runway number or specific point), (traffic or other information)."
+- Expedite (3-7-2 ¶10): *"Issue instructions to expedite a taxiing aircraft or a moving vehicle"*. Phraseology "TAXI WITHOUT DELAY (traffic if necessary)" / "EXIT/PROCEED/CROSS (runway/taxiway) at (runway/taxiway) WITHOUT DELAY."
+- 3-1-7: *"Determine the position of an aircraft, vehicles, personnel, or equipment before issuing taxi instructions."*
+- Resuming (checked 2026-12-08 on the FAA HTML 3-7-2): the phraseology is *"TAXI/CONTINUE TAXIING/PROCEED VIA (route)"* and the example *"Taxi/continue taxiing/proceed to the hangar."* The exact words "continue taxi" do not appear; "continue taxiing" does. 3-7-2 ¶2 example: *"Runway Three-Six Left, taxi via taxiway Alpha, hold short of taxiway Charlie."* "Give way" does not appear anywhere in 3-7.
+
+### (b) ICAO / UK
+
+- Doc 4444 7.6.3.1.1.2: *"When a taxi clearance contains a taxi limit beyond a runway, it shall contain an explicit clearance to cross or an instruction to hold short of that runway."*
+- 7.6.3.1.1.4: where standard taxi routes are not published, include *"an aircraft to follow or give way to"* where relevant.
+- 4.5.7.5.1 b) (always read back): *"clearances and instructions to enter, land on, take off from, hold short of, cross, taxi and backtrack on any runway"*.
+  4.5.7.5.1.1: other instructions, including taxi instructions, *"read back or acknowledged"* (SERA.8015(e)(2) says the same).
+- Phraseology (12.3.4.7 / SERA App 1 1.4.7–1.4.8):
+  - "TAXI TO HOLDING POINT [number] [RUNWAY (number)] [HOLD SHORT OF RUNWAY (number) (or CROSS RUNWAY (number))]"
+  - "GIVE WAY TO (description and position of other aircraft)"
+  - "FOLLOW (description of other aircraft or vehicle)"
+  - "VACATE RUNWAY"
+  - "EXPEDITE TAXI [(reason)]"
+  - "HOLD POSITION"
+  - "HOLD SHORT OF (position)"
+  Pilot replies "HOLDING" / "HOLDING SHORT". 12.3.4.8 says ROGER or WILCO are not to be used for
+  these. "CONTINUE TAXI" does not appear in the ICAO list.
+  Checked 2026-12-08 in SERA App 1: 1.4.7 t) "GIVE WAY TO (description and position of other aircraft)",
+  u) pilot "GIVING WAY TO (traffic)", x) "FOLLOW (description of other aircraft or vehicle)",
+  aa) "EXPEDITE TAXI [(reason)]", bb) pilot "EXPEDITING"; 1.4.8 d) "HOLD SHORT OF (position)",
+  f) pilot "HOLDING SHORT" (ROGER / WILCO insufficient).
+- Right-of-way when taxiing, SERA.3210(d)(1) (same as ICAO Annex 2 3.2.2.7.1): *"when two aircraft are
+  approaching head on, or approximately so, each shall stop or where practicable alter its course to
+  the right so as to keep well clear"*; *"when two aircraft are on a converging course, the one which
+  has the other on its right shall give way"*; *"an aircraft which is being overtaken by another
+  aircraft shall have the right-of-way"*. The game applies these pilot rules at every airport: 7110.65
+  has no surface right-of-way rule of its own (pilots there act on ATC instructions and see and avoid).
+
+### (d) Simulator rule
+
+- **X1.** Every taxi clearance names the route. If the route reaches or passes a runway, it contains
+  either "hold short of runway X" for the **first** runway on the route, or (where allowed) "cross
+  runway X". A taxi clearance never implies entering the departure runway.
+- **X2.** The pilot must read back every runway hold short. A readback without it is a readback error
+  the controller must catch (existing hearback mechanic).
+- **X3 (ICAO).** "Hold position" is answered "holding" (1.4.8 e). The ICAO resume phrase is the taxi
+  instruction itself, so the game's resume button says "continue taxiing" (3-7-2 ¶1, verified) in FAA
+  mode only. ICAO re-issues "taxi to holding point … via …".
+- **X4.** Add "give way to (traffic)" (ICAO) and "follow (traffic)" (both) as sequencing commands.
+  The pilot stops if the named traffic is in conflict ahead and resumes once it has passed.
+
+### (e) Code today: **Yes** (src/sim/taxi.ts, tests/taxi-instructions.test.ts)
+
+Route plus first hold short plus readback with a dropped-hold-short trap is correct.
+- **Hold short of a taxiway** inside a taxi clearance ("runway 27, taxi via B, hold short of taxiway B3";
+  ICAO "taxi to holding point runway 27 via K, hold short of Z") or on its own while taxiing. The pilot
+  reads it back (FAA "Hold short of taxiway B3", ICAO "Holding short of B3"), stops 30 m before the
+  first edge of that taxiway, reports holding short and waits. A point not on the route, an unknown
+  taxiway or one too close to stop for is refused by the pilot ("unable, B3 is not on our route"), no
+  penalty. Default for the button: the next taxiway on the route (`Game.suggestions`).
+- **Resume (X3).** FAA: "continue taxiing" (3-7-2 ¶1 wording; the old "continue taxi" was changed).
+  ICAO: the taxi instruction is re-issued from the aircraft's position ("taxi to holding point runway 27
+  via B, B1[, hold short of runway X]"); "continue taxi" is never said. A typed "continue taxi" at an
+  ICAO airport is turned into the re-issued taxi instruction.
+- **Follow / give way / behind (X4).** Both regions: "follow (traffic)". ICAO only: "give way to
+  (traffic description and position)", read back "Giving way to …". FAA only: "continue taxiing behind
+  (traffic)". A typed "give way" at an FAA airport becomes "behind" and vice versa. The pilot holds 60 m
+  short of the first node ahead that the traffic still has to pass and resumes once it has passed (or
+  is no longer taxiing). Default traffic for the buttons: the aircraft met head-on, else the nearest
+  aircraft about to cross or join the route ahead.
+- **Head-on.** Two taxiing aircraft whose routes use the same taxiway in opposite directions (within
+  800 m) both stop clear of the other's path (SERA.3210(d)(1)(i) "each shall stop") and call "(Airport)
+  Ground, (callsign), traffic head-on on B, (traffic), request instructions". Resolve with give way /
+  behind / follow to one (the other then proceeds) or "continue taxiing" / re-issued taxi to one (the
+  other then holds for it). An aircraft already on the shared taxiway refuses to give way ("unable, we
+  are already on B …"). If both are already nose to nose the give-way is accepted and they pass (the game
+  cannot reverse aircraft); this did not happen in any bot run of every level with three seeds.
+- **Converging and queues.** At a junction the aircraft that has the other on its right gives way
+  (SERA.3210(d)(1)(ii)). Aircraft keep 70 m behind traffic on their route ahead, round corners too.
+  Before this change aircraft regularly passed through each other at corners and junctions in the bot
+  runs (up to 1,000 s within 30 m per shift); after it, none.
+- **Expedite.** FAA "taxi without delay" / ICAO "expedite taxi" (pilot "Without delay" / "Expediting"):
+  1.3 × taxi speed until the next stop. Not offered to an aircraft stopped for an instruction.
+
+---
+
+## 6. Runway crossings
+
+### (a) FAA
+
+- 3-7-2 ¶3: *"Issue a crossing clearance to aircraft for each runway their route crosses."*
+  Also: *"An aircraft must have crossed a previous runway before another runway crossing clearance may be issued."*
+  Exception: *"At those airports where the taxi distance between runway centerlines is 1,300 feet or less"*, multiple runway crossings may be issued in one clearance, but only after the air traffic manager has received Service Area Director approval.
+- Phraseology: "CROSS (runway) AT (runway/taxiway)" / "Cross (runway) at (runway/taxiway), hold short of (runway)".
+- 3-1-3: *"Ground control must obtain approval from local control before authorizing an aircraft"* to cross or use an active runway. Ground *"must verbally specify the runway to be crossed"*.
+- AIM 4-3-18: *"A clearance must be obtained prior to crossing any runway. ATC will issue an explicit clearance for all runway crossings."*
+
+### (b) ICAO / UK
+
+- 7.6.3.1.1.2 (above). The readback rule 4.5.7.5.1 b) covers "cross".
+- 7.6.3.1.2.2: *"If the control tower is unable to determine, either visually or via an ATS surveillance system that a vacating or crossing aircraft has cleared the runway, the aircraft shall be requested to report when it has vacated the runway. The report shall be made when the entire aircraft is beyond the relevant runway-holding position."*
+- Phraseology (1.4.9): "CROSS RUNWAY (number) [REPORT VACATED]"; "EXPEDITE CROSSING RUNWAY (number) TRAFFIC (aircraft type) (distance) KILOMETRES or MILES FINAL"; pilot "RUNWAY VACATED".
+- Doc 4444 has no explicit "one runway at a time" rule. The UK rule is in CAP 493 (**UNVERIFIED**).
+
+### (d) Simulator rule
+
+- **R1.** One crossing clearance per runway. The next crossing clearance is accepted only after the
+  aircraft has passed the previous runway's far holding point. No multiple crossings: the FAA
+  exception needs approval, and none of the game's US airports is verified to hold it.
+- **R2 (FAA).** The phrase is "cross runway X at (taxiway)[, hold short of runway Y]". Add the hold
+  short of the next runway when there is one.
+- **R3.** Crossing with an aircraft landing or taking off on that runway is an incursion (game over).
+  Crossing while an arrival is cleared and inside ~1 NM with the crossing not done in time triggers
+  the go-around (A1).
+- **R4 (ICAO).** Add "expedite crossing … traffic (type) (n) miles final".
+
+### (e) Code today: **Partly**
+
+One clearance per runway (OK). The phrase leaves out "at (taxiway)" and the next "hold short".
+Expedite crossing (R4) is done: FAA "cross runway 22 without delay" (3-7-2 ¶10) as part of the crossing
+clearance or on its own while crossing; ICAO "expedite crossing runway 22, traffic (type) (n) miles
+final" (1.4.9 c, traffic added when an arrival is on final to that runway). It is Tower's instruction
+in split mode (3-1-3). No "report vacated" yet.
+
+---
+
+## 7. Intersection departures
+
+### (a) FAA
+
+- 3-7-1 ¶4: *"Issue the measured distance from the intersection to the runway end rounded "down" to the nearest 50 feet"* to any pilot who requests it. Phraseology: "RUNWAY (number) AT (taxiway designator) INTERSECTION DEPARTURE (remaining length) FEET AVAILABLE."
+- 3-9-10: "RUNWAY (number) AT (taxiway designator) CLEARED FOR TAKEOFF." 3-9-4: "RUNWAY (number) AT (taxiway designator), LINE UP AND WAIT."
+- Wake behind heavy aircraft from an intersection (3-9-7 ¶a.3): behind Cat A, *4 min* for Cat B–I;
+  behind B or D, 3 min for B–I; behind C, 3 min for E–I.
+
+### (b) ICAO / UK
+
+- SERA App 1 1.4.10 l)–p): "REQUEST DEPARTURE FROM RUNWAY (number), INTERSECTION (name)"; "APPROVED, TAXI TO HOLDING POINT RUNWAY (number), INTERSECTION (name)"; "ADVISE ABLE TO DEPART FROM RUNWAY (number), INTERSECTION (name)"; "TORA RUNWAY (number), FROM INTERSECTION (name), (distance) METRES".
+- Wake (Doc 4444 5.8.3.2): 3 min for LIGHT or MEDIUM behind HEAVY (and LIGHT behind MEDIUM) taking
+  off from *"an intermediate part of the same runway"*.
+
+### (d) Simulator rule
+
+- **I1.** An intersection departure is a separate clearance option naming the intersection. The
+  wake interval is the intersection value: FAA 3/4 min, ICAO 3 min behind H. A J (A380) leader from
+  an intermediate part is **UNVERIFIED**.
+- **I2.** An ICAO intersection departure must state TORA when offered by ATC. FAA states the distance
+  only on request.
+
+### (e) Code today: **No** (full-length departures only).
+
+---
+
+## 8. Cancel takeoff / stop
+
+- **FAA 3-9-11:** *"Cancel a previously issued clearance for takeoff and inform the pilot of the reason if circumstances require. Once an aircraft has started takeoff roll, cancel the takeoff clearance only for the purpose of safety."* Phraseology "CANCEL TAKEOFF CLEARANCE (reason)."
+- **ICAO 12.3.4.11 / SERA App 1 1.4.11:** e) "HOLD POSITION, CANCEL TAKE-OFF I SAY AGAIN CANCEL TAKE-OFF (reasons)" → "HOLDING"; g) "STOP IMMEDIATELY [(repeat aircraft call sign) STOP IMMEDIATELY]" → "STOPPING".
+- **Doc 4444 7.4.1.4.1** (runway incursion or obstruction): the controller shall *"cancel the take-off clearance for a departing aircraft;"* or *"instruct a landing aircraft to execute a go-around or missed approach;"* and *"in all cases inform the aircraft of the runway incursion or obstruction"*.
+- **Simulator rule S1.** A cancel before the roll returns the aircraft to lined up with no penalty
+  when there is a reason (a conflict exists). Cancelling after the roll starts is only allowed below
+  a speed threshold, and is penalised if no conflict existed (FAA "only for the purpose of safety").
+  **S2.** FAA phraseology should be "(call sign), cancel takeoff clearance, (reason)". "Stop
+  immediately" is not in 7110.65 §3-9 as read; it is ICAO wording. Whether FAA has a "stop" phrase
+  elsewhere is **UNVERIFIED**.
+- **Code: Partly.** ICAO wording is exact. The FAA wording uses "hold position, cancel takeoff
+  clearance" and "stop immediately" without a reason. There is no penalty for an unnecessary cancel.
+
+## 9. Go-around
+
+- **FAA 3-8-1:** "GO AROUND (additional instructions as necessary)". Example in 3-10-5: *"United four twenty three, go‐around, you appear to be aligned with the wrong runway."*
+- **ICAO 12.3.4.18 / SERA App 1 1.4.18:** "GO AROUND" → "GOING AROUND". RRSM and runway obstruction (7.4.1.4.1) require informing the pilot of the reason.
+- **Simulator rule G1.** The go-around phrase is "(call sign), go around[, (instructions)]". A reason
+  is added when the cause is runway traffic ("traffic on the runway").
+- **Code: Yes.** The phrases are compatible. Adding the reason is optional.
+
+## 10. Readback and hearback
+
+- **ICAO 4.5.7.5.1 / SERA.8015(e)(1)** (always read back):
+  - a) ATC route clearances;
+  - b) *"clearances and instructions to enter, land on, take off from, hold short of, cross, taxi and backtrack on any runway"*;
+  - c) *"runway-in-use, altimeter settings, SSR codes, level instructions, heading and speed instructions"* and transition levels.
+  4.5.7.5.1.1: others, including conditional clearances, *"read back or acknowledged"*.
+  4.5.7.5.2: *"The controller shall listen to the readback to ascertain that the clearance or instruction has been correctly acknowledged by the flight crew and shall take immediate action to correct any discrepancies revealed by the readback."*
+- **FAA 2-4-3:** *"Ensure that items read back are correct."* *"Ensure the read back of hold short instructions…"*. NOTE: *"Initial read back of a taxi, departure or landing clearance should include the runway assignment"*.
+  The NOTE also says pilots *"may acknowledge clearances, control instructions, or other information by using "Wilco," "Roger,""* … So **FAA does not require a full readback of a landing or takeoff clearance**, only hold-short readbacks are mandatory. The runway should be included.
+- **Similar call signs, FAA 2-4-15:** *"Notify each pilot concerned when communicating with aircraft having similar sounding identifications."*
+- **Simulator rule RB1.** ICAO pilots read back runway clearances (land, take-off, line up, cross,
+  hold short) and QNH. FAA pilots read back hold short always and the runway on other clearances.
+  RB2: any readback mismatch must be correctable with "negative …" (existing), and an uncorrected one
+  has its in-world consequence.
+- **Code: Yes** (readbacks exist, with the hearback mechanic). The ICAO readback of QNH in taxi is not
+  simulated; that is minor.
+
+## 11. Frequency changes
+
+- **FAA departures 3-9-3:** *"When the aircraft is about 1/2 mile beyond the runway end, instruct civil aircraft"* … to "CONTACT DEPARTURE CONTROL" if no further communication with you is needed.
+- **FAA arrivals 3-10-9:** *"Instruct aircraft where to turn‐off the runway after landing, when appropriate"*. If ATC procedures need it, local control issues the taxi instructions, because *"Compliance with ATC instructions will be required before the aircraft can change to ground control."*
+  AIM 4-3-21: *"Exit the runway without delay at the first available taxiway or on a taxiway as instructed by ATC."* *"Pilots must not exit the landing runway onto another runway unless authorized by ATC."* Also: *"Immediately change to ground control frequency when advised by the tower and obtain a taxi clearance."*
+  The definition of clear of the runway also comes from AIM 4-3-21: *"An aircraft is considered clear of the runway when all parts of the aircraft are past the runway edge"* (the rest of the P/CG definition is **UNVERIFIED** here).
+- **ICAO 12.3.4.20 / SERA App 1 1.4.20:** "CONTACT GROUND (frequency)"; "WHEN VACATED CONTACT GROUND (frequency)"; "EXPEDITE VACATING"; "TAKE (or TURN) FIRST (or SECOND, or CONVENIENT) LEFT (or RIGHT) AND CONTACT GROUND (frequency)". The ICAO timing of a departure's transfer to approach/departure is **UNVERIFIED** (set by local letters of agreement).
+- **Simulator rule F1.** A departure is transferred automatically about 0.5 NM past the runway end
+  (FAA), and the same is used for ICAO. F2: in split Tower/Ground multiplayer, an arrival is handed to
+  Ground only after vacating, with "when vacated contact ground" (ICAO) or "contact ground" after
+  exit (FAA). Taxi clearance from Tower before that is allowed (FAA 3-10-9).
+- **Code: Partly.** The departure handoff is correct. The arrival "contact ground" step is not voiced
+  and no exit instruction exists.
+
+## 12. Wake turbulence departure intervals (only what the game models)
+
+- **FAA (CWT, 3-9-6 ¶f, same runway or parallels < 2,500 ft):** B–I behind A: 3 min; B–I behind B or
+  D: 2 min; E–I behind C: 2 min. Pilot waivers: *"Do not approve pilot requests to deviate from the required intervals contained in subparagraphs f through k."* Also: *"Controllers must not initiate or suggest a waiver of the time interval."* AIM phrase: *"Hold for wake turbulence."*
+- **ICAO (Doc 4444 5.8.3.1, 16th ed. text):** 2 min for LIGHT or MEDIUM behind HEAVY on the same
+  runway, parallels < 760 m, and crossing runways or flight paths with the follower at or less than
+  300 m below. The **SUPER (J)** values (H behind J 2 min, M behind J 3 min) come from the 2020
+  amendment, which I read as reproduced in [GACA AIC 07/2020](https://aimss.sans.com.sa/assets/FileManagerFiles/AIRAC%20AIP%20AMDT%2009_25_2025_09_04/eAIC/07-2020_2020_11_05/OE-AIC-en-GB.html) (effective 5 Nov 2020). The Doc 4444 text itself is **UNVERIFIED**.
+- **Simulator rule W1.** Matches `departureWakeSeconds` for full-length same-runway departures.
+  Missing:
+  - opposite-direction intervals (FAA 3-9-6 ¶j: 4/3 min);
+  - intersection intervals (topic 7);
+  - crossing-runway intervals at LGA (FAA 3-9-8 ¶4: B–I behind A 3 min, behind B 2 min).
+- **Code: Yes** for same-runway full-length. **No** for crossing runways at LGA. The game has no
+  intersection or opposite-direction departures.
+
+## 13. Traffic information
+
+- **FAA:**
+  - 3-1-6 ¶1: *"Describe vehicles, equipment, or personnel on or near the movement area"*. Example: *"Traffic, United Airbus Three Twenty‐one on downwind leg to your left."*
+  - 3-9-4 ¶4: closest traffic within 6 flying miles for a LUAW aircraft.
+  - 3-10-5: "TRAFFIC HOLDING IN POSITION" to the closest arrival.
+  - 3-10-6: traffic to the succeeding arrival.
+  - 3-9-8 and 3-10-4: *"Issue traffic information to each aircraft operating on intersecting runways."*
+- **ICAO:** 7.4.1.3.1: *"Information on essential local traffic shall be issued in a timely manner"*. Phraseology "TRAFFIC (information)" (1.1.7 a). Under RRSM, traffic information to the succeeding aircraft is mandatory (7.11.6 f).
+- **Simulator rule TI1.** Auto-append the required traffic statement to the LUAW (FAA), the landing
+  clearance with LUAW or anticipation (FAA), and intersecting-runway clearances (FAA). Do not make
+  the player type it; the requirement is satisfied by the system. TI2: optional "traffic" button for
+  ICAO essential local traffic, no penalty.
+- **Code: No.**
+
+## 14. Other routine tower and ground items the game lacks (ranked)
+
+1. **Intersecting-runway rules (LGA).** FAA 3-9-8: a departure may roll only when a preceding
+   departure on the crossing runway *"has departed and passed the intersection or is turning to avert any conflict"*. For an arrival on the crossing runway, one of these must hold:
+   - it *"Is clear of the landing runway"*;
+   - it *"Has completed landing roll and acknowledged the instruction to hold short of the intersection"*;
+   - it has completed landing roll and acknowledged an instruction to exit before the intersection;
+   - it has completed landing roll and is observed turning at an exit point before the intersection;
+   - it *"Has passed the intersection."*
+
+   3-10-4 is the mirror rule for arrivals. Today the game only ends the game on a physical
+   intersection conflict.
+2. ~~**Conditional line-up (ICAO)**, topic 4.~~ Done.
+3. **"Continue approach" (ICAO) / "continue" (FAA)**, topic 2.
+4. **Exit instructions and "expedite vacating"**: FAA 3-10-9; ICAO 7.10.3.1. To expedite traffic, a
+   landing aircraft may be asked to hold short of an intersecting runway, vacate at a specified exit,
+   or expedite vacating (summary). Phraseology 1.4.20 c, e.
+5. **"Take off immediately or vacate/hold short" and "line up, be ready for immediate departure"**
+   (ICAO 1.4.10 h, 1.4.11 c–d).
+6. **"Report vacated"** when the tower cannot see the runway, for example in LVP (Doc 4444
+   7.6.3.1.2.2).
+7. ~~**Follow / give way / behind on taxiways** (topic 5).~~ Done.
+8. **Intersection departures** (topic 7).
+9. **Runway incursion or obstruction handling**: cancel the take-off or send the arrival around, and
+   *inform the aircraft* (7.4.1.4.1).
+10. **Similar call sign notification** (2-4-15). Already partly modelled through "negative".
+11. **"Hold for wake turbulence"** phrase when a departure calls ready inside the wake interval
+    (AIM 4-3-10).
+12. **Land after (UK)**. Only after CAP 493/413 are verified.
+
+---
+
+## Gap list
+
+| # | Rule | Region | What to implement | Priority |
+| --- | --- | --- | --- | --- |
+| 1 | Doc 4444 7.6.3.1.3.2; 3-9-4 ¶1 | All | Stop ending the game when an aircraft lines up behind a landing aircraft that has **passed** its lining-up point. Penalise line-up only while a lander that has crossed the threshold is still approaching the line-up point (L2). Keep game over for entering in front of a lander or for a roll into an occupied runway. **Done.** | P1 |
+| 2 | 3-9-4 ¶3.a.2 | FAA | Penalty: LUAW issued while another aircraft holds a landing clearance for that runway (L3). Add a per-airport `safetyLogicFullCore` flag (default false, UNVERIFIED) that lifts ¶3.a when weather ≥ 800 ft / 2 SM. **Done** for the penalty; the safety-logic flag is not added. | P1 |
+| 3 | Doc 4444 7.10.2 | ICAO | Replace `clearedOccupied` with A3: penalty only if a preceding **arrival** has not yet crossed the threshold. An anticipated landing clearance is legal. Keep the threshold go-around (A1). **Done.** | P1 |
+| 4 | 3-10-3 | FAA | Threshold check: in daylight (game clock), allow touchdown when the preceding lander is ≥ 1,829 m down the runway or the departure is airborne and ≥ 1,829 m ahead. Otherwise go around. **Done.** | P1 |
+| 5 | 3-9-8 / 3-10-4 | FAA (LGA) | Intersecting-runway take-off and landing conditions, with hold-short-of-intersection acknowledgement. | P1 |
+| 6 | Doc 4444 12.2.7; SERA.8015(ec) | ICAO | Conditional "behind … line up behind" with visibility, first-to-pass and readback rules (C1–C4). **Done** (conditional.ts). | P1 |
+| 7 | Doc 4444 7.9.2 | ICAO | Departure behind a departure: the leader must have crossed the runway end or started a turn (not merely lifted off). FAA: airborne and ≥ 1,829 m. **Done.** | P2 |
+| 8 | 3-9-4 ¶4, 3-10-5, 3-10-6 | FAA | Auto-append traffic: LUAW "traffic (type), (n) mile final"; landing "traffic holding in position" / "traffic will depart prior to your arrival". | P2 |
+| 9 | 12.3.4.15 d / 3-10-1 | Both | "Continue approach" / "continue" command. It silences the clearance reminder and has no other effect. | P2 |
+| 10 | 3-7-2 ¶3 phraseology | FAA | Crossing phrase "cross runway X at (taxiway), hold short of runway Y". | P2 |
+| 11 | 3-9-11 | FAA | FAA wording "cancel takeoff clearance (reason)". Penalty for cancelling a rolling aircraft with no conflict. | P2 |
+| 12 | N 7210.979 | FAA | Optional realism flag: LUAW unavailable when Tower and Ground are combined (solo). Explain it in the tutorial and debrief. | P2 |
+| 13 | 3-10-9; 1.4.20; 7.10.3.1 | Both | Exit instructions ("turn left next taxiway", "expedite vacating") and "when vacated contact ground" in split mode. | P2 |
+| 14 | 1.4.10 h, 1.4.11 c–d | ICAO | "Line up, be ready for immediate departure"; "take off immediately or vacate/hold short". | P3 |
+| 15 | 3-7-1 ¶4; 3-9-7; 1.4.10 l–p; 5.8.3.2 | Both | Intersection departures with remaining distance / TORA and 3-minute (FAA 3/4-minute) wake intervals. | P3 |
+| 16 | 3-7-2; 1.4.7 t, x | Both | "Follow", "give way to", "behind" taxi sequencing. **Done** (taxi.ts), plus hold short of a taxiway, expedite, head-on and converging rules (SERA.3210(d)(1)). | P3 |
+| 17 | 7.6.3.1.2.2 | ICAO | "Report vacated" in LVP. | P3 |
+| 18 | 12.3.4.7 | ICAO | Remove "continue taxi" from ICAO phraseology (not in Doc 4444). Re-issue the taxi instead. **Done**; FAA now says "continue taxiing" (3-7-2 ¶1). | P3 |
+| 19 | CAP 493 S1 Ch4 §4, S2 Ch1 §§14, 15, 19 | UK | Verify the UK conditional, line-up, take-off and landing paragraphs and "land after" before implementing anything UK-specific. | P3 (research) |
+| 20 | 3-9-6 ¶f / 3-9-8 ¶4 | FAA | Wake intervals across crossing runways at LGA. | P3 |

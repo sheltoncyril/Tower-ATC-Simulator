@@ -5,6 +5,18 @@ import type { PenaltyRule, ScoreEvent } from './game';
  * behind each, worst first, so a shift ends with something to learn.
  */
 export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
+  lineUpLanding: {
+    title: 'Lined up in front of landing traffic',
+    tip: 'ICAO (Doc 4444 7.6.3.1.3.2): no line-up until the landing aircraft has passed the point where the departure lines up. FAA (7110.65 3-9-4): no line up and wait once another aircraft is cleared to land on that runway. Line up behind the lander once it has passed, or hold the departure.',
+  },
+  conditionalMisuse: {
+    title: 'Conditional line-up used wrongly',
+    tip: 'ICAO (Doc 4444 12.2.7, SERA.8015(ec)): "behind the landing A320, line up and wait behind" only when pilot and controller both see the traffic, and it must be the first aircraft to pass in front. Never in low visibility. The US has no conditional line-up (7110.65 3-9-4 ¶1): wait until the runway is free, then "line up and wait".',
+  },
+  departureRunwaySep: {
+    title: 'Departures released too close together',
+    tip: 'The next departure may not start its roll until the previous one has crossed the runway end (ICAO Doc 4444 7.9.2), or in the US is airborne and 6,000 ft ahead (7110.65 3-9-6).',
+  },
   clearedClosed: {
     title: 'Clearances onto a closed runway',
     tip: 'Once airport operations need a runway for an inspection, no landing, takeoff, line-up or crossing clearances on it until they report it clear. Send close-in arrivals around and hold departures at the holding point.',
@@ -46,8 +58,8 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     tip: 'In the US, anticipated separation is not allowed while an aircraft is in line up and wait on the landing runway (7110.65 3-10-6). Launch or clear the departure first.',
   },
   clearedOccupied: {
-    title: 'Landing clearance with the runway occupied',
-    tip: 'Under ICAO procedures the landing clearance is given once the runway is free. Until then the arrival simply continues its approach.',
+    title: 'Landing clearance issued too early',
+    tip: 'ICAO (Doc 4444 7.10.2): a landing clearance may anticipate the runway being clear, but not before the preceding landing aircraft has crossed the threshold. Until then the arrival continues its approach.',
   },
   luawTooLong: {
     title: 'Too long in line up and wait',

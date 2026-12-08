@@ -106,6 +106,12 @@ describe('live weather', () => {
 });
 
 describe('weather in the game', () => {
+  it('fog thickening below the LVP visibility is reported, so low visibility procedures start (san-marine)', () => {
+    expect(significantChange(state({ visibilityM: 750 }), state({ visibilityM: 550 }))).toBe(true);
+    const g = new Game(quietLevel('san-marine'));
+    expect(runUntil(g, () => g.wx.lvp, 700)).toBe(true);
+  });
+
   it('pilots report the current ATIS letter', () => {
     const g = new Game(quietLevel('san-day', { weatherChanges: [{ at: 5, over: 5, windDir: 200, windKt: 20 }] }));
     g.advance(30);

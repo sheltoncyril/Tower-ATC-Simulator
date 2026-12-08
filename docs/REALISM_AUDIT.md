@@ -37,7 +37,7 @@ a known gap with a plan, **Simplified** deliberately differs for gameplay.
 | ICAO landing with runway occupied | not cleared until runway is free; "CONTINUE APPROACH" meanwhile | landing clearance can be given at any time | Fixed: small penalty for clearing onto an occupied runway at ICAO airports |
 | A380 callsign suffix | "super" (FAA CWT Category A, ICAO category J) | was "heavy" | Fixed |
 | Contact departure | about 1/2 mile beyond the runway end (3-9-3) | about 5 NM from the field | Fixed: handed off shortly after passing the runway end |
-| Conditional clearances (ICAO) | "(condition) LINE UP (condition)", readback with the condition | not available | Planned |
+| Conditional clearances (ICAO) | "(condition) LINE UP (condition)", readback with the condition (Doc 4444 12.2.7) | "behind the landing (type), line up and wait behind"; first-to-pass and in-sight checks, readback with the condition, FAA penalised (3-9-4 ¶1) | Done |
 | "Continue approach" (ICAO) | used when the landing clearance must wait | not available | Planned |
 
 ## Separation and safety rules
