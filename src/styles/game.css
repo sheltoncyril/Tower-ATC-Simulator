@@ -76,6 +76,8 @@
 .pp-exits > span { font-size: var(--fs-xs); color: var(--text-3); margin-right: var(--s-1); }
 .popup .pp-exits .cmd { height: 26px; padding: 0 var(--s-2); border: 1px solid var(--rule-strong); border-radius: var(--radius-1); font-family: var(--font-data); font-size: var(--fs-xs); gap: var(--s-1); }
 .popup .pp-exits .cmd + .cmd { border-top: 1px solid var(--rule-strong); }
+.popup .pp-exits .cmd.picked { border-color: var(--text-1); }
+.pp-exits > span kbd { margin-left: var(--s-1); }
 
 /* Instruction intent, used on popup rows and strip buttons:
    clearances green, runway entry/crossing yellow, aborts red. */

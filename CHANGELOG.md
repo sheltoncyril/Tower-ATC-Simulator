@@ -35,6 +35,9 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - Deselecting an aircraft (Esc or a click on empty map) glides the view back to the airport when it
   had wandered off. A "Back to airport" button appears whenever the airport is out of view; the Home
   key does the same.
+- Keyboard only: Down / Up step through the aircraft in strip order (opening the menu and bringing
+  the aircraft into view), each instruction has its letter key, Left / Right pick the exit that R
+  assigns, + / - zoom and Home goes back to the airport.
 - Arrivals on final are listed as callsign buttons on the map's left edge (distance and a clearance
   dot), so a far-out arrival is one click away.
 

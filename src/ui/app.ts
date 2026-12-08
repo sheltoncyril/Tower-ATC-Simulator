@@ -900,14 +900,34 @@ export class App {
       this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       return;
     }
-    // ] and [ step through aircraft. Tab stays free for moving focus between controls.
-    if (e.key === ']' || e.key === '[') {
+    // Down / ] and Up / [ step through the aircraft in strip order. Tab stays free for moving focus.
+    const arrowsBusy = document.activeElement instanceof HTMLElement && document.activeElement.matches('[role=tab], select, input, textarea');
+    const step = e.key === ']' || (e.key === 'ArrowDown' && !arrowsBusy) ? 1 : e.key === '[' || (e.key === 'ArrowUp' && !arrowsBusy) ? -1 : 0;
+    if (step) {
       e.preventDefault();
       const list = this.sortedAircraft();
       if (!list.length) return;
       const i = list.findIndex((a) => a.callsign === this.selected);
-      const next = list[(i + (e.key === '[' ? -1 : 1) + list.length) % list.length];
-      this.select(next.callsign, true);
+      const next = list[i < 0 ? (step > 0 ? 0 : list.length - 1) : (i + step + list.length) % list.length];
+      this.focusAircraft(next.callsign);
+      return;
+    }
+    // Left / Right choose which runway exit R assigns.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !arrowsBusy && this.selected) {
+      const ac = this.game.byCallsign(this.selected);
+      const choices = ac ? this.exitChoices(ac) : [];
+      const n = choices.length;
+      if (ac && n) {
+        e.preventDefault();
+        const cur = Math.max(0, choices.findIndex((c) => c.name === this.pickedExit(ac)));
+        this.exitPick = (cur + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+        this.dom.popup.dataset.sig = '';
+      }
+      return;
+    }
+    if (e.key === '+' || e.key === '=' || e.key === '-') {
+      const cam = this.renderer!.cam;
+      cam.zoomAt({ x: cam.w / 2, y: cam.h / 2 }, e.key === '-' ? 1 / 1.3 : 1.3);
       return;
     }
     if (/^[0-4]$/.test(e.key)) {
@@ -920,12 +940,14 @@ export class App {
       const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
       if (kind && this.game.available(ac).includes(kind) && roleCan(this.role, kind)) {
         e.preventDefault();
-        this.command(ac.callsign, kind);
+        const exit = kind === 'exitVia' ? this.pickedExit(ac) : undefined;
+        this.command(ac.callsign, kind, exit);
       }
     }
   }
 
   private select(cs: string, popup: boolean): void {
+    if (this.selected !== cs) this.exitPick = -1;
     this.selected = cs;
     this.sound.click();
     if (popup) this.showPopup(cs);
@@ -975,15 +997,29 @@ export class App {
     this.dom.popup.style.top = `${y}px`;
   }
 
-  /** One small button per usable runway exit (FAA 3-10-9 a / ICAO 1.4.20 e). The suggested one carries the R key. */
+  /** Which exit R assigns: an index into exitChoices, or -1 for the one closest to the gate. Left / Right move it. */
+  private exitPick = -1;
+
+  /** Usable exits in the order the pilot meets them. */
+  private exitChoices(ac: Aircraft): { name: string; side: 'left' | 'right'; firm: boolean }[] {
+    return this.game!.exitOptions(ac).filter((e) => e.valid && e.reachable);
+  }
+
+  /** The exit R would assign now. */
+  private pickedExit(ac: Aircraft): string | undefined {
+    const choices = this.exitChoices(ac);
+    if (!choices.length) return undefined;
+    if (this.exitPick < 0) return this.game!.suggestedExit(ac) ?? choices[0].name;
+    return choices[Math.min(this.exitPick, choices.length - 1)].name;
+  }
+
+  /** One small button per usable runway exit (FAA 3-10-9 a / ICAO 1.4.20 e). The picked one carries the R key. */
   private exitButtons(ac: Aircraft): string {
-    const g = this.game!;
-    const best = g.suggestedExit(ac);
-    const opts = g.exitOptions(ac).filter((e) => e.valid && e.reachable);
-    const btns = opts
-      .map((e) => `<button class="btn sm cmd cmd-exitVia" data-cs="${ac.callsign}" data-cmd="exitVia" data-arg="${esc(e.name)}" title="${e.side === 'left' ? 'Left' : 'Right'} turn-off${e.firm ? ', needs firm braking (if able)' : ''}">${esc(e.name)}${e.name === best ? `<kbd>${COMMAND_KEYS.exitVia}</kbd>` : ''}</button>`)
+    const picked = this.pickedExit(ac);
+    const btns = this.exitChoices(ac)
+      .map((e) => `<button class="btn sm cmd cmd-exitVia${e.name === picked ? ' picked' : ''}" data-cs="${ac.callsign}" data-cmd="exitVia" data-arg="${esc(e.name)}" title="${e.side === 'left' ? 'Left' : 'Right'} turn-off${e.firm ? ', needs firm braking (if able)' : ''}">${esc(e.name)}${e.name === picked ? `<kbd>${COMMAND_KEYS.exitVia}</kbd>` : ''}</button>`)
       .join('');
-    return `<div class="pp-exits" role="group" aria-label="Assign a runway exit"><span>Exit</span>${btns}</div>`;
+    return `<div class="pp-exits" role="group" aria-label="Assign a runway exit"><span>Exit <kbd>←→</kbd></span>${btns}</div>`;
   }
 
   private cmdLabel(ac: Aircraft, k: CommandKind): string {
@@ -1128,7 +1164,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
