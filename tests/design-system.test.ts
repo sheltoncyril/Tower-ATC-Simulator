@@ -34,6 +34,25 @@ describe('design system', () => {
     expect(missing).toEqual([]);
   });
 
+  it('the palette has no purple, indigo or violet', () => {
+    const hues: string[] = [];
+    const css = [...files.map((f) => read(join(STYLES, f))), read(join(__dirname, '..', 'src', 'ui', 'renderer.ts'))].join('\n');
+    const rgbs = [
+      ...[...css.matchAll(/#([0-9a-fA-F]{6})\b/g)].map((m) => [0, 2, 4].map((i) => Number.parseInt(m[1].slice(i, i + 2), 16))),
+      ...[...css.matchAll(/rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/g)].map((m) => [m[1], m[2], m[3]].map(Number)),
+    ];
+    for (const [r, g, b] of rgbs) {
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max ? (max - min) / max : 0;
+      if (sat < 0.25 || max === min) continue;
+      const h = max === r ? ((g - b) / (max - min)) * 60 : max === g ? (2 + (b - r) / (max - min)) * 60 : (4 + (r - g) / (max - min)) * 60;
+      const hue = (h + 360) % 360;
+      if (hue >= 245 && hue <= 330) hues.push(`rgb(${r} ${g} ${b})`);
+    }
+    expect(hues).toEqual([]);
+  });
+
   it('the UI uses SVG icons, not emoji', () => {
     expect(app.match(/\p{Extended_Pictographic}/gu) ?? []).toEqual([]);
   });

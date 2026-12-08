@@ -1,6 +1,8 @@
 /* Element defaults and utilities. */
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; overflow: hidden; }
+#app { height: 100dvh; }
+button, [data-strip], .level-card { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 body { font-variant-numeric: tabular-nums; }
 button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3, h4, p { margin: 0; }

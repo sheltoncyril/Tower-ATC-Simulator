@@ -15,7 +15,7 @@ export interface ViewState {
 export interface GameRenderer {
   draw(game: Game, view: ViewState): void;
   /** Aircraft under a screen point, if any. */
-  pick(game: Game, sx: number, sy: number): Aircraft | null;
+  pick(game: Game, sx: number, sy: number, radius?: number): Aircraft | null;
   resize(w: number, h: number, dpr: number): void;
 }
 
@@ -84,9 +84,9 @@ export class Canvas2DRenderer implements GameRenderer {
     this.cam.h = h;
   }
 
-  pick(game: Game, sx: number, sy: number): Aircraft | null {
+  pick(game: Game, sx: number, sy: number, radius = 22): Aircraft | null {
     let best: Aircraft | null = null;
-    let bestD = 22;
+    let bestD = radius;
     for (const ac of game.aircraft) {
       const s = this.cam.toScreen(ac.pos);
       const d = Math.hypot(s.x - sx, s.y - sy);
@@ -564,6 +564,8 @@ export class Canvas2DRenderer implements GameRenderer {
   }
 
   private drawMinimap(game: Game, view: ViewState): void {
+    // On a phone-sized map the area overview would cover a third of the airport.
+    if (this.cam.w < 520 || this.cam.h < 360) return;
     const ctx = this.ctx;
     const size = Math.min(180, this.cam.w * 0.22);
     const x0 = 12;

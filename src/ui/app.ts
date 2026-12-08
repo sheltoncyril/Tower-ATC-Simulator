@@ -13,6 +13,7 @@ import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
+import { pickRadius, pinchStep, type Pt } from './gestures';
 import { whisperPrompt } from './wav';
 import { WhisperServerSpeechInput } from './whisper';
 
@@ -75,6 +76,7 @@ const ICON = {
   check: svg('<path d="M5 12l5 5 9-10"/>'),
   alert: svg('<path d="M12 3l10 18H2zM12 10v4M12 17.5v.5"/>'),
   cube: svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
+  send: svg('<path d="M4 12l16-8-6 16-2.5-6.5z"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
 };
 
@@ -100,6 +102,9 @@ export class App {
   /** Speech backend: the browser's recogniser, or a Whisper server on the player's machine. */
   private voice: { engine: 'browser' | 'whisper'; url: string } = { engine: 'browser', url: 'http://127.0.0.1:8080/inference' };
   private raf = 0;
+  private resizeObs: ResizeObserver | null = null;
+  /** Radio messages that arrived while the phone layout showed the Strips tab. */
+  private unread = 0;
   private endShown = false;
   /** The last two minutes, for the after-shift replay. */
   private rec = new ReplayRecorder(0.5, 120);
@@ -174,7 +179,8 @@ export class App {
     this.role = 'solo';
     cancelAnimationFrame(this.raf);
     this.stopAudio();
-    window.onresize = null;
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
     this.renderer = null;
     this.tower3d?.dispose();
     this.tower3d = null;
@@ -494,13 +500,17 @@ export class App {
         </div>
         <aside class="strips"></aside>
       </div>
+      <nav class="mtabs" role="tablist" aria-label="Panels">
+        <button type="button" role="tab" data-tab="strips" class="on" aria-selected="true">Strips <span class="mt-badge" title="Flights waiting for you"></span></button>
+        <button type="button" role="tab" data-tab="radio" aria-selected="false">Radio <span class="mt-badge" title="New messages"></span></button>
+      </nav>
       <footer class="radio">
         <div class="log" aria-live="polite"></div>
         <form class="tx">
           <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
           <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
           <button class="btn icon mic" type="button" title="Speak an instruction (V)" aria-label="Speak an instruction">${ICON.mic}</button>
-          <button class="btn primary" type="submit">Transmit</button>
+          <button class="btn primary send" type="submit" aria-label="Transmit">${ICON.send}<span class="lbl">Transmit</span></button>
           <div class="feedback"></div>
         </form>
       </footer>
@@ -525,9 +535,14 @@ export class App {
     this.renderer = new Canvas2DRenderer(this.dom.canvas);
     this.onResize();
     this.frameAirport();
-    window.onresize = () => this.onResize();
+    this.resizeObs?.disconnect();
+    // The map's box changes with window size, rotation and layout (tabs, panels): follow the box, not the window.
+    this.resizeObs = new ResizeObserver(() => this.onResize());
+    this.resizeObs.observe(this.dom.map);
     this.bindInput(wrap);
     if (!this.speech.available()) this.dom.mic.style.display = 'none';
+    if (window.matchMedia('(max-width: 700px)').matches) this.dom.input.placeholder = 'Type an instruction';
+    this.unread = 0;
   }
 
   /** Frame the airport plus the last couple of miles of final. */
@@ -552,6 +567,8 @@ export class App {
   private bindInput(wrap: HTMLElement): void {
     const cv = this.dom.canvas;
     let drag: { x: number; y: number; moved: boolean } | null = null;
+    // Active pointers, for two-finger pinch zoom and pan on touch screens.
+    const pointers = new Map<number, Pt>();
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = cv.getBoundingClientRect();
@@ -559,15 +576,31 @@ export class App {
       this.hidePopup();
     }, { passive: false });
     cv.addEventListener('pointerdown', (e) => {
-      drag = { x: e.clientX, y: e.clientY, moved: false };
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // A second finger turns the gesture into a pinch: it is never a tap.
+      drag = pointers.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : drag && { ...drag, moved: true };
       cv.setPointerCapture(e.pointerId);
     });
     cv.addEventListener('pointermove', (e) => {
       const r = cv.getBoundingClientRect();
+      const prev = pointers.get(e.pointerId);
+      if (prev && pointers.size === 2) {
+        const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1];
+        const cur = { x: e.clientX, y: e.clientY };
+        const p = pinchStep(prev, other, cur, other);
+        const cam = this.renderer!.cam;
+        cam.zoomAt({ x: p.mid.x - r.left, y: p.mid.y - r.top }, p.factor);
+        cam.center.x -= p.pan.x / cam.scale;
+        cam.center.y += p.pan.y / cam.scale;
+        pointers.set(e.pointerId, cur);
+        this.hidePopup();
+        return;
+      }
+      if (prev) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (drag) {
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
-        if (drag.moved || Math.abs(dx) + Math.abs(dy) > 4) {
+        if (drag.moved || Math.abs(dx) + Math.abs(dy) > (e.pointerType === 'mouse' ? 4 : 8)) {
           drag.moved = true;
           const cam = this.renderer!.cam;
           cam.center.x -= dx / cam.scale;
@@ -576,24 +609,29 @@ export class App {
           drag.y = e.clientY;
           this.hidePopup();
         }
-      } else if (this.game) {
+      } else if (this.game && e.pointerType === 'mouse') {
         const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
         this.hover = ac?.callsign ?? null;
         cv.style.cursor = ac ? 'pointer' : 'grab';
       }
     });
+    const release = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size === 0) drag = null;
+    };
     cv.addEventListener('pointerup', (e) => {
       const r = cv.getBoundingClientRect();
-      if (drag && !drag.moved && this.game) {
-        const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
+      if (drag && !drag.moved && pointers.size === 1 && this.game) {
+        const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top, pickRadius(e.pointerType));
         if (ac) this.select(ac.callsign, true);
         else {
           this.selected = null;
           this.hidePopup();
         }
       }
-      drag = null;
+      release(e);
     });
+    cv.addEventListener('pointercancel', release);
     // Commands fire on pointerdown: strips re-render often and a click could be lost in between.
     wrap.addEventListener('pointerdown', (e) => {
       const t = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null;
@@ -602,9 +640,11 @@ export class App {
       this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
     });
     wrap.addEventListener('click', (e) => {
-      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip]') as HTMLElement | null;
+      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab]') as HTMLElement | null;
       if (!t || t.dataset.cmd) return;
-      if (t.dataset.speed) {
+      if (t.dataset.tab) {
+        this.showTab(t.dataset.tab as 'strips' | 'radio');
+      } else if (t.dataset.speed) {
         this.speedIdx = +t.dataset.speed;
       } else if (t.dataset.act === 'menu') {
         this.showMenu();
@@ -674,6 +714,28 @@ export class App {
     box.classList.remove('hidden');
     btn.classList.add('on');
     this.tower3d = new Tower3DView(box);
+  }
+
+  /** Phone layout: switch the shared panel between the strip bay and the radio log. */
+  private showTab(tab: 'strips' | 'radio'): void {
+    const wrap = this.root.querySelector('.game');
+    if (!wrap) return;
+    wrap.classList.toggle('tab-radio', tab === 'radio');
+    wrap.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    if (tab === 'radio') {
+      this.unread = 0;
+      this.setBadge('radio', '');
+      this.dom.log.scrollTop = this.dom.log.scrollHeight;
+    }
+  }
+
+  private setBadge(tab: 'strips' | 'radio', text: string): void {
+    const b = this.root.querySelector(`[data-tab="${tab}"] .mt-badge`);
+    if (b && b.textContent !== text) b.textContent = text;
   }
 
   private listen(): void {
@@ -1033,6 +1095,8 @@ export class App {
     const air = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'arrival');
     const ground = rows.filter((r) => !g.isAirborne(r.ac));
     const dep = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'departure');
+    const waiting = rows.filter((r) => r.needs).length;
+    this.setBadge('strips', waiting ? String(waiting) : '');
     this.dom.strips.innerHTML =
       group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
   }
@@ -1049,6 +1113,7 @@ export class App {
     while (this.logCount < g.log.length) {
       const m = g.log[this.logCount++];
       log.appendChild(this.logLine(m));
+      if (m.who === 'pilot' && !this.root.querySelector('.game.tab-radio')) this.unread++;
       if (quiet) continue;
       if (m.who === 'pilot') {
         if (m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text)) this.sound.emergency();
@@ -1057,6 +1122,7 @@ export class App {
       }
       if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
     }
+    this.setBadge('radio', this.unread ? String(Math.min(this.unread, 99)) : '');
     while (log.childElementCount > 200) log.firstElementChild?.remove();
     log.scrollTop = log.scrollHeight;
   }
