@@ -1,0 +1,81 @@
+export type Wake = 'M' | 'H';
+
+export interface AircraftType {
+  icao: string;
+  wake: Wake;
+  /** Final approach speed, m/s. */
+  vApp: number;
+  /** Rotation speed, m/s. */
+  vR: number;
+  /** Takeoff acceleration, m/s^2. */
+  accel: number;
+  /** Landing deceleration on a dry runway, m/s^2. */
+  decel: number;
+  /** Initial climb rate, m/s. */
+  climb: number;
+  /** Wingspan in metres, used for drawing. */
+  span: number;
+}
+
+const T = (icao: string, wake: Wake, appKt: number, vrKt: number, accel: number, decel: number, climbFpm: number, span: number): AircraftType => ({
+  icao,
+  wake,
+  vApp: appKt / 1.94384,
+  vR: vrKt / 1.94384,
+  accel,
+  decel,
+  climb: climbFpm / 196.85,
+  span,
+});
+
+export const TYPES: Record<string, AircraftType> = {
+  A320: T('A320', 'M', 136, 145, 2.0, 2.1, 2500, 36),
+  A321: T('A321', 'M', 140, 150, 1.9, 2.0, 2300, 36),
+  B737: T('B737', 'M', 135, 145, 2.0, 2.1, 2500, 34),
+  B738: T('B738', 'M', 142, 150, 1.9, 2.0, 2400, 36),
+  B739: T('B739', 'M', 145, 152, 1.9, 2.0, 2300, 36),
+  E175: T('E175', 'M', 128, 135, 2.1, 2.2, 2600, 26),
+  CRJ9: T('CRJ9', 'M', 135, 140, 2.0, 2.1, 2500, 25),
+  B77W: T('B77W', 'H', 149, 165, 1.6, 1.8, 2000, 65),
+  B789: T('B789', 'H', 145, 160, 1.7, 1.8, 2100, 60),
+  A359: T('A359', 'H', 141, 155, 1.7, 1.8, 2100, 65),
+  A388: T('A388', 'H', 140, 160, 1.5, 1.7, 1800, 80),
+  B744: T('B744', 'H', 150, 165, 1.5, 1.7, 1800, 64),
+};
+
+export interface Airline {
+  icao: string;
+  /** Radio telephony callsign. */
+  tel: string;
+  fleet: string[];
+  /** Typical flight number range. */
+  numbers: [number, number];
+}
+
+export const AIRLINES: Record<string, Airline> = {
+  SWA: { icao: 'SWA', tel: 'Southwest', fleet: ['B737', 'B738'], numbers: [100, 4999] },
+  ASA: { icao: 'ASA', tel: 'Alaska', fleet: ['B738', 'B739', 'E175'], numbers: [100, 1999] },
+  AAL: { icao: 'AAL', tel: 'American', fleet: ['A321', 'B738', 'A320'], numbers: [100, 2999] },
+  UAL: { icao: 'UAL', tel: 'United', fleet: ['A320', 'B739', 'B738'], numbers: [200, 2999] },
+  DAL: { icao: 'DAL', tel: 'Delta', fleet: ['A321', 'B739', 'A320'], numbers: [300, 2999] },
+  JBU: { icao: 'JBU', tel: 'JetBlue', fleet: ['A320', 'A321'], numbers: [100, 2999] },
+  SKW: { icao: 'SKW', tel: 'SkyWest', fleet: ['E175', 'CRJ9'], numbers: [3000, 5999] },
+  RPA: { icao: 'RPA', tel: 'Brickyard', fleet: ['E175'], numbers: [3400, 4999] },
+  EDV: { icao: 'EDV', tel: 'Endeavor', fleet: ['CRJ9'], numbers: [4800, 5499] },
+  QFA: { icao: 'QFA', tel: 'Qantas', fleet: ['A388', 'B789'], numbers: [1, 99] },
+  BAW: { icao: 'BAW', tel: 'Speedbird', fleet: ['A388', 'B77W'], numbers: [200, 299] },
+  KAL: { icao: 'KAL', tel: 'Korean Air', fleet: ['B77W', 'A388'], numbers: [11, 99] },
+  CPA: { icao: 'CPA', tel: 'Cathay', fleet: ['B77W', 'A359'], numbers: [880, 889] },
+  UAE: { icao: 'UAE', tel: 'Emirates', fleet: ['A388', 'B77W'], numbers: [215, 229] },
+  DLH: { icao: 'DLH', tel: 'Lufthansa', fleet: ['A359', 'B744'], numbers: [450, 459] },
+};
+
+const DIGIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
+
+/** "27" -> "two seven" style, used for flavour in radio text. */
+export function spellDigits(s: string): string {
+  return s
+    .split('')
+    .map((c) => (c >= '0' && c <= '9' ? DIGIT_WORDS[+c] : c === 'L' ? 'left' : c === 'R' ? 'right' : c === 'C' ? 'center' : c))
+    .join(' ');
+}
