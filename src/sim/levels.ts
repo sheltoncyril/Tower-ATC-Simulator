@@ -1,0 +1,202 @@
+export type EmergencyKind = 'medical' | 'fuel' | 'engine' | 'departureEngine' | 'rejectedTakeoff';
+
+export interface Weather {
+  windDir: number;
+  windKt: number;
+  gustKt?: number;
+  visibilitySm: number;
+  ceilingFt?: number;
+  wet: boolean;
+  label: string;
+}
+
+export interface LevelDef {
+  id: string;
+  title: string;
+  airport: 'KSAN' | 'KLGA' | 'KLAX';
+  difficulty: 'Tutorial' | 'Easy' | 'Medium' | 'Hard' | 'Expert';
+  blurb: string;
+  arrivalRunway: string;
+  departureRunway: string;
+  /** Heading departures turn to once airborne (default runway heading). */
+  departureHeading?: number;
+  /** Heading for missed approaches (default runway heading). */
+  missedHeading?: number;
+  /** Number of flights (arrivals + departures) to handle to complete the level. */
+  goal: number;
+  /** Seconds between new arrivals / departures, [min, max]. */
+  arrivalEvery: [number, number];
+  departureEvery: [number, number];
+  /** Probability a new flight is a heavy. */
+  heavyChance: number;
+  airlines: string[];
+  heavyAirlines: string[];
+  weather: Weather;
+  /** Scripted emergencies at given sim times (seconds). */
+  emergencies?: { at: number; kind: EmergencyKind }[];
+  /** Chance per gusty approach of a pilot-initiated go-around (not penalised). */
+  windshearChance?: number;
+  tutorial?: boolean;
+  /** Star thresholds as a fraction of the maximum score. */
+  seed: number;
+}
+
+const DOMESTIC_WEST = ['SWA', 'ASA', 'AAL', 'UAL', 'DAL', 'SKW', 'JBU'];
+const DOMESTIC_EAST = ['DAL', 'AAL', 'UAL', 'JBU', 'SWA', 'RPA', 'EDV'];
+const LONG_HAUL = ['QFA', 'BAW', 'KAL', 'CPA', 'UAE', 'DLH'];
+
+export const LEVELS: LevelDef[] = [
+  {
+    id: 'tutorial',
+    title: 'Tutorial: first shift at San Diego',
+    airport: 'KSAN',
+    difficulty: 'Tutorial',
+    blurb: 'Learn the basics step by step: landing clearances, taxi, line up and takeoff, and typed radio calls.',
+    arrivalRunway: '27',
+    departureRunway: '27',
+    goal: 3,
+    arrivalEvery: [9999, 9999],
+    departureEvery: [9999, 9999],
+    heavyChance: 0,
+    airlines: DOMESTIC_WEST,
+    heavyAirlines: [],
+    weather: { windDir: 270, windKt: 8, visibilitySm: 10, wet: false, label: 'Clear' },
+    tutorial: true,
+    seed: 11,
+  },
+  {
+    id: 'san-day',
+    title: 'San Diego: sunny afternoon',
+    airport: 'KSAN',
+    difficulty: 'Easy',
+    blurb: 'One runway shared by arrivals and departures. Keep the runway clear for each landing and takeoff.',
+    arrivalRunway: '27',
+    departureRunway: '27',
+    departureHeading: 290,
+    missedHeading: 250,
+    goal: 8,
+    arrivalEvery: [130, 170],
+    departureEvery: [110, 160],
+    heavyChance: 0,
+    airlines: DOMESTIC_WEST,
+    heavyAirlines: [],
+    weather: { windDir: 270, windKt: 10, visibilitySm: 10, wet: false, label: 'Clear skies' },
+    seed: 101,
+  },
+  {
+    id: 'san-marine',
+    title: 'San Diego: marine layer, medical emergency',
+    airport: 'KSAN',
+    difficulty: 'Easy',
+    blurb: 'Busier, misty, damp runway (longer rollouts). A medical emergency and a low-fuel aircraft will need priority.',
+    arrivalRunway: '27',
+    departureRunway: '27',
+    departureHeading: 290,
+    missedHeading: 250,
+    goal: 11,
+    arrivalEvery: [105, 140],
+    departureEvery: [95, 130],
+    heavyChance: 0,
+    airlines: DOMESTIC_WEST,
+    heavyAirlines: [],
+    weather: { windDir: 260, windKt: 6, visibilitySm: 3, ceilingFt: 900, wet: true, label: 'Marine layer, mist' },
+    emergencies: [
+      { at: 240, kind: 'medical' },
+      { at: 600, kind: 'fuel' },
+    ],
+    seed: 202,
+  },
+  {
+    id: 'lga-crossing',
+    title: 'LaGuardia: land 22, depart 13',
+    airport: 'KLGA',
+    difficulty: 'Medium',
+    blurb: 'Crossing runways. Departures must cross runway 22 and roll through the intersection that landing traffic uses.',
+    arrivalRunway: '22',
+    departureRunway: '13',
+    departureHeading: 160,
+    missedHeading: 190,
+    goal: 12,
+    arrivalEvery: [110, 150],
+    departureEvery: [100, 140],
+    heavyChance: 0,
+    airlines: DOMESTIC_EAST,
+    heavyAirlines: [],
+    weather: { windDir: 200, windKt: 12, visibilitySm: 10, wet: false, label: 'Scattered clouds' },
+    seed: 303,
+  },
+  {
+    id: 'lga-storm',
+    title: 'LaGuardia: thunderstorms nearby',
+    airport: 'KLGA',
+    difficulty: 'Hard',
+    blurb: 'Wet runways and gusty winds cause windshear go-arounds. Expect an engine failure and a rejected takeoff.',
+    arrivalRunway: '22',
+    departureRunway: '13',
+    departureHeading: 160,
+    missedHeading: 190,
+    goal: 14,
+    arrivalEvery: [100, 135],
+    departureEvery: [90, 125],
+    heavyChance: 0,
+    airlines: DOMESTIC_EAST,
+    heavyAirlines: [],
+    weather: { windDir: 210, windKt: 18, gustKt: 30, visibilitySm: 4, ceilingFt: 1800, wet: true, label: 'Rain, gusty winds' },
+    windshearChance: 0.12,
+    emergencies: [
+      { at: 300, kind: 'engine' },
+      { at: 520, kind: 'rejectedTakeoff' },
+    ],
+    seed: 404,
+  },
+  {
+    id: 'lax-south',
+    title: 'Los Angeles: south complex',
+    airport: 'KLAX',
+    difficulty: 'Hard',
+    blurb: 'Close parallel runways: land 25L, depart 25R. Every arrival must cross the departure runway. Heavies need wake turbulence spacing.',
+    arrivalRunway: '25L',
+    departureRunway: '25R',
+    departureHeading: 250,
+    missedHeading: 250,
+    goal: 16,
+    arrivalEvery: [80, 115],
+    departureEvery: [75, 110],
+    heavyChance: 0.3,
+    airlines: DOMESTIC_WEST,
+    heavyAirlines: LONG_HAUL,
+    weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, label: 'Clear, sea breeze' },
+    seed: 505,
+  },
+  {
+    id: 'lax-rush',
+    title: 'Los Angeles: evening rush with emergencies',
+    airport: 'KLAX',
+    difficulty: 'Expert',
+    blurb: 'Peak traffic. A departure loses an engine and returns, a fuel emergency and a medical diversion all arrive during the rush.',
+    arrivalRunway: '25L',
+    departureRunway: '25R',
+    departureHeading: 250,
+    missedHeading: 250,
+    goal: 20,
+    arrivalEvery: [70, 100],
+    departureEvery: [65, 95],
+    heavyChance: 0.35,
+    airlines: DOMESTIC_WEST,
+    heavyAirlines: LONG_HAUL,
+    weather: { windDir: 240, windKt: 14, gustKt: 22, visibilitySm: 6, wet: false, label: 'Haze, breezy' },
+    windshearChance: 0.05,
+    emergencies: [
+      { at: 260, kind: 'departureEngine' },
+      { at: 560, kind: 'fuel' },
+      { at: 820, kind: 'medical' },
+    ],
+    seed: 606,
+  },
+];
+
+export function levelById(id: string): LevelDef {
+  const l = LEVELS.find((x) => x.id === id);
+  if (!l) throw new Error(`unknown level ${id}`);
+  return l;
+}

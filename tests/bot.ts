@@ -1,0 +1,49 @@
+import { Aircraft, Game } from '../src/sim/game';
+
+/**
+ * A simple, conservative controller used to check that every level can be completed safely.
+ * It is not optimal: it only exists for automated tests.
+ */
+export function botTick(g: Game): void {
+  const conflicts = (a: string, b: string) => (g as any).runwaysConflict(a, b) as boolean;
+  const finals = g.aircraft.filter((a) => a.phase === 'final');
+  const runwayBusy = (rid: string, self?: Aircraft) =>
+    !!g.runwayBlocker(rid, self) ||
+    g.aircraft.some(
+      (o) =>
+        o !== self &&
+        conflicts(o.runwayId, rid) &&
+        (o.phase === 'takeoff' || o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'landing' || o.phase === 'stopped' || (o.phase === 'holding' && o.waitReason === 'runway')),
+    ) ||
+    g.aircraft.some((o) => o !== self && o.phase === 'taxi' && [...o.crossCleared].some((r) => conflicts(r, rid)));
+  const arrivalSoon = (rid: string, within: number) =>
+    finals.some((f) => conflicts(f.runwayId, rid) && f.finalDist < within);
+
+  for (const ac of g.aircraft) {
+    const cmds = g.available(ac);
+    const cs = ac.callsign;
+    if (cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
+    if (cmds.includes('taxi')) g.issue({ callsign: cs, kind: 'taxi' });
+    if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
+      if (!runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
+    }
+    if (ac.phase === 'holding' && ac.waitReason === 'holdingPoint') {
+      const wakeOk = !(g as any).lastHeavyRunway || g.t - (g as any).lastHeavyDeparture > 125 || ac.type.wake === 'H';
+      const airborneAhead = g.aircraft.some((o) => o.phase === 'climb' && o.runwayId === ac.runwayId && o.alt < 250);
+      if (!runwayBusy(ac.runwayId, ac) && !arrivalSoon(ac.runwayId, 5500) && wakeOk && !airborneAhead) {
+        g.issue({ callsign: cs, kind: 'clearTakeoff' });
+      }
+    }
+  }
+}
+
+export function botPlay(g: Game, maxSeconds = 4 * 3600): void {
+  let next = 0;
+  while (!g.over && !g.won && g.t < maxSeconds) {
+    if (g.t >= next) {
+      botTick(g);
+      next = g.t + 1;
+    }
+    g.step(0.1);
+  }
+}
