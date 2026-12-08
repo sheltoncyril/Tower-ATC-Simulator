@@ -88,6 +88,15 @@ export const AIRLINES: Record<string, Airline> = {
   TOM: { icao: 'TOM', tel: 'Tomjet', fleet: ['B738', 'B789'], numbers: [1, 999] },
   DLHS: { icao: 'DLH', tel: 'Lufthansa', fleet: ['A320', 'A321'], numbers: [900, 999] },
   SIA: { icao: 'SIA', tel: 'Singapore', fleet: ['A359', 'B77W'], numbers: [500, 509] },
+  SIAS: { icao: 'SIA', tel: 'Singapore', fleet: ['A359', 'B738'], numbers: [100, 499] },
+  TGW: { icao: 'TGW', tel: 'Scooter', fleet: ['A320', 'A321', 'B789'], numbers: [100, 999] },
+  JSA: { icao: 'JSA', tel: 'Jetstar Asia', fleet: ['A320'], numbers: [100, 899] },
+  AXM: { icao: 'AXM', tel: 'Red Cap', fleet: ['A320', 'A321'], numbers: [600, 799] },
+  MAS: { icao: 'MAS', tel: 'Malaysian', fleet: ['B738', 'A359'], numbers: [600, 699] },
+  GIA: { icao: 'GIA', tel: 'Indonesia', fleet: ['B738', 'A359'], numbers: [820, 899] },
+  THA: { icao: 'THA', tel: 'Thai', fleet: ['B77W', 'A359'], numbers: [400, 499] },
+  EWG: { icao: 'EWG', tel: 'Eurowings', fleet: ['A320', 'A321'], numbers: [1, 9999] },
+  CFG: { icao: 'CFG', tel: 'Condor', fleet: ['A321', 'B789'], numbers: [1000, 1999] },
 };
 
 const DIGIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];

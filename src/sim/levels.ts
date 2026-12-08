@@ -13,7 +13,7 @@ export interface Weather {
 export interface LevelDef {
   id: string;
   title: string;
-  airport: 'KSAN' | 'KLGA' | 'KLAX' | 'OMDB' | 'VOBL' | 'EGLL' | 'EIDW' | 'EGKK' | 'EDDF' | 'LFPG';
+  airport: 'KSAN' | 'KLGA' | 'KLAX' | 'OMDB' | 'VOBL' | 'EGLL' | 'EIDW' | 'EGKK' | 'EDDF' | 'LFPG' | 'EDDM' | 'WSSS';
   difficulty: 'Tutorial' | 'Easy' | 'Medium' | 'Hard' | 'Expert';
   blurb: string;
   arrivalRunway: string;
@@ -52,6 +52,9 @@ const LONDON_LGW = ['EZY', 'EZY', 'BAWS', 'WZZ', 'TOM', 'IBE'];
 const GERMANY = ['DLHS', 'DLHS', 'DLHS', 'EZY', 'AFR', 'KLM', 'IBE', 'SAS'];
 const FRANCE = ['AFR', 'AFR', 'AFR', 'EZY', 'DLHS', 'KLM', 'IBE', 'BAWS'];
 const TRANSATLANTIC = ['BAW', 'VIR', 'UAE', 'QFA', 'SIA', 'CPA'];
+const BAVARIA = ['DLHS', 'DLHS', 'DLHS', 'EWG', 'CFG', 'AFR', 'KLM', 'SAS', 'IBE'];
+const SINGAPORE = ['SIAS', 'SIAS', 'TGW', 'TGW', 'JSA', 'AXM', 'MAS', 'GIA', 'CPA'];
+const SINGAPORE_LONG = ['SIA', 'SIA', 'QFA', 'BAW', 'UAE', 'THA', 'CPA'];
 const GULF = ['FDB', 'FDB', 'UAE', 'AIC', 'IGO', 'SVA', 'ETD'];
 const GULF_LONG = ['UAE', 'UAE', 'UAE', 'BAW', 'QFA', 'SIA', 'CPA', 'KAL'];
 
@@ -194,6 +197,26 @@ export const LEVELS: LevelDef[] = [
     seed: 707,
   },
   {
+    id: 'muc-west',
+    title: 'Munich: westerly afternoon',
+    airport: 'EDDM',
+    difficulty: 'Medium',
+    blurb: 'Independent parallels 2.3 km apart: land 26R, depart 26L. Plenty of room, so the challenge is volume: keep the ground flowing and the departures rolling.',
+    arrivalRunway: '26R',
+    departureRunway: '26L',
+    departureHeading: 262,
+    missedHeading: 262,
+    goal: 16,
+    arrivalEvery: [80, 110],
+    departureEvery: [75, 105],
+    heavyChance: 0.12,
+    airlines: BAVARIA,
+    heavyAirlines: ['DLH', 'UAE', 'SIA', 'THA'],
+    weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, label: 'Foehn, clear skies' },
+    emergencies: [{ at: 540, kind: 'departureEngine' }],
+    seed: 1501,
+  },
+  {
     id: 'lga-storm',
     title: 'LaGuardia: thunderstorms nearby',
     airport: 'KLGA',
@@ -300,6 +323,27 @@ export const LEVELS: LevelDef[] = [
     windshearChance: 0.06,
     emergencies: [{ at: 500, kind: 'fuel' }],
     seed: 1301,
+  },
+  {
+    id: 'sin-monsoon',
+    title: 'Singapore: monsoon squalls',
+    airport: 'WSSS',
+    difficulty: 'Hard',
+    blurb: 'Land 20R, depart 20C at one of Asia\'s busiest hubs. Tropical squalls bring gusts, wet runways and windshear on short final.',
+    arrivalRunway: '20R',
+    departureRunway: '20C',
+    departureHeading: 200,
+    missedHeading: 200,
+    goal: 16,
+    arrivalEvery: [80, 105],
+    departureEvery: [75, 100],
+    heavyChance: 0.3,
+    airlines: SINGAPORE,
+    heavyAirlines: SINGAPORE_LONG,
+    weather: { windDir: 210, windKt: 14, gustKt: 28, visibilitySm: 3, ceilingFt: 1200, wet: true, label: 'Thunderstorms, heavy rain' },
+    windshearChance: 0.08,
+    emergencies: [{ at: 300, kind: 'medical' }, { at: 660, kind: 'engine' }],
+    seed: 1601,
   },
   {
     id: 'dxb-night',
