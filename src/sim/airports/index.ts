@@ -1,4 +1,4 @@
-import { Airport, AirportBuilder } from '../airport';
+import { type Airport, AirportBuilder } from '../airport';
 
 /*
  * Simplified layouts of real airports. Distances are in metres in a local design frame

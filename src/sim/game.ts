@@ -1,7 +1,7 @@
 import {
-  Airport,
-  Runway,
-  RunwayEnd,
+  type Airport,
+  type Runway,
+  type RunwayEnd,
   findRunwayEnd,
   findTaxiRoute,
   inRunwayStrip,
@@ -11,9 +11,9 @@ import {
   runwayCoords,
 } from './airport';
 import { AIRPORTS } from './airports';
-import { AIRLINES, AircraftType, TYPES, spellDigits } from './fleet';
-import { Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale, sub } from './geom';
-import { EmergencyKind, LevelDef } from './levels';
+import { AIRLINES, type AircraftType, TYPES, spellDigits } from './fleet';
+import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale, sub } from './geom';
+import type { EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 
 // ---------------------------------------------------------------------------
@@ -1462,7 +1462,7 @@ export class Game {
     if (!this.level.tutorial || !this.tutorial.length) return;
     const step = this.tutorial[this.tutorialIndex];
     if (!step) return;
-    if (step.done && step.done(this)) this.advanceTutorial();
+    if (step.done?.(this)) this.advanceTutorial();
   }
 
   startTutorial(steps: TutorialStep[]): void {

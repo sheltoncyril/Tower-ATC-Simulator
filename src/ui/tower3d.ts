@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { Airport } from '../sim/airport';
-import { Aircraft, Game } from '../sim/game';
-import { Vec, dirFromHeading } from '../sim/geom';
+import type { Airport } from '../sim/airport';
+import type { Aircraft, Game } from '../sim/game';
+import { type Vec, dirFromHeading } from '../sim/geom';
 
 /*
  * Experimental 3D "out of the tower window" view, built with three.js.

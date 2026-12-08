@@ -50,6 +50,9 @@ Keys: `Tab` next aircraft, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc
 npm install
 npm run dev          # local dev server
 npm test             # unit + scenario tests (vitest)
+npm run check        # lint (Biome), typecheck and unit tests: run before pushing
+npm run test:coverage # unit tests with sim coverage (fails under the thresholds)
+npm run e2e          # browser smoke tests (Playwright) against a production build
 npm run build        # type-check and build to dist/
 npm run build:single # also produce dist-single/index.html, the whole game in one file
 ```
@@ -59,7 +62,9 @@ airports, levels, commands, renderers and voice input.
 
 ### Deploying to GitHub Pages
 
-The workflow in `.github/workflows/deploy.yml` tests, builds and deploys every push to `master`.
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests with coverage, both builds and the
+browser smoke tests on every push and pull request. `.github/workflows/deploy.yml` deploys `master`
+to Pages after CI passes there.
 GitHub Pages has to be switched on once by the repository owner: **Settings → Pages → Build and
 deployment → Source: GitHub Actions**. If the deploy job still says the branch is not allowed,
 set **Settings → General → Default branch** to `master` (or allow `master` under

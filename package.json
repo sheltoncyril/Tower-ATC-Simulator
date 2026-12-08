@@ -9,16 +9,26 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:single": "tsc --noEmit && SINGLE=1 vite build && node scripts/inline.mjs"
+    "build:single": "tsc --noEmit && SINGLE=1 vite build && node scripts/inline.mjs",
+    "lint": "biome lint --error-on-warnings",
+    "test:coverage": "vitest run --coverage",
+    "e2e": "playwright test",
+    "check": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@playwright/test": "^1.63.0",
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
   },
   "dependencies": {
     "three": "^0.187.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

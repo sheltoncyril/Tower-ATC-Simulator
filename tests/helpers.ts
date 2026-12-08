@@ -1,5 +1,5 @@
 import { Game } from '../src/sim/game';
-import { LEVELS, LevelDef, levelById } from '../src/sim/levels';
+import { LEVELS, type LevelDef, levelById } from '../src/sim/levels';
 
 /** A quiet copy of a level: no automatic traffic, no scripted emergencies. */
 export function quietLevel(id: string, extra: Partial<LevelDef> = {}): LevelDef {
