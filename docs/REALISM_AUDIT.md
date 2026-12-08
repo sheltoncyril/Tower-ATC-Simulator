@@ -52,12 +52,14 @@ a known gap with a plan, **Simplified** deliberately differs for gameplay.
 
 | Item | Real world | Game | Status |
 | --- | --- | --- | --- |
-| Weather changes over a shift | wind shifts, showers pass, visibility drops | static for the whole shift | Planned (live weather) |
-| METAR / ATIS | coded METAR; ATIS letter changes with significant changes; pilots report the letter | METAR-like summary, ATIS always "Alpha" | Planned |
-| Runway selection | most nearly aligned with the wind at 5 kt or more; tailwind and crosswind take precedence over capacity (3-5-1). ICAO: noise-preferential runways not used above 15 kt crosswind or 5 kt tailwind | runway fixed per level | Planned: tailwind limits and a runway-change command |
-| Low visibility procedures | below ~550 m RVR / 200 ft ceiling: protect the ILS sensitive area, larger arrival spacing | visibility only affects drawing | Planned |
-| Windshear | LLWAS alerts, more go-arounds in gusts | random windshear go-around chance with gusts | OK |
-| Wet runway | longer landing roll | 30% lower deceleration | OK |
+| Weather changes over a shift | wind shifts, fronts pass, fog forms and burns off, showers drift through | live weather: wind drift, scripted changes per shift, drifting storm cells | Done |
+| METAR | coded report (ICAO Annex 3 / FAA): wind, visibility (metres / statute miles), RVR, weather, cloud, temperature, QNH / altimeter | live METAR in the corner, ICAO or FAA format, RVR in low visibility | Done |
+| ATIS | a new letter on a significant change; pilots quote the letter on first contact | new letter on SPECI-type changes (Annex 3: 60° wind shift with 10 kt, 10 kt speed change, visibility/ceiling thresholds, TS/FG/RA onset, QNH); pilots quote the current letter | Done |
+| Wind for clearances | tower reads the current anemometer wind | clearances use the live wind (10° steps, gusts when 10 kt above the mean); head/crosswind components shown per runway | Done |
+| Thunderstorms | pilots will not depart or land through a cell; outflow gusts and windshear near cells | cells on the map and minimap; pilots refuse takeoff with a cell on the departure path and go around for a cell on final (no penalty); higher windshear risk near cells | Done |
+| Wet runway | longer landing roll; dries after rain stops | rain wets the runway, dries ~15 min after; deceleration x0.8 when wet | Done |
+| Low visibility procedures | entered below about 550 m RVR / 200 ft ceiling: larger arrival spacing, protect the ILS sensitive area, slower taxi | LVP below 600 m / 200 ft: 6 NM arrival spacing, penalty for a departure ahead of an arrival inside 2 NM, 60% taxi speed, fog veil on the map and in 3D | Done |
+| Runway selection | most nearly into wind at 5 kt or more; tailwind and crosswind take precedence over capacity (FAA 3-5-1); ICAO: noise-preferential runways not used above 15 kt crosswind or 5 kt tailwind | runway fixed per shift, components displayed | Planned: runway change command when the wind swings |
 
 ## Other features
 

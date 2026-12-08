@@ -44,6 +44,15 @@ right, taxiway names are approximations). Not for real-world navigation.
 
 Keys: `Tab` next aircraft, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
 
+## Weather
+
+Each shift has live weather. The wind drifts and gusts, fronts and fog come and go on a script, and
+thunderstorm cells drift across the radar picture. The corner panel shows the coded METAR, the ATIS
+letter (it advances on a significant change) and the head and crosswind on each runway in use.
+Pilots won't take off into a storm cell and will go around for one on final. Below 600 m visibility
+or a 200 ft ceiling, **low visibility procedures** start: arrivals are spaced 6 NM apart, taxiing
+slows down, and a departure must not roll once an arrival is inside 2 NM (the ILS sensitive area).
+
 ## Development
 
 ```bash

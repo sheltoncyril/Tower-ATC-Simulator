@@ -64,10 +64,10 @@ export class Tower3DView {
     this.airportId = ap.icao;
     for (const c of [...this.airportGroup.children]) disposeObject(c);
     this.airportGroup.clear();
-    const w = game.level.weather;
-    const sky = w.visibilitySm < 5 ? 0xa9b4bd : 0x8ec5ff;
+    const vis = game.wx.state.visibilityM;
+    const sky = vis < 8000 ? 0xa9b4bd : 0x8ec5ff;
     this.scene.background = new THREE.Color(sky);
-    this.scene.fog = new THREE.Fog(sky, 2000, Math.max(6000, w.visibilitySm * 1609));
+    this.scene.fog = new THREE.Fog(sky, Math.min(2000, vis * 0.25), Math.max(400, vis * 1.1));
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000), new THREE.MeshLambertMaterial({ color: 0x4f6b3c }));
     ground.rotation.x = -Math.PI / 2;
@@ -188,6 +188,12 @@ export class Tower3DView {
 
   update(game: Game, selected: string | null, colorFor: (ac: Aircraft) => string): void {
     if (this.airportId !== game.airport.icao) this.buildAirport(game);
+    // Live visibility: fog closes in with the weather.
+    const vis = game.wx.state.visibilityM;
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = Math.min(2000, vis * 0.25);
+      this.scene.fog.far = Math.max(400, vis * 1.1);
+    }
     const seen = new Set<number>();
     for (const ac of game.aircraft) {
       seen.add(ac.id);

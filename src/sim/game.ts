@@ -16,6 +16,7 @@ import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale
 import type { EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
+import { type Cell, WeatherSim } from './weather';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -191,6 +192,8 @@ export const PENALTY = {
   clearedOccupied: -40,
   /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
   luawTooLong: -60,
+  /** LVP: departure ahead of an arrival inside 2 NM disturbs the ILS signal. */
+  ilsSensitive: -75,
   occupiedGoAround: -200,
   unnecessaryGoAround: -75,
   separation: -250,
@@ -236,6 +239,7 @@ export interface TutorialStep {
 export class Game {
   readonly airport: Airport;
   readonly rng: Rng;
+  readonly wx: WeatherSim;
   t = 0;
   aircraft: Aircraft[] = [];
   log: RadioMsg[] = [];
@@ -282,7 +286,16 @@ export class Game {
     this.nextArrival = level.tutorial ? Infinity : 5;
     this.nextDeparture = level.tutorial ? Infinity : 15;
     this.pendingEmergencies = [...(level.emergencies ?? [])].sort((p, q) => p.at - q.at);
-    this.sys(`${this.airport.name} (${this.airport.icao}) tower is open. Landing runway ${a.end.name}, departing runway ${d.end.name}. Wind ${pad3(level.weather.windDir)} at ${level.weather.windKt}${level.weather.gustKt ? ` gusting ${level.weather.gustKt}` : ''} knots.`);
+    this.wx = new WeatherSim(
+      { ...level.weather, qnh: level.weather.qnh ?? 1000 + (level.seed % 27) },
+      this.airport.view.center,
+      seed,
+      level.weatherChanges,
+      level.cells,
+    );
+    const w = this.wx.reported;
+    this.sys(`${this.airport.name} (${this.airport.icao}) tower is open. Landing runway ${a.end.name}, departing runway ${d.end.name}. Wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gusting ${w.gustKt}` : ''} knots. Information ${this.wx.atisWord} is current.`);
+    if (this.wx.lvp) this.sys('Low visibility procedures are in force.', 'warn');
   }
 
   // -------------------------------------------------------------------------
@@ -311,6 +324,7 @@ export class Game {
   step(dt: number): void {
     if (this.over || this.won) return;
     this.t += dt;
+    if (this.wx.update(dt)) this.onAtisChange();
     this.spawnLogic();
     for (const ac of [...this.aircraft]) this.updateAircraft(ac, dt);
     this.aircraft = this.aircraft.filter((a) => !(a.phase === 'parked' && a.doneAt !== null && this.t - a.doneAt > 6));
@@ -368,6 +382,10 @@ export class Game {
     }
     let phrase = this.phraseFor(ac, cmd.kind);
     if (cmd.kind !== 'taxi') this.atc(ac, phrase);
+    if (cmd.kind === 'clearTakeoff' && this.weatherOnDeparture(ac)) {
+      this.pilot(ac, `Unable, ${ac.spoken}, there's a cell on the departure path. We'll wait for it to pass.`, 'warn');
+      return { ok: false, message: `${ac.callsign} won't take off into the storm cell on the departure path.` };
+    }
     switch (cmd.kind) {
       case 'clearLand':
         ac.landingCleared = true;
@@ -450,6 +468,7 @@ export class Game {
           case 'vacated':
             return 'Runway vacated, request taxi';
           case 'holdingPoint':
+            if (this.weatherOnDeparture(ac)) return 'Ready, but storm on the departure path';
             return this.icao ? `Holding point ${ac.runway.name}, ready` : `Holding short ${ac.runway.name}, ready`;
           case 'runway':
             return 'Stopped on runway, request taxi';
@@ -591,7 +610,7 @@ export class Game {
     if (opts.emergency === 'rejectedTakeoff') ac.rejectAt = ac.type.vR * 0.55;
     if (opts.emergency === 'departureEngine') ac.engineFailAt = 320;
     this.aircraft.push(ac);
-    this.pilot(ac, this.icao ? `${this.towerName} Tower, ${ac.spoken}, ${node.stand}, information Alpha, request taxi.` : `Tower, ${ac.spoken}, ${node.stand}, ready to taxi, information Alpha.`);
+    this.pilot(ac, this.icao ? `${this.towerName} Tower, ${ac.spoken}, ${node.stand}, information ${this.wx.atisWord}, request taxi.` : `Tower, ${ac.spoken}, ${node.stand}, ready to taxi, information ${this.wx.atisWord}.`);
     ac.requested = true;
     return ac;
   }
@@ -607,7 +626,9 @@ export class Game {
     for (const o of this.aircraft) {
       if (o.phase !== 'final' || o.runway !== this.arrEnd) continue;
       const gap = d - o.finalDist;
-      const need = extra + (gap > 0 ? approachSpacingMetres(this.region, o.type.wake, wake) : approachSpacingMetres(this.region, wake, o.type.wake));
+      const wakeNeed = gap > 0 ? approachSpacingMetres(this.region, o.type.wake, wake) : approachSpacingMetres(this.region, wake, o.type.wake);
+      // In low visibility, approach spaces arrivals so each can vacate the ILS sensitive area in time.
+      const need = extra + Math.max(wakeNeed, this.wx.lvp ? 6 * 1852 : 0);
       if (Math.abs(gap) < need) return false;
     }
     return true;
@@ -776,7 +797,17 @@ export class Game {
         return;
       }
     }
-    if (ac.landingCleared && before > 300 && d <= 300 && this.level.weather.gustKt && this.rng.chance(this.level.windshearChance ?? 0)) {
+    if (!ac.emergency && !ac.flags.has('wxChecked') && before > 6000 && d <= 6000) {
+      ac.flags.add('wxChecked');
+      const cell = this.weatherOnFinal(ac);
+      if (cell) {
+        this.pilot(ac, `${ac.spoken}, heavy weather on final, we're going around, request vectors around the cell.`, 'warn');
+        this.sys(`${ac.callsign} went around for a storm cell on final (not your fault).`);
+        this.startGoAround(ac, 'weather');
+        return;
+      }
+    }
+    if (ac.landingCleared && before > 300 && d <= 300 && this.rng.chance(this.windshearChance())) {
       this.pilot(ac, `${ac.spoken}, windshear, going around.`, 'warn');
       this.sys(`${ac.callsign} went around for windshear (not your fault).`);
       this.startGoAround(ac, 'windshear');
@@ -812,7 +843,7 @@ export class Game {
   }
 
   private decelFor(ac: Aircraft): number {
-    return ac.type.decel * (this.level.weather.wet ? 0.8 : 1);
+    return ac.type.decel * (this.wx.state.wet ? 0.8 : 1);
   }
 
   private updateLanding(ac: Aircraft, dt: number): void {
@@ -1096,7 +1127,7 @@ export class Game {
     ac.blockedBy = ahead ? ahead.id : null;
     if (ahead) dStop = Math.min(dStop, Math.max(0, dist(ac.pos, ahead.pos) - 70));
     if (ac.heldByAtc) dStop = 0;
-    const vMax = Math.min(TAXI_SPEED, Math.sqrt(2 * 1.5 * Math.max(0, dStop)));
+    const vMax = Math.min(TAXI_SPEED * (this.wx.lvp ? 0.6 : 1), Math.sqrt(2 * 1.5 * Math.max(0, dStop)));
     if (ac.speed < vMax) ac.speed = Math.min(vMax, ac.speed + 1.5 * dt);
     else ac.speed = Math.max(vMax, ac.speed - 3 * dt);
     let atEnd: boolean;
@@ -1234,7 +1265,64 @@ export class Game {
   }
 
   get qnh(): number {
-    return 1000 + (this.level.seed % 27);
+    return Math.round(this.wx.reported.qnh);
+  }
+
+  /** The wind as the tower reads it off the anemometer: 10-degree steps, whole knots, gusts when 10 kt above the mean. */
+  windNow(): { windDir: number; windKt: number; gustKt: number } {
+    const s = this.wx.state;
+    const windKt = Math.round(s.windKt);
+    return { windDir: (Math.round(s.windDir / 10) * 10) % 360 || 360, windKt, gustKt: s.gustKt >= windKt + 10 ? Math.round(s.gustKt) : 0 };
+  }
+
+  /** Chance that a cleared arrival meets windshear on short final (pilot go-around, not penalised). */
+  private windshearChance(): number {
+    const base = this.windNow().gustKt ? (this.level.windshearChance ?? 0) : 0;
+    // Outflow from a storm cell close to the threshold (what LLWAS alerts on).
+    let cell = 0;
+    for (const c of this.wx.cells) {
+      if (dist(c.pos, this.arrEnd.threshold) < c.radius + 3000) cell = Math.max(cell, 0.12 * c.intensity);
+    }
+    return Math.min(0.5, base + cell);
+  }
+
+  /** Local clock time of the shift, seconds since midnight. */
+  get clock(): number {
+    return (this.level.startHour ?? 14) * 3600 + this.t;
+  }
+
+  /** Current METAR for the field. */
+  get metar(): string {
+    return this.wx.metar(this.airport.icao, this.region, this.clock, this.arrEnd.name);
+  }
+
+  private wasLvp = false;
+
+  private onAtisChange(): void {
+    this.sys(`Information ${this.wx.atisWord} is now current: ${this.metar}`, 'warn');
+    if (this.wx.lvp !== this.wasLvp) {
+      this.wasLvp = this.wx.lvp;
+      this.sys(
+        this.wx.lvp
+          ? 'Low visibility procedures in force: arrivals are spaced further apart, keep the ILS sensitive area clear (no departure ahead of an arrival inside 2 NM) and expect slower taxiing.'
+          : 'Low visibility procedures cancelled.',
+        'warn',
+      );
+    }
+  }
+
+  /** A storm cell over the departure path of this aircraft's runway (pilots will not take off into it). */
+  weatherOnDeparture(ac: Aircraft): Cell | null {
+    const r = runwayById(this.airport, ac.runwayId);
+    const far = r.ends[0] === ac.runway ? r.ends[1] : r.ends[0];
+    const end = far.threshold;
+    const out = add(end, scale(dirFromHeading(this.level.departureHeading ?? ac.runway.heading), 9000));
+    return this.wx.cellOnPath(end, out);
+  }
+
+  /** A storm cell over the final approach ahead of this arrival. */
+  weatherOnFinal(ac: Aircraft): Cell | null {
+    return this.wx.cellOnPath(ac.pos, ac.runway.threshold);
   }
 
   private freeStandFor(ac: Aircraft): string {
@@ -1267,6 +1355,19 @@ export class Game {
   }
 
   private startTakeoffRoll(ac: Aircraft): void {
+    if (this.weatherOnDeparture(ac)) {
+      // Pilots check the weather radar before rolling.
+      ac.takeoffCleared = false;
+      ac.phase = 'lined';
+      ac.speed = 0;
+      ac.linedAt ??= this.t;
+      this.pilot(ac, `${ac.spoken}, unable to depart, weather on the departure path, holding in position.`, 'warn');
+      return;
+    }
+    if (this.wx.lvp) {
+      const arrival = this.aircraft.find((o) => o.phase === 'final' && o.runwayId === ac.runwayId && o.finalDist < 2 * 1852);
+      if (arrival) this.penalize(ac, PENALTY.ilsSensitive, `LVP: ${ac.callsign} departed with ${arrival.callsign} inside 2 NM (ILS sensitive area)`);
+    }
     const r = runwayById(this.airport, ac.runwayId);
     const order = r.ends[0] === ac.runway ? [...r.nodes] : [...r.nodes].reverse();
     ac.route = order;
@@ -1463,7 +1564,7 @@ export class Game {
   phraseFor(ac: Aircraft, kind: CommandKind, runwayOverride?: string): string {
     const cs = ac.spoken;
     const rw = runwayOverride ?? ac.runway.name;
-    const w = this.level.weather;
+    const w = this.windNow();
     const wind = this.icao
       ? `wind ${pad3(w.windDir)} degrees ${w.windKt} knots${w.gustKt ? ` gusting ${w.gustKt}` : ''}`
       : `wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gust ${w.gustKt}` : ''}`;

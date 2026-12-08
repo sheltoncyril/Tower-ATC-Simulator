@@ -1,8 +1,9 @@
 name: CI
 
+# Pull requests are checked once (not again for the branch push); master is checked after merging.
 on:
   push:
-    branches: ['**']
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
