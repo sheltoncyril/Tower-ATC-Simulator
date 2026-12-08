@@ -8,6 +8,16 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Radio box autocomplete
+- The radio box suggests as you type: callsigns first (code, airline name or flight number), then the
+  instructions that make sense for that aircraft right now, worded in the airport's phraseology (FAA or
+  ICAO) with real runways, exits, intersections, taxiways and traffic filled in.
+- Up / Down pick a row, Tab fills it in, Enter sends, Esc closes the list. Short forms expand into the
+  full transmission: "ctl", "cto", "luaw", "ga", "hp", "hs", or the instruction's letter key ("L", "K").
+- Typed full sentences and voice input work exactly as before; every suggestion is ordinary text the
+  parser reads (a test checks each one at every airport).
+- "Hold short of apron" and other whole-word taxiway names are now understood.
+
 ### Tower instructions
 - "Continue" (FAA 7110.65 3-10-1 a) / "continue approach" (ICAO Doc 4444 12.3.4.15 d) for an arrival
   whose landing clearance must wait, with the number and traffic ahead ("number 2, following a

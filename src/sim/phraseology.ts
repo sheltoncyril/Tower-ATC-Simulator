@@ -215,10 +215,12 @@ function taxiwayAt(words: string[], j: number, game: Game): string | null {
   while (['of', 'at', 'the', 'taxiway'].includes(words[j])) j++;
   const w = words[j];
   if (!w || w === 'runway' || w === 'rwy') return null;
+  const names = new Set(game.airport.edges.filter((e) => !e.runway && !e.name.startsWith('_')).map((e) => e.name.toUpperCase()));
+  // A taxiway the airport names in full ("hold short of Apron").
+  if (!PHONETIC[w] && !/^[a-z]{1,2}\d{0,2}$/.test(w) && names.has(w.toUpperCase())) return w.toUpperCase();
   const letter = PHONETIC[w] ?? (/^[a-z]{1,2}\d{0,2}$/.test(w) ? w.toUpperCase() : null);
   if (!letter) return null;
   const digits = /^\d{1,2}$/.test(words[j + 1] ?? '') ? words[j + 1] : '';
-  const names = new Set(game.airport.edges.filter((e) => !e.runway && !e.name.startsWith('_')).map((e) => e.name.toUpperCase()));
   for (const c of [letter + digits, letter]) if (names.has(c)) return c;
   // Unknown name: keep it if it looks like a taxiway ("Z", "K9"), so the pilot can say "unable".
   return /\d/.test(letter + digits) || letter.length === 1 ? letter + digits : null;

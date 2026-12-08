@@ -198,3 +198,39 @@ test('Menu and the browser Back button keep the shift: Continue and Forward retu
   await expect(page.locator('.map canvas')).toBeVisible();
   await expect(page.locator('.feedback')).toContainText('continued');
 });
+
+test('radio box autocomplete: Tab completes the callsign, "ctl" + Enter sends the full landing clearance', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.locator('.level-card', { hasText: 'sunny afternoon' }).first().click();
+  await expect(page.locator('.strip.arrival').first()).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-speed="0"]').first().click();
+  const callsign = await page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.kind === 'arrival').callsign as string);
+  const input = page.locator('form.tx input');
+  const list = page.locator('.suggest');
+  await input.focus();
+  await expect(list).toBeVisible();
+  await expect(input).toHaveAttribute('aria-expanded', 'true');
+  await input.pressSequentially(callsign.slice(0, 4));
+  await expect(list.locator('[role=option]').first()).toBeVisible();
+  // Pick this arrival's row with the arrows (other flights may share the prefix), then Tab fills it in.
+  const rows = await list.locator('[role=option] b').allTextContents();
+  for (let i = 0; i < rows.indexOf(callsign); i++) await input.press('ArrowDown');
+  await input.press('Tab');
+  await expect(input).toHaveValue(`${callsign} `);
+  await expect(input).toBeFocused();
+  await expect(list).toContainText('cleared to land');
+  await input.pressSequentially('ctl');
+  await expect(list.locator('.active')).toContainText('runway 27, cleared to land');
+  await input.press('Enter');
+  await expect(page.locator('.log')).toContainText(/cleared to land/i);
+  await expect(input).toHaveValue('');
+  const cleared = await page.evaluate((cs) => (window as any).__atc.game.byCallsign(cs).landingCleared, callsign);
+  expect(cleared).toBe(true);
+  // Esc closes the list first, then leaves the field.
+  await input.pressSequentially(callsign.slice(0, 3));
+  await input.press('Escape');
+  await expect(list).toBeHidden();
+  await expect(input).toBeFocused();
+  expect(errors).toEqual([]);
+});

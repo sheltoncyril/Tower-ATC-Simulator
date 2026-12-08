@@ -175,3 +175,15 @@
 
 /* Mobile tab bar: only shown by responsive.css on phones. */
 .mtabs { display: none; }
+
+/* Radio box autocomplete: opens upwards from the field, rows are callsign · instruction · key. */
+.tx { position: relative; }
+.suggest { position: absolute; left: var(--s-3); right: var(--s-3); bottom: calc(100% + var(--s-1)); max-width: 640px; margin: 0; padding: var(--s-1) 0; list-style: none; background: var(--surface-2); border: 1px solid var(--rule-strong); border-radius: var(--radius-2); box-shadow: var(--shadow-float); z-index: 6; font-family: var(--font-data); font-size: var(--fs-sm); }
+.suggest li { display: grid; grid-template-columns: 9ch minmax(0, 1fr) auto; align-items: center; gap: var(--s-2); padding: 5px var(--s-3); cursor: pointer; color: var(--text-2); }
+.suggest li b { font-weight: 600; color: var(--text-1); }
+.suggest li span { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest li em { font-style: normal; font-family: var(--font-ui); font-size: var(--fs-xs); color: var(--text-3); }
+.suggest li.cs span { display: none; }
+.suggest li.cs { grid-template-columns: 9ch 1fr; }
+.suggest li:hover { background: var(--surface-3); }
+.suggest li.active { background: var(--surface-4); box-shadow: inset 2px 0 0 var(--text-1); }
