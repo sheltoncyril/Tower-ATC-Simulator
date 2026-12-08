@@ -123,3 +123,21 @@ test('two fingers pinch-zoom the map', async ({ browser }) => {
   await expect(page.locator('.popup')).toBeHidden();
   await ctx.close();
 });
+
+test('the optional 8-bit display style applies, persists and renders the map at low resolution', async ({ page }) => {
+  await page.goto('/');
+  await page.selectOption('#opt-style', 'pixel');
+  await expect(page.locator('html')).toHaveAttribute('data-style', 'pixel');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-style', 'pixel');
+  await page.locator('.level-card').nth(1).click();
+  await expect(page.locator('canvas')).toBeVisible();
+  const ratio = await page.evaluate(() => {
+    const c = document.querySelector('canvas')!;
+    return c.width / c.getBoundingClientRect().width;
+  });
+  expect(ratio).toBeCloseTo(0.5, 1);
+  await page.locator('[data-act=menu]').click();
+  await page.selectOption('#opt-style', 'modern');
+  await expect(page.locator('html')).toHaveAttribute('data-style', 'modern');
+});
