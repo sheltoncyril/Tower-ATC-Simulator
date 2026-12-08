@@ -9,6 +9,10 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Lined up in front of landing traffic',
     tip: 'ICAO (Doc 4444 7.6.3.1.3.2): no line-up until the landing aircraft has passed the point where the departure lines up. FAA (7110.65 3-9-4): no line up and wait once another aircraft is cleared to land on that runway. Line up behind the lander once it has passed, or hold the departure.',
   },
+  conditionalMisuse: {
+    title: 'Conditional line-up used wrongly',
+    tip: 'ICAO (Doc 4444 12.2.7, SERA.8015(ec)): "behind the landing A320, line up and wait behind" only when pilot and controller both see the traffic, and it must be the first aircraft to pass in front. Never in low visibility. The US has no conditional line-up (7110.65 3-9-4 ¶1): wait until the runway is free, then "line up and wait".',
+  },
   departureRunwaySep: {
     title: 'Departures released too close together',
     tip: 'The next departure may not start its roll until the previous one has crossed the runway end (ICAO Doc 4444 7.9.2), or in the US is airborne and 6,000 ft ahead (7110.65 3-9-6).',

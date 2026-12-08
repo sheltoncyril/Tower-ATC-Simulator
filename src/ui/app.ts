@@ -937,6 +937,8 @@ export class App {
         return `Taxi to runway ${ac.runway.name}`;
       case 'lineUp':
         return `Line up and wait ${ac.runway.name}`;
+      case 'lineUpBehind':
+        return `Behind ${g.conditionTrafficFor(ac)?.callsign ?? 'traffic'}, line up and wait behind`;
       case 'clearTakeoff':
         return `Cleared for takeoff ${ac.runway.name}`;
       case 'cancelTakeoff':
@@ -1065,6 +1067,7 @@ export class App {
               <li><code>DAL45 runway ${g.depEnd.name} taxi</code></li>
               <li><code>DAL45 cross runway …</code></li>
               <li><code>DAL45 runway ${g.depEnd.name} line up and wait</code></li>
+              ${g.icao ? `<li><code>DAL45 behind the landing UAL9, runway ${g.depEnd.name} line up and wait behind</code> (conditional line-up: only with the traffic in sight, and it must be the first to pass)</li>` : ''}
               <li><code>DAL45 runway ${g.depEnd.name} cleared for takeoff</code></li>
               <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>${g.icao ? 'UAL9 taxi to holding point (resume)' : 'UAL9 continue taxiing'}</code></li>
               <li><code>DAL45 ${g.icao ? `taxi to holding point runway ${g.depEnd.name} via K, hold short of Z` : `runway ${g.depEnd.name} taxi via B, hold short of B3`}</code> · <code>DAL45 hold short of B3</code></li>

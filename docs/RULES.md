@@ -105,13 +105,16 @@ HTML position, for example "3-9-4 ¶3.a.2".
   combined with Ground (N 7210.979). This applies to solo mode at US airports. Suggest an
   "N 7210.979" difficulty toggle instead of a hard ban, because it is a staffing rule.
 
-### (e) Code today: **No**
+### (e) Code today: **Mostly** (game.ts `lineUpConflict`, tests/runway-rules.test.ts)
 
-`checkSafety` ends the game ("Runway incursion") whenever a lining-up or lined-up aircraft is inside
-the runway strip while another aircraft is landing above 20 m/s. This happens wherever the lander is,
-even after it has passed the line-up point, so L2 and the FAA reading of L3 are violated (too
-strict). ¶3.a.2 (LUAW after an arrival is cleared) is not checked. ¶3.a.1 is checked
-(`clearedWithLuaw`). L7 is missing. LUAW > 90 s is penalised only with an arrival inside 3 NM.
+- L2 (ICAO 7.6.3.1.3.2): `lineUpLanding` (−80) only while a landing aircraft has not yet passed the
+  line-up point (+60 m). Lining up behind one that has passed is legal, even while it still rolls.
+- L3 (FAA ¶3.a.2): `lineUpLanding` when another aircraft holds a landing clearance for that runway.
+  ¶3.a.1 is checked by `clearedWithLuaw`.
+- `checkSafety` only counts an aircraft **ahead** on the runway as an incursion, so the departure
+  lined up behind a passed lander is no longer a game over.
+- L5 (no FAA conditional wording) is enforced (topic 4). LUAW > 90 s is penalised with an arrival
+  inside 3 NM. Still missing: L7 (traffic advisory with LUAW) and L8 (N 7210.979 flag).
 
 ### Direct answer: "Is it wrong to line up when a landing aircraft is already on the ground?"
 
@@ -202,11 +205,12 @@ strict). ¶3.a.2 (LUAW after an arrival is cleared) is not checked. ¶3.a.1 is c
 
 ### (e) Code today: **Partly**
 
-The go-around at the threshold (`RUNWAY_CHECK`) matches A1 for ICAO. It is stricter than FAA, which
-allows the 6,000 ft daylight case. `clearedOccupied` (-40) penalises an ICAO landing clearance with
-any ground aircraft on the runway. That **contradicts Doc 4444 7.10.2** unless CAP 493 adds a UK
-rule (UNVERIFIED). It should be replaced by A3. The FAA LUAW check matches ¶3.a.1. The traffic
-wording in A4 and "continue approach" are missing.
+The go-around at the threshold (`RUNWAY_CHECK`) matches A1 for ICAO. FAA 3-10-3 daylight: an
+arrival may now cross the threshold when the preceding lander is 6,000 ft (1,829 m) down the runway
+between sunrise and sunset (`level.sun`, default 06:30–19:30), not at night or under ICAO.
+`clearedOccupied` (−40) now follows A3 (Doc 4444 7.10.2): an anticipated ICAO landing clearance is
+legal; only clearing an arrival before a preceding arrival has crossed the threshold is penalised.
+The FAA LUAW check matches ¶3.a.1. The traffic wording in A4 and "continue approach" are missing.
 
 ---
 
@@ -261,11 +265,10 @@ wording in A4 and "continue approach" are missing.
 
 ### (e) Code today: **Partly**
 
-The roll starts immediately on clearance (T2 OK). A roll with any ground aircraft in the strip ends
-the game (OK for same-runway). A roll behind an airborne leader is allowed at lift-off with no
-6,000 ft check. That is lenient for FAA, but the gap is normally covered by lift-off happening well
-down the runway. ICAO 7.9.2 (leader past the runway end or turning) is not checked at all: a leader
-that has just lifted off counts as clear. Immediate departure is not available.
+The roll starts immediately on clearance (T2 OK). A roll with any ground aircraft ahead in the strip
+ends the game. Departure behind departure (`departureRunwaySep`, −60): ICAO 7.9.2, the leader must
+have crossed the runway end; FAA 3-9-6, crossed the runway end or airborne and 6,000 ft ahead
+(Category III). T3 holds: there is no conditional take-off. Immediate departure is not available.
 
 ---
 
@@ -312,7 +315,18 @@ Pilot: "BEHIND THE LANDING (type), LINING UP BEHIND, (call sign)." FAA: none.
   uncorrected readback error makes the pilot line up straight away, which should normally produce an
   L2 incursion.
 
-### (e) Code today: **No** (not implemented; listed as Planned in REALISM_AUDIT).
+### (e) Code today: **Yes** (src/sim/conditional.ts, tests/conditional.test.ts)
+
+- C1: `lineUpBehind` (key Y, Tower). Offered only in ICAO, at the holding point, when traffic will pass
+  in front. The traffic must be the first to pass (a departure on the runway, else a landing
+  aircraft, else the nearest arrival on final) and in sight: no LVP, within the visibility, inside
+  4 NM and below the cloud base. Otherwise the pilot says "unable" and `conditionalMisuse` (−60).
+- C2: the pilot lines up by itself once the traffic is 60 m past the line-up point. A go-around by
+  the traffic cancels the condition and the pilot keeps holding.
+- C3: FAA mode does not offer it. Said anyway, the pilot queries it and it is penalised (3-9-4 ¶1).
+- C4: a readback can drop the condition. "Negative" within 8 s earns the hearback; otherwise the
+  pilot lines up at once and `missedReadback` applies.
+- A take-off clearance replaces the condition (T3: take-off clearances are never conditional).
 
 ---
 
@@ -572,7 +586,7 @@ in split mode (3-1-3). No "report vacated" yet.
 
    3-10-4 is the mirror rule for arrivals. Today the game only ends the game on a physical
    intersection conflict.
-2. **Conditional line-up (ICAO)**, topic 4.
+2. ~~**Conditional line-up (ICAO)**, topic 4.~~ Done.
 3. **"Continue approach" (ICAO) / "continue" (FAA)**, topic 2.
 4. **Exit instructions and "expedite vacating"**: FAA 3-10-9; ICAO 7.10.3.1. To expedite traffic, a
    landing aircraft may be asked to hold short of an intersecting runway, vacate at a specified exit,
@@ -596,13 +610,13 @@ in split mode (3-1-3). No "report vacated" yet.
 
 | # | Rule | Region | What to implement | Priority |
 | --- | --- | --- | --- | --- |
-| 1 | Doc 4444 7.6.3.1.3.2; 3-9-4 ¶1 | All | Stop ending the game when an aircraft lines up behind a landing aircraft that has **passed** its lining-up point. Penalise line-up only while a lander that has crossed the threshold is still approaching the line-up point (L2). Keep game over for entering in front of a lander or for a roll into an occupied runway. | P1 |
-| 2 | 3-9-4 ¶3.a.2 | FAA | Penalty: LUAW issued while another aircraft holds a landing clearance for that runway (L3). Add a per-airport `safetyLogicFullCore` flag (default false, UNVERIFIED) that lifts ¶3.a when weather ≥ 800 ft / 2 SM. | P1 |
-| 3 | Doc 4444 7.10.2 | ICAO | Replace `clearedOccupied` with A3: penalty only if a preceding **arrival** has not yet crossed the threshold. An anticipated landing clearance is legal. Keep the threshold go-around (A1). | P1 |
-| 4 | 3-10-3 | FAA | Threshold check: in daylight (game clock), allow touchdown when the preceding lander is ≥ 1,829 m down the runway or the departure is airborne and ≥ 1,829 m ahead. Otherwise go around. | P1 |
+| 1 | Doc 4444 7.6.3.1.3.2; 3-9-4 ¶1 | All | Stop ending the game when an aircraft lines up behind a landing aircraft that has **passed** its lining-up point. Penalise line-up only while a lander that has crossed the threshold is still approaching the line-up point (L2). Keep game over for entering in front of a lander or for a roll into an occupied runway. **Done.** | P1 |
+| 2 | 3-9-4 ¶3.a.2 | FAA | Penalty: LUAW issued while another aircraft holds a landing clearance for that runway (L3). Add a per-airport `safetyLogicFullCore` flag (default false, UNVERIFIED) that lifts ¶3.a when weather ≥ 800 ft / 2 SM. **Done** for the penalty; the safety-logic flag is not added. | P1 |
+| 3 | Doc 4444 7.10.2 | ICAO | Replace `clearedOccupied` with A3: penalty only if a preceding **arrival** has not yet crossed the threshold. An anticipated landing clearance is legal. Keep the threshold go-around (A1). **Done.** | P1 |
+| 4 | 3-10-3 | FAA | Threshold check: in daylight (game clock), allow touchdown when the preceding lander is ≥ 1,829 m down the runway or the departure is airborne and ≥ 1,829 m ahead. Otherwise go around. **Done.** | P1 |
 | 5 | 3-9-8 / 3-10-4 | FAA (LGA) | Intersecting-runway take-off and landing conditions, with hold-short-of-intersection acknowledgement. | P1 |
-| 6 | Doc 4444 12.2.7; SERA.8015(ec) | ICAO | Conditional "behind … line up behind" with visibility, first-to-pass and readback rules (C1–C4). | P1 |
-| 7 | Doc 4444 7.9.2 | ICAO | Departure behind a departure: the leader must have crossed the runway end or started a turn (not merely lifted off). FAA: airborne and ≥ 1,829 m. | P2 |
+| 6 | Doc 4444 12.2.7; SERA.8015(ec) | ICAO | Conditional "behind … line up behind" with visibility, first-to-pass and readback rules (C1–C4). **Done** (conditional.ts). | P1 |
+| 7 | Doc 4444 7.9.2 | ICAO | Departure behind a departure: the leader must have crossed the runway end or started a turn (not merely lifted off). FAA: airborne and ≥ 1,829 m. **Done.** | P2 |
 | 8 | 3-9-4 ¶4, 3-10-5, 3-10-6 | FAA | Auto-append traffic: LUAW "traffic (type), (n) mile final"; landing "traffic holding in position" / "traffic will depart prior to your arrival". | P2 |
 | 9 | 12.3.4.15 d / 3-10-1 | Both | "Continue approach" / "continue" command. It silences the clearance reminder and has no other effect. | P2 |
 | 10 | 3-7-2 ¶3 phraseology | FAA | Crossing phrase "cross runway X at (taxiway), hold short of runway Y". | P2 |

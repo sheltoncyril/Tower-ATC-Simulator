@@ -443,9 +443,9 @@ describe('typed phraseology', () => {
     // With the aircraft selected, "follow X" is still for the selected aircraft.
     const r = parseCommand(`follow ${o.callsign}`, g, d.callsign);
     expect(r.ok && r.command).toMatchObject({ callsign: d.callsign, kind: 'follow', traffic: o.callsign });
-    // Line-up phrases with "behind" stay line-up (conditional clearances are a Tower matter).
+    // Line-up phrases with "behind" are the Tower's conditional line-up, not a taxi instruction.
     const lu = parseCommand(`${d.callsign} behind the landing traffic line up and wait behind`, g);
-    expect(lu.ok && lu.command.kind).toBe('lineUp');
+    expect(lu.ok && lu.command.kind).toBe('lineUpBehind');
   });
 });
 

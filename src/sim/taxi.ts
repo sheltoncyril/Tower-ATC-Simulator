@@ -79,7 +79,7 @@ const QUEUE_LATERAL = 15;
 export const EXPEDITE_FACTOR = 1.3;
 const BRAKE = 3;
 
-const TYPE_NAMES: Record<string, string> = {
+export const TYPE_NAMES: Record<string, string> = {
   A320: 'Airbus 320',
   A321: 'Airbus 321',
   A359: 'Airbus 350',

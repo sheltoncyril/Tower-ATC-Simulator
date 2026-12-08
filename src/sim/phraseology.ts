@@ -57,6 +57,8 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'clearTakeoff', patterns: [/clear(?:ed)? (?:for )?take[ -]?off/, /take ?off clear/] },
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
   { kind: 'goAround', patterns: [/go ?around/, /missed approach/] },
+  // ICAO conditional line-up (Doc 4444 12.2.7): "behind the landing A320, line up and wait behind".
+  { kind: 'lineUpBehind', patterns: [/\b(?:behind|after)\b.*\bline ?up\b/, /\bline ?up\b.*\bbehind\b/] },
   { kind: 'lineUp', patterns: [/line ?up/, /position and hold/, /lineup/] },
   // Taxi sequencing (ICAO 1.4.7 t, x; FAA 3-7-2 FOLLOW / BEHIND). The sim maps give way <-> behind by region.
   { kind: 'giveWay', patterns: [/\bgiv(?:e|ing) way\b/] },
@@ -150,7 +152,7 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
   const words = normalize(text);
   if (!words.length) return { ok: false, error: 'Say again? (empty transmission)' };
   // "follow / give way to / behind (traffic)": a callsign after the keyword is the traffic, not the addressee.
-  const seqAt = words.findIndex((w, k) => w === 'follow' || w === 'behind' || ((w === 'give' || w === 'giving') && words[k + 1] === 'way'));
+  const seqAt = words.findIndex((w, k) => w === 'follow' || w === 'behind' || w === 'after' || ((w === 'give' || w === 'giving') && words[k + 1] === 'way'));
   const found = findCallsign(words, game, seqAt < 0 ? Infinity : seqAt);
   const callsign = found?.callsign ?? selected;
   if (!callsign) return { ok: false, error: 'Who is that for? Start with a callsign, e.g. "SWA123 cleared to land runway 27".' };
@@ -164,7 +166,7 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
         command.kind = 'holdShortOf';
         command.taxiway = twy;
       }
-      if (command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind') {
+      if (command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind' || command.kind === 'lineUpBehind') {
         const traffic = findCallsigns(words.slice(seqAt), game).find((h) => h.callsign !== callsign);
         if (traffic) command.traffic = traffic.callsign;
       }
