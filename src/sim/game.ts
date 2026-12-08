@@ -1104,7 +1104,7 @@ export class Game {
   /** A wrong landing-runway readback that is still uncorrected when the window closes costs points. */
   private checkReadbackDeadline(ac: Aircraft): void {
     const err = ac.readbackError;
-    if (!err || err.kind !== 'runway' || this.t - err.at < READBACK_WINDOW) return;
+    if (err?.kind !== 'runway' || this.t - err.at < READBACK_WINDOW) return;
     ac.readbackError = null;
     this.pilot(ac, `${ac.spoken}, confirm we're cleared to land runway ${err.correct}? We have the wrong runway set up.`, 'warn');
     this.penalize(ac, PENALTY.missedReadback, `${ac.callsign} read back the wrong runway and it was not corrected`);
