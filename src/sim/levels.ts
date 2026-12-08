@@ -33,6 +33,11 @@ export interface LevelDef {
   weatherChanges?: WeatherChange[];
   /** Thunderstorm cells drifting across the area. */
   cells?: CellSpec;
+  /**
+   * Sunrise and sunset, local hours, for the day the shift is set on (default 06:30-19:30).
+   * Used for FAA "between sunrise and sunset" rules (7110.65 3-10-3, 3-9-6).
+   */
+  sun?: [number, number];
   /** Local time the shift starts, hours (default 14). */
   startHour?: number;
   /** Scripted emergencies at given sim times (seconds). */
