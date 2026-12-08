@@ -205,6 +205,8 @@ export interface Command {
   traffic?: string;
   /** "Cross runway X without delay" / "expedite crossing". */
   expedite?: boolean;
+  /** Sequencing inside a taxi clearance ("taxi via B, follow the Delta 737"); `traffic` names who. */
+  sequence?: 'follow' | 'giveWay' | 'behind';
 }
 
 export interface CommandResult {
@@ -1659,7 +1661,8 @@ export class Game {
   }
 
   private maybeReadbackError(ac: Aircraft): boolean {
-    return !ac.emergency && !ac.readbackError && this.rng.chance(this.readbackErrorChance());
+    // Own random stream: whether a pilot mishears never changes the traffic that follows.
+    return !ac.emergency && !ac.readbackError && this.rareRng.chance(this.readbackErrorChance());
   }
 
   /** A plausible wrong runway: the parallel / other runway in use, or the opposite end. */
@@ -2060,7 +2063,13 @@ export class Game {
       this.pilot(ac, `${ac.spoken}, ${twyHs.error}.`, 'warn');
       return { error: `${ac.callsign}: ${twyHs.error}.` };
     }
-    const twyText = twyHs ? twyHs.text : '';
+    const seq = this.taxi.sequenceInClearance(ac, cmd);
+    if (seq && 'error' in seq) {
+      this.atc(ac, this.phraseFor(ac, 'taxi'));
+      this.pilot(ac, `${ac.spoken}, ${seq.error}.`, 'warn');
+      return { error: `${ac.callsign}: ${seq.error}.` };
+    }
+    const twyText = (twyHs ? twyHs.text : '') + (seq ? seq.text : '');
     const fromStand = ac.waitReason === 'stand';
     ac.route = full;
     ac.seg = 0;
@@ -2091,6 +2100,7 @@ export class Game {
       ac.readbackError = { kind: 'holdShort', correct: crossings[0] ?? '', runwayId: firstCrossing, at: this.t };
     }
     if (twyHs) this.taxi.armHoldShort(ac, twyHs);
+    seq?.set();
     this.readback(ac, `${rb.charAt(0).toUpperCase()}${rb.slice(1)}, ${ac.spoken}.`);
     return { phrase: atcPhrase };
   }
