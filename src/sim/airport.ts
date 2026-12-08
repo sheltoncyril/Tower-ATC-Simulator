@@ -292,7 +292,7 @@ export function inRunwayStrip(r: Runway, p: Vec, margin = 0): boolean {
  * (runways can only be crossed), and U-turns are not allowed.
  * `avoidFirst` forbids the first step going to that node (e.g. back onto the runway just vacated).
  */
-export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?: string): string[] | null {
+export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?: string, closed?: ReadonlySet<string>): string[] | null {
   if (from === to) return [from];
   // Dijkstra over (node, prev) states to forbid immediate reversals.
   type St = { node: string; prev: string | null; cost: number };
@@ -319,6 +319,7 @@ export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?
     }
     for (const e of ap.out.get(cur.node) ?? []) {
       if (e.runway) continue;
+      if (closed?.has(e.name)) continue;
       if (e.to === cur.prev) continue;
       if (cur.prev === null && avoidFirst && e.to === avoidFirst) continue;
       // Do not route through a holding point of a runway we are not crossing into: allowed anyway.

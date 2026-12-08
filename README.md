@@ -74,6 +74,10 @@ When a shift ends, **⟲ Replay** plays back the last two minutes: positions, ra
 
 On busier shifts the frequency behaves like a real one, rarely: now and then a call is **blocked** by another station and the pilot asks you to say again, and once in a long while two **similar callsigns** (say SWA2231 and SWA2213) share the frequency and the wrong one answers. Catch it with "negative" (N).
 
+## Closures and inspections
+
+Some shifts open with a taxiway closed by NOTAM (red dashes on the map). On LaGuardia and Gatwick a pilot may report a bird strike or debris: airport operations then need the runway for an inspection. Stop clearing aircraft onto it, send close-in arrivals around, and wait for Ops 1 to drive the runway and report it open.
+
 ## Weather
 
 Each shift has live weather. The wind drifts and gusts, fronts and fog come and go on a script, and

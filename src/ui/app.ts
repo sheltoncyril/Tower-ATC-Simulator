@@ -1116,13 +1116,28 @@ export class App {
       return `<span class="rc${tail && -head >= 5 ? ' bad' : ''}${cross >= 20 ? ' warn' : ''}"><b>${name}</b> ${tail ? `tail ${-head}` : `head ${head}`} · x ${cross}${cross ? (c.cross > 0 ? 'R' : 'L') : ''}</span>`;
     };
     const s = g.wx.state;
-    const sig = `${g.metar}|${w.windDir}|${w.windKt}|${w.gustKt}|${s.wet}|${g.wx.lvp}`;
+    const insp = g.inspection;
+    const sig = `${g.metar}|${w.windDir}|${w.windKt}|${w.gustKt}|${s.wet}|${g.wx.lvp}|${insp?.runwayId}|${insp?.state}`;
     if (sig === this.metarSig) return;
     this.metarSig = sig;
     const runways = g.arrEnd === g.depEnd ? comp(g.arrEnd.name, g.arrEnd.heading) : `${comp(g.arrEnd.name, g.arrEnd.heading)} ${comp(g.depEnd.name, g.depEnd.heading)}`;
     el.innerHTML = `<div class="m-row"><span class="atis" title="Current ATIS information">${g.wx.atisLetter}</span><code class="m-code">${esc(g.metar)}</code></div>
       <div class="m-row">Wind <b>${String(w.windDir).padStart(3, '0')}/${w.windKt}${w.gustKt ? `G${w.gustKt}` : ''}</b> ${runways}${g.wx.lvp ? ' <span class="lvp">LVP</span>' : ''}${s.wet ? ' <span class="wet">runway wet</span>' : ''}</div>
-      <div class="m-row m-cfg">Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b> · ${esc(s.label)}</div>`;
+      <div class="m-row m-cfg">Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b> · ${esc(s.label)}</div>${this.notamHtml()}`;
+  }
+
+  /** Closures in force: taxiways closed by NOTAM and a runway closed for inspection. */
+  private notamHtml(): string {
+    const g = this.game!;
+    const items: string[] = [];
+    const insp = g.inspection;
+    if (insp) {
+      const r = g.airport.runways.find((x) => x.id === insp.runwayId);
+      const name = r ? r.ends.map((e) => e.name).join('/') : insp.runwayId;
+      items.push(`<span class="tag ${insp.state === 'active' ? 'em' : 'warn'}" title="${insp.state === 'active' ? 'Ops vehicle on the runway' : 'Waiting for the runway to be free'}">RWY ${esc(name)} ${insp.state === 'active' ? 'CLOSED' : 'INSPECTION DUE'}</span>`);
+    }
+    for (const t of g.closedTaxiways) items.push(`<span class="tag warn" title="Closed by NOTAM">TWY ${esc(t)} CLOSED</span>`);
+    return items.length ? `<div class="m-row m-notam">${items.join(' ')}</div>` : '';
   }
 
   private updateTop(): void {
