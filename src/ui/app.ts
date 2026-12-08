@@ -449,8 +449,9 @@ export class App {
         this.root.querySelector('.mp-dialog')?.remove();
         this.role = m.role;
         this.start(levelById(m.levelId));
-        if (m.version && !compatibleVersions(m.version, VERSION)) {
-          this.game?.sys(`The host runs game v${m.version} and you run ${versionLabel()}. Reload both pages to get the same version, or the game may not stay in step.`, 'warn');
+        if (!m.version || !compatibleVersions(m.version, VERSION)) {
+          const host = m.version ? `v${m.version}` : 'an older version';
+          this.game?.sys(`The host runs game ${host} and you run ${versionLabel()}. Reload both pages to get the same version, or the game may not stay in step.`, 'warn');
         }
       } else if (m.t === 'snap' && this.game) {
         this.game.applySnapshot(m.s);

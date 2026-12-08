@@ -53,16 +53,18 @@ export function conditionTraffic(game: Game, dep: Aircraft): Aircraft | null {
   return finals[0] ?? null;
 }
 
-/** Why the traffic cannot be seen by both controller and pilot, or null if it can. */
-export function notInSight(game: Game, dep: Aircraft, o: Aircraft): string | null {
+/**
+ * Why the traffic cannot be seen by both controller and pilot, or null if it can. `rule` is true
+ * when the weather makes it impossible (SERA.8015(ec) broken: penalised); false for the game's
+ * 4 NM spotting limit, where the pilot simply cannot pick the traffic out yet (no penalty).
+ */
+export function notInSight(game: Game, dep: Aircraft, o: Aircraft): { why: string; rule: boolean } | null {
   const wx = game.wx.state;
-  if (game.wx.lvp) return 'low visibility procedures are in force';
+  if (game.wx.lvp) return { why: 'low visibility procedures are in force', rule: true };
   const d = Math.hypot(o.pos.x - dep.pos.x, o.pos.y - dep.pos.y);
-  if (d > wx.visibilityM) return 'the traffic is beyond the visibility';
-  if (o.phase === 'final') {
-    if (o.finalDist > CONDITION_MAX_DIST) return 'the traffic is too far out to be seen';
-    if (wx.ceilingFt !== null && o.alt > wx.ceilingFt * 0.3048) return 'the traffic is above the cloud base';
-  }
+  if (d > wx.visibilityM) return { why: 'the traffic is beyond the visibility', rule: true };
+  if (o.phase === 'final' && wx.ceilingFt !== null && o.alt > wx.ceilingFt * 0.3048) return { why: 'the traffic is above the cloud base', rule: true };
+  if (o.phase === 'final' && o.finalDist > CONDITION_MAX_DIST) return { why: 'the pilot cannot pick the traffic out that far out yet', rule: false };
   return null;
 }
 
@@ -73,7 +75,8 @@ function typeName(o: Aircraft): string {
 /** The condition as the controller says it: "behind the landing Airbus 320 on short final". */
 export function conditionPhrase(o: Aircraft): string {
   if (o.kind === 'departure') return `behind the departing ${typeName(o)}`;
-  if (o.phase !== 'final' || o.finalDist < 2 * 1852) return `behind the landing ${typeName(o)} on short final`;
+  if (o.phase !== 'final' || o.finalDist <= 0) return `behind the landing ${typeName(o)}`;
+  if (o.finalDist < 2 * 1852) return `behind the landing ${typeName(o)} on short final`;
   const nm = Math.round(o.finalDist / 1852);
   return `behind the landing ${typeName(o)} on ${nm} mile final`;
 }

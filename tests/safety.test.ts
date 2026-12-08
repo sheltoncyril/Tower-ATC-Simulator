@@ -63,8 +63,9 @@ describe('safety rules', () => {
     g2.issue({ callsign: dep.callsign, kind: 'taxi' });
     expect(runUntil(g2, () => dep.waitReason === 'holdingPoint', 600)).toBe(true);
     g2.issue({ callsign: dep.callsign, kind: 'lineUp' });
+    expect(runUntil(g2, () => dep.phase === 'lined', 120)).toBe(true);
+    // No landing clearance: with LUAW traffic that would itself break 7110.65 3-9-4 ¶3.a.1.
     const a2 = g2.spawnArrival({ dist: 4000, force: true })!;
-    g2.issue({ callsign: a2.callsign, kind: 'clearLand' });
     g2.issue({ callsign: a2.callsign, kind: 'goAround' });
     expect(g2.score).toBeGreaterThan(0);
   });

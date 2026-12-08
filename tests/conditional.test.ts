@@ -34,6 +34,7 @@ describe('ICAO conditional line-up (Gatwick, Doc 4444 12.2.7)', () => {
     const d = atHoldingPoint(g);
     const a = g.spawnArrival({ dist: 3000, force: true })!;
     const phrase = conditionalLineUpPhrase(d, a);
+    expect(phrase).toContain('on short final');
     expect(phrase.startsWith(d.spoken)).toBe(true);
     expect(phrase.indexOf('behind the landing')).toBeLessThan(phrase.indexOf('line up and wait'));
     expect(phrase.endsWith('line up and wait behind.')).toBe(true);
@@ -88,14 +89,34 @@ describe('ICAO conditional line-up (Gatwick, Doc 4444 12.2.7)', () => {
     expect(penalties(g, 'conditionalMisuse')).toBe(1);
   });
 
-  it('traffic beyond about 4 NM is not "in sight": refused and penalised', () => {
+  it('traffic beyond about 4 NM: the pilot cannot pick it out yet (refused, but no rule broken)', () => {
     const g = quietGame('lgw-summer');
     const d = atHoldingPoint(g);
     g.spawnArrival({ dist: 9500, force: true });
     const r = g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
     expect(r.ok).toBe(false);
     expect(lastPilot(g, d)).toMatch(/traffic not in sight/);
+    expect(penalties(g, 'conditionalMisuse')).toBe(0);
+  });
+
+  it('traffic above the cloud base cannot be seen: refused and penalised (SERA.8015(ec))', () => {
+    const g = quietGame('lgw-summer', {
+      weather: { windDir: 240, windKt: 6, visibilitySm: 6, ceilingFt: 400, wet: false, tempC: 12, dewC: 9, label: 'Low cloud' },
+    });
+    expect(g.wx.lvp).toBe(false);
+    const d = atHoldingPoint(g);
+    g.spawnArrival({ dist: 6000, force: true });
+    const r = g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
+    expect(r.ok).toBe(false);
     expect(penalties(g, 'conditionalMisuse')).toBe(1);
+  });
+
+  it('with nobody to pass in front, it explains that a plain line-up is legal', () => {
+    const g = quietGame('lgw-summer');
+    const d = atHoldingPoint(g);
+    const r = g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/plain "line up and wait"/);
   });
 
   it('is never valid in low visibility procedures (traffic cannot be seen)', () => {

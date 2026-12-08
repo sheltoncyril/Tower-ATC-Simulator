@@ -3,12 +3,12 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+/** The checked-out commit (a re-run release checks out the tag, which GITHUB_SHA does not name). */
 function commit(): string {
-  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7);
   try {
     return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   } catch {
-    return '';
+    return (process.env.GITHUB_SHA ?? '').slice(0, 7);
   }
 }
 

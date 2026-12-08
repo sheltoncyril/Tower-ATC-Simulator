@@ -41,3 +41,13 @@ First tagged release.
   play and screen-reader labels.
 - Experimental 3D tower view and peer-to-peer multiplayer (Tower and Ground).
 - The version is shown in the menu, and multiplayer warns when host and guest run different versions.
+
+### Fixed after independent playtest and code review
+- A typed callsign that is not on frequency no longer goes to the selected aircraft.
+- Fog thickening below 600 m now triggers a new report and low visibility procedures (San Diego marine layer).
+- FAA: a landing clearance while a departure is still taxiing onto the runway for line up and wait is
+  penalised (3-9-4 ¶3.a.1), not only once it has stopped.
+- ICAO: "heavy" / "super" only in the initial call (SERA.14090); FAA keeps it in every transmission (2-4-14).
+- "Line up and wait, caution wake turbulence behind ..." is no longer read as a conditional line-up.
+- A departure taxi clearance naming the wrong runway gets "say again the runway".
+- Multiplayer guests and replays no longer keep stale aircraft state.

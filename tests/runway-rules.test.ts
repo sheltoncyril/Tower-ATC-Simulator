@@ -149,3 +149,24 @@ describe('departure behind a departure', () => {
     expect(penalties(g, 'departureRunwaySep')).toBe(1);
   });
 });
+
+describe('FAA 3-9-4 ¶3.a.1: landing clearance with line up and wait traffic', () => {
+  it('is penalised while the departure is still taxiing onto the runway, not only once lined up', () => {
+    const g = quietGame('san-day');
+    const d = atHoldingPoint(g);
+    const a = g.spawnArrival({ dist: 9000, force: true })!;
+    g.issue({ callsign: d.callsign, kind: 'lineUp' });
+    expect(d.phase).toBe('lineup');
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    expect(penalties(g, 'clearedWithLuaw')).toBe(1);
+  });
+
+  it('is fine once the departure has been cleared for takeoff', () => {
+    const g = quietGame('san-day');
+    const d = atHoldingPoint(g);
+    const a = g.spawnArrival({ dist: 9000, force: true })!;
+    g.issue({ callsign: d.callsign, kind: 'clearTakeoff' });
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    expect(penalties(g, 'clearedWithLuaw')).toBe(0);
+  });
+});

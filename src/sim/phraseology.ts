@@ -58,7 +58,15 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
   { kind: 'goAround', patterns: [/go ?around/, /missed approach/] },
   // ICAO conditional line-up (Doc 4444 12.2.7): "behind the landing A320, line up and wait behind".
-  { kind: 'lineUpBehind', patterns: [/\b(?:behind|after)\b.*\bline ?up\b/, /\bline ?up\b.*\bbehind\b/] },
+  // The condition comes first ("behind the landing X") or the clearance ends with the reiteration
+  // ("... line up and wait behind"). "Line up and wait, caution wake turbulence behind ..." is not one.
+  {
+    kind: 'lineUpBehind',
+    patterns: [
+      /\b(?:behind|after) (?:the )?(?:landing|departing|arriving)\b.*\bline ?up\b/,
+      /\bline ?up(?: and wait)? behind$/,
+    ],
+  },
   { kind: 'lineUp', patterns: [/line ?up/, /position and hold/, /lineup/] },
   // Taxi sequencing (ICAO 1.4.7 t, x; FAA 3-7-2 FOLLOW / BEHIND). The sim maps give way <-> behind by region.
   { kind: 'giveWay', patterns: [/\bgiv(?:e|ing) way\b/] },
@@ -111,6 +119,18 @@ function findCallsign(words: string[], game: Game, before = Infinity): { callsig
   return null;
 }
 
+const TELEPHONY = new Set(Object.values(AIRLINES).map((a) => a.tel.toLowerCase()));
+
+/** A callsign-like start of a transmission ("BAW999", "Speedbird 12", "EZY 12") that matched no aircraft. */
+export function unknownCallsign(words: string[]): string | null {
+  const [w0, w1] = words;
+  if (!w0) return null;
+  if (/^[a-z]{3}\d{1,4}[a-z]?$/.test(w0)) return w0.toUpperCase();
+  if ((TELEPHONY.has(w0) || (/^[a-z]{3}$/.test(w0) && AIRLINES[w0.toUpperCase()])) && /^\d{1,4}[a-z]?$/.test(w1 ?? '')) return `${w0} ${w1}`;
+  if (TELEPHONY.has(w0)) return w0;
+  return null;
+}
+
 const PHONETIC: Record<string, string> = {
   alpha: 'A', alfa: 'A', bravo: 'B', charlie: 'C', delta: 'D', echo: 'E', foxtrot: 'F', golf: 'G', hotel: 'H', india: 'I',
   juliet: 'J', juliett: 'J', kilo: 'K', lima: 'L', mike: 'M', november: 'N', oscar: 'O', papa: 'P', quebec: 'Q', romeo: 'R',
@@ -137,8 +157,9 @@ export function findHoldShortTaxiway(words: string[], game: Game): string | null
   return /\d/.test(letter + digits) || letter.length === 1 ? letter + digits : null;
 }
 
-function findRunway(words: string[]): string | undefined {
-  const i = words.indexOf('runway');
+/** The runway the instruction is for. With `own`, skip runways to cross or hold short of (taxi clearances). */
+function findRunway(words: string[], own = false): string | undefined {
+  const i = words.findIndex((w, k) => w === 'runway' && !(own && ['cross', 'short', 'of', 'crossing'].includes(words[k - 1] ?? '')));
   if (i < 0) return undefined;
   const n = words[i + 1];
   if (!n || !/^\d{1,2}[lrc]?$/.test(n)) return undefined;
@@ -154,12 +175,19 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
   // "follow / give way to / behind (traffic)": a callsign after the keyword is the traffic, not the addressee.
   const seqAt = words.findIndex((w, k) => w === 'follow' || w === 'behind' || w === 'after' || ((w === 'give' || w === 'giving') && words[k + 1] === 'way'));
   const found = findCallsign(words, game, seqAt < 0 ? Infinity : seqAt);
+  // A callsign was said but nobody by that name is on frequency: never hand it to the selected aircraft.
+  const sel = selected ? game.byCallsign(selected) : undefined;
+  const selTel = sel ? AIRLINES[sel.callsign.replace(/\d+$/, '')]?.tel.toLowerCase() : undefined;
+  let unknown = found ? null : unknownCallsign(words);
+  if (unknown && unknown === selTel) unknown = null; // "Speedbird, cleared to land" to the selected Speedbird
+
+  if (unknown) return { ok: false, error: `${unknown}: no such aircraft on frequency. Say again the callsign?` };
   const callsign = found?.callsign ?? selected;
   if (!callsign) return { ok: false, error: 'Who is that for? Start with a callsign, e.g. "SWA123 cleared to land runway 27".' };
   const phrase = words.join(' ');
   for (const intent of INTENTS) {
     if (intent.patterns.some((p) => p.test(phrase))) {
-      const command: Command = { callsign, kind: intent.kind, runway: findRunway(words) };
+      const command: Command = { callsign, kind: intent.kind, runway: findRunway(words, intent.kind === 'taxi') };
       const twy = findHoldShortTaxiway(words, game);
       if (twy && (command.kind === 'taxi' || command.kind === 'continueTaxi')) command.taxiway = twy;
       if (twy && command.kind === 'holdPosition') {
