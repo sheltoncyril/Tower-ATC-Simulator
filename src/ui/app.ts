@@ -1,7 +1,7 @@
 import { ReplayPlayer, ReplayRecorder } from '../sim/replay';
 import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
-import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type CommandKind, Game, type RadioMsg } from '../sim/game';
+import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type CommandKind, Game, type RadioMsg } from '../sim/game';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
@@ -133,6 +133,8 @@ export class App {
     tutorial: HTMLElement;
     overlay: HTMLElement;
     mic: HTMLButtonElement;
+    home: HTMLElement;
+    inbound: HTMLElement;
   };
 
   constructor(root: HTMLElement) {
@@ -538,7 +540,9 @@ export class App {
           <div class="sr-only announce" aria-live="polite"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
-          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Re-centre on the airport" aria-label="Re-centre on the airport">${ICON.recentre}</button></div>
+          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Back to the airport (Home)" aria-label="Back to the airport">${ICON.recentre}</button></div>
+          <div class="inbound" role="group" aria-label="Inbound aircraft"></div>
+          <button class="btn home-pill hidden" data-act="home" title="Back to the airport (Home)">${ICON.recentre}<span>Back to airport</span></button>
         </div>
         <aside class="strips" id="panel-strips" role="tabpanel" aria-labelledby="tab-strips" aria-label="Flight strips"></aside>
       </main>
@@ -571,6 +575,8 @@ export class App {
       tutorial: q('.tutorial'),
       overlay: q('.overlay'),
       mic: q('.mic'),
+      home: q('.home-pill'),
+      inbound: q('.inbound'),
     };
     this.metarSig = '';
     this.updateMetar();
@@ -587,12 +593,42 @@ export class App {
     this.unread = 0;
   }
 
-  /** Frame the airport plus the last couple of miles of final. */
-  private frameAirport(): void {
+  /** The home view: the airport plus the last couple of miles of final. */
+  private homeView(): { center: Pt; radius: number } {
     const g = this.game!;
     const back = dirFromHeading(g.arrEnd.heading);
     const r = g.airport.view.radius;
-    this.renderer!.cam.fit({ x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, r * 1.1);
+    return { center: { x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, radius: r * 1.1 };
+  }
+
+  /** Frame the airport at once (new game, resize). */
+  private frameAirport(): void {
+    const v = this.homeView();
+    this.renderer!.cam.fit(v.center, v.radius);
+  }
+
+  /** Glide back to the home view (button, Home key, deselecting while away). */
+  private goHome(): void {
+    const cam = this.renderer!.cam;
+    const v = this.homeView();
+    cam.animateTo(v.center, cam.fitScale(v.radius));
+  }
+
+  /** Is the airport out of sight? Its centre off-screen, or zoomed so far out it is a speck. */
+  private awayFromAirport(): boolean {
+    const g = this.game;
+    const cam = this.renderer?.cam;
+    if (!g || !cam) return false;
+    if (cam.target) return false;
+    const v = this.homeView();
+    return !cam.inView(g.airport.view.center, 24) || cam.scale < cam.fitScale(v.radius) * 0.25;
+  }
+
+  /** Clear the selection. If the view had wandered off with the aircraft, come back to the airport. */
+  private deselect(): void {
+    this.selected = null;
+    this.hidePopup();
+    if (this.awayFromAirport()) this.goHome();
   }
 
   private onResize(): void {
@@ -632,6 +668,7 @@ export class App {
         const p = pinchStep(prev, other, cur, other);
         const cam = this.renderer!.cam;
         cam.zoomAt({ x: p.mid.x - r.left, y: p.mid.y - r.top }, p.factor);
+        cam.stop();
         cam.center.x -= p.pan.x / cam.scale;
         cam.center.y += p.pan.y / cam.scale;
         pointers.set(e.pointerId, cur);
@@ -645,6 +682,7 @@ export class App {
         if (drag.moved || Math.abs(dx) + Math.abs(dy) > (e.pointerType === 'mouse' ? 4 : 8)) {
           drag.moved = true;
           const cam = this.renderer!.cam;
+          cam.stop();
           cam.center.x -= dx / cam.scale;
           cam.center.y += dy / cam.scale;
           drag.x = e.clientX;
@@ -666,10 +704,7 @@ export class App {
       if (drag && !drag.moved && pointers.size === 1 && this.game) {
         const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top, pickRadius(e.pointerType));
         if (ac) this.select(ac.callsign, true);
-        else {
-          this.selected = null;
-          this.hidePopup();
-        }
+        else this.deselect();
       }
       release(e);
     });
@@ -679,14 +714,18 @@ export class App {
       const t = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null;
       if (!t || e.button !== 0) return;
       e.preventDefault();
-      this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+      this.command(t.dataset.cs!, t.dataset.cmd as CommandKind, t.dataset.arg);
     });
     wrap.addEventListener('click', (e) => {
-      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab]') as HTMLElement | null;
+      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab],[data-inbound]') as HTMLElement | null;
       if (!t) return;
+      if (t.dataset.inbound) {
+        this.focusAircraft(t.dataset.inbound);
+        return;
+      }
       if (t.dataset.cmd) {
         // Pointer presses already ran on pointerdown; detail 0 means Enter or Space on a focused button.
-        if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+        if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind, t.dataset.arg);
         return;
       }
       if (t.dataset.tab) {
@@ -698,8 +737,8 @@ export class App {
       } else if (t.dataset.act === 'zoomin' || t.dataset.act === 'zoomout') {
         const cam = this.renderer!.cam;
         cam.zoomAt({ x: cam.w / 2, y: cam.h / 2 }, t.dataset.act === 'zoomin' ? 1.3 : 1 / 1.3);
-      } else if (t.dataset.act === 'recentre') {
-        this.frameAirport();
+      } else if (t.dataset.act === 'recentre' || t.dataset.act === 'home') {
+        this.goHome();
       } else if (t.dataset.act === 'tower3d') {
         void this.toggleTower3D();
       } else if (t.dataset.act === 'help') {
@@ -833,8 +872,7 @@ export class App {
     if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Escape') {
       if (typing) this.dom.input.blur();
-      this.selected = null;
-      this.hidePopup();
+      this.deselect();
       return;
     }
     if (typing) return;
@@ -847,6 +885,11 @@ export class App {
       this.showHelp();
       return;
     }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      this.goHome();
+      return;
+    }
     if ((e.key === 'v' || e.key === 'V') && this.speech.available()) {
       e.preventDefault();
       this.listen();
@@ -857,14 +900,34 @@ export class App {
       this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       return;
     }
-    // ] and [ step through aircraft. Tab stays free for moving focus between controls.
-    if (e.key === ']' || e.key === '[') {
+    // Down / ] and Up / [ step through the aircraft in strip order. Tab stays free for moving focus.
+    const arrowsBusy = document.activeElement instanceof HTMLElement && document.activeElement.matches('[role=tab], select, input, textarea');
+    const step = e.key === ']' || (e.key === 'ArrowDown' && !arrowsBusy) ? 1 : e.key === '[' || (e.key === 'ArrowUp' && !arrowsBusy) ? -1 : 0;
+    if (step) {
       e.preventDefault();
       const list = this.sortedAircraft();
       if (!list.length) return;
       const i = list.findIndex((a) => a.callsign === this.selected);
-      const next = list[(i + (e.key === '[' ? -1 : 1) + list.length) % list.length];
-      this.select(next.callsign, true);
+      const next = list[i < 0 ? (step > 0 ? 0 : list.length - 1) : (i + step + list.length) % list.length];
+      this.focusAircraft(next.callsign);
+      return;
+    }
+    // Left / Right choose which runway exit R assigns.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !arrowsBusy && this.selected) {
+      const ac = this.game.byCallsign(this.selected);
+      const choices = ac ? this.exitChoices(ac) : [];
+      const n = choices.length;
+      if (ac && n) {
+        e.preventDefault();
+        const cur = Math.max(0, choices.findIndex((c) => c.name === this.pickedExit(ac)));
+        this.exitPick = (cur + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+        this.dom.popup.dataset.sig = '';
+      }
+      return;
+    }
+    if (e.key === '+' || e.key === '=' || e.key === '-') {
+      const cam = this.renderer!.cam;
+      cam.zoomAt({ x: cam.w / 2, y: cam.h / 2 }, e.key === '-' ? 1 / 1.3 : 1.3);
       return;
     }
     if (/^[0-4]$/.test(e.key)) {
@@ -877,12 +940,14 @@ export class App {
       const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
       if (kind && this.game.available(ac).includes(kind) && roleCan(this.role, kind)) {
         e.preventDefault();
-        this.command(ac.callsign, kind);
+        const exit = kind === 'exitVia' ? this.pickedExit(ac) : undefined;
+        this.command(ac.callsign, kind, exit);
       }
     }
   }
 
   private select(cs: string, popup: boolean): void {
+    if (this.selected !== cs) this.exitPick = -1;
     this.selected = cs;
     this.sound.click();
     if (popup) this.showPopup(cs);
@@ -891,7 +956,7 @@ export class App {
     const ac = this.game?.byCallsign(cs);
     if (ac && this.renderer && !popup) {
       const s = this.renderer.cam.toScreen(ac.pos);
-      if (s.x < 0 || s.y < 0 || s.x > this.renderer.cam.w || s.y > this.renderer.cam.h) this.renderer.cam.center = { ...ac.pos };
+      if (s.x < 0 || s.y < 0 || s.x > this.renderer.cam.w || s.y > this.renderer.cam.h) this.renderer.cam.animateTo(ac.pos, this.renderer.cam.scale);
     }
   }
 
@@ -922,7 +987,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'exitVia' ? this.exitButtons(ac) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
@@ -930,6 +995,31 @@ export class App {
     const y = Math.min(Math.max(8, s.y + 18), this.renderer!.cam.h - this.dom.popup.offsetHeight - 8);
     this.dom.popup.style.left = `${x}px`;
     this.dom.popup.style.top = `${y}px`;
+  }
+
+  /** Which exit R assigns: an index into exitChoices, or -1 for the one closest to the gate. Left / Right move it. */
+  private exitPick = -1;
+
+  /** Usable exits in the order the pilot meets them. */
+  private exitChoices(ac: Aircraft): { name: string; side: 'left' | 'right'; firm: boolean }[] {
+    return this.game!.exitOptions(ac).filter((e) => e.valid && e.reachable);
+  }
+
+  /** The exit R would assign now. */
+  private pickedExit(ac: Aircraft): string | undefined {
+    const choices = this.exitChoices(ac);
+    if (!choices.length) return undefined;
+    if (this.exitPick < 0) return this.game!.suggestedExit(ac) ?? choices[0].name;
+    return choices[Math.min(this.exitPick, choices.length - 1)].name;
+  }
+
+  /** One small button per usable runway exit (FAA 3-10-9 a / ICAO 1.4.20 e). The picked one carries the R key. */
+  private exitButtons(ac: Aircraft): string {
+    const picked = this.pickedExit(ac);
+    const btns = this.exitChoices(ac)
+      .map((e) => `<button class="btn sm cmd cmd-exitVia${e.name === picked ? ' picked' : ''}" data-cs="${ac.callsign}" data-cmd="exitVia" data-arg="${esc(e.name)}" title="${e.side === 'left' ? 'Left' : 'Right'} turn-off${e.firm ? ', needs firm braking (if able)' : ''}">${esc(e.name)}${e.name === picked ? `<kbd>${COMMAND_KEYS.exitVia}</kbd>` : ''}</button>`)
+      .join('');
+    return `<div class="pp-exits" role="group" aria-label="Assign a runway exit"><span>Exit <kbd>←→</kbd></span>${btns}</div>`;
   }
 
   private cmdLabel(ac: Aircraft, k: CommandKind): string {
@@ -961,7 +1051,14 @@ export class App {
         const t = g.suggestions(ac).traffic ?? 'traffic';
         return k === 'follow' ? `Follow ${t}` : k === 'giveWay' ? `Give way to ${t}` : `Behind ${t}`;
       }
+      case 'continueApproach':
+        return g.icao ? 'Continue approach' : 'Continue';
+      case 'exitVia': {
+        const e = g.suggestedExit(ac);
+        return e ? `Exit at ${e}` : 'Assign exit';
+      }
       case 'expedite':
+        if (ac.phase === 'landing') return g.icao ? 'Expedite vacating' : 'Exit without delay';
         if (ac.crossCleared.size) return g.icao ? 'Expedite crossing' : 'Cross without delay';
         return g.icao ? 'Expedite taxi' : 'Taxi without delay';
       default:
@@ -969,15 +1066,16 @@ export class App {
     }
   }
 
-  private command(cs: string, kind: CommandKind): void {
+  private command(cs: string, kind: CommandKind, taxiway?: string): void {
     if (this.replay) return this.replayRefuse();
+    const cmd: Command = taxiway ? { callsign: cs, kind, taxiway } : { callsign: cs, kind };
     if (this.net?.mode === 'guest') {
-      this.net.link.send({ t: 'cmd', cmd: { callsign: cs, kind } });
+      this.net.link.send({ t: 'cmd', cmd });
       this.sound.click();
       this.dom.popup.dataset.sig = '';
       return;
     }
-    const r = this.game!.issue({ callsign: cs, kind }, this.role);
+    const r = this.game!.issue(cmd, this.role);
     this.sound.click();
     this.feedback(r.ok ? `✓ ${r.message}` : r.message, r.ok ? 'ok' : 'bad');
     this.dom.popup.dataset.sig = '';
@@ -1066,7 +1164,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -1115,6 +1213,9 @@ export class App {
       this.net.sentLog = g.log.length;
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
+    this.renderer.cam.step(dtReal);
+    this.updateInbound();
+    this.dom.home.classList.toggle('hidden', !this.awayFromAirport());
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
     this.updateTop();
     this.updateStrips();
@@ -1200,13 +1301,48 @@ export class App {
       .sort((a, b) => order(a) - order(b) || (a.phase === 'final' && b.phase === 'final' ? a.finalDist - b.finalDist : a.id - b.id));
   }
 
+  private inboundSig = '';
+
+  /**
+   * Arrivals on final as a column of callsign buttons on the map's left edge: a dot a few pixels
+   * wide miles out on final is hard to hit, a labelled button is not. Pressing one selects the
+   * aircraft, opens its instructions and brings it into view.
+   */
+  private updateInbound(): void {
+    const g = this.game!;
+    const list = g.aircraft.filter((a) => a.kind === 'arrival' && (a.phase === 'final' || a.phase === 'goaround')).sort((a, b) => (a.phase === 'final' ? a.finalDist : 1e9) - (b.phase === 'final' ? b.finalDist : 1e9));
+    const bottom = this.renderer!.minimapSize();
+    const sig = `${bottom}|${this.selected}|${list.map((a) => `${a.callsign}:${a.phase === 'final' ? (a.finalDist / 1852).toFixed(1) : 'GA'}:${a.landingCleared}:${!!a.emergency}`).join(',')}`;
+    if (sig === this.inboundSig) return;
+    this.inboundSig = sig;
+    const el = this.dom.inbound;
+    el.style.bottom = bottom ? `calc(${bottom + 12}px + var(--s-2))` : '';
+    el.innerHTML = list
+      .slice(0, 8)
+      .map((a) => {
+        const where = a.phase === 'final' ? `${(a.finalDist / 1852).toFixed(1)}` : 'G/A';
+        const cls = ['btn', 'ib', a.landingCleared ? 'clr' : 'wait', a.emergency ? 'emerg' : '', this.selected === a.callsign ? 'sel' : ''].join(' ');
+        const state = a.landingCleared ? 'cleared to land' : 'no landing clearance yet';
+        return `<button type="button" class="${cls}" data-inbound="${a.callsign}" aria-label="${esc(a.spoken)}, ${where} miles, ${state}"><b>${a.callsign}</b><span>${where}</span></button>`;
+      })
+      .join('');
+  }
+
+  /** Select an aircraft with its instructions open, gliding to it if it is off-screen. */
+  private focusAircraft(cs: string): void {
+    const ac = this.game?.byCallsign(cs);
+    if (!ac || !this.renderer) return;
+    if (!this.renderer.cam.inView(ac.pos, 40)) this.renderer.cam.animateTo(ac.pos, this.renderer.cam.scale);
+    this.select(cs, true);
+  }
+
   private updateStrips(): void {
     const g = this.game!;
     const list = this.sortedAircraft();
     const rows = list.map((ac) => {
       // "Negative" stays in the popup and on the N key: on every strip it would just be clutter.
       // Hold short of a taxiway and expedite are offered on every moving aircraft: popup and keys only.
-      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback' && k !== 'holdShortOf' && k !== 'expedite');
+      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback' && k !== 'holdShortOf' && k !== 'expedite' && k !== 'exitVia');
       const taxiWait = g.needsTaxiInstruction(ac);
       const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || taxiWait || (ac.phase === 'lined' && !ac.takeoffCleared));
       const wait = ac.phase === 'holding' || ac.waitingCross || taxiWait || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;

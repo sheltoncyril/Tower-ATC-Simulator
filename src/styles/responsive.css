@@ -28,6 +28,9 @@
   :root { --control-h: 40px; --control-h-sm: 34px; }
   .zoom .btn { width: 44px; height: 44px; }
   .popup .cmd { height: 44px; }
+  .popup .pp-exits .cmd { height: 40px; min-width: 44px; }
+  .home-pill { top: calc(var(--s-2) + 3 * 44px + var(--s-2)); }
+  .inbound .ib { height: 40px; }
   .tx input { font-size: 16px; } /* stops iOS zooming into the field */
 }
 

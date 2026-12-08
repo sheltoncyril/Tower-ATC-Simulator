@@ -563,7 +563,8 @@ export class TaxiRules {
 
   /** Which position owns an expedite: Tower for a runway crossing (3-1-3), Ground otherwise. */
   expediteOwner(ac: Aircraft): 'tower' | 'ground' {
-    return ac.crossCleared.size > 0 ? 'tower' : 'ground';
+    // Expedite vacating after landing is Tower's too: the aircraft is still on the runway.
+    return ac.crossCleared.size > 0 || ac.phase === 'landing' ? 'tower' : 'ground';
   }
 
   private twyWord(): string {

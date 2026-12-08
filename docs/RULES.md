@@ -179,8 +179,8 @@ HTML position, for example "3-9-4 ¶3.a.2".
 
 | Region | Clearance | Not yet |
 | --- | --- | --- |
-| FAA | "RUNWAY (number), CLEARED TO LAND." (+ "TRAFFIC HOLDING IN POSITION" / "TRAFFIC WILL DEPART PRIOR TO YOUR ARRIVAL" where applicable) | "CONTINUE" (3-10-1), "NUMBER (n)", "FOLLOW (traffic)" (3-8-1) |
-| ICAO/UK | "RUNWAY (number) CLEARED TO LAND" (12.3.4.16 a) | "CONTINUE APPROACH" (12.3.4.15 d) |
+| FAA | "RUNWAY (number), CLEARED TO LAND." (+ "TRAFFIC HOLDING IN POSITION" / "TRAFFIC WILL DEPART PRIOR TO YOUR ARRIVAL" where applicable) | "FOLLOW (traffic)" (3-8-1). "CONTINUE" (3-10-1) with "NUMBER (n)" is done. |
+| ICAO/UK | "RUNWAY (number) CLEARED TO LAND" (12.3.4.16 a) | "CONTINUE APPROACH" (12.3.4.15 d / SERA 1.4.15 d) is done. "Expect late landing clearance" is not in Doc 4444 or SERA App 1 (checked 2026-12-08), so it is not used. |
 
 ### (d) Simulator rule
 
@@ -191,6 +191,10 @@ HTML position, for example "3-9-4 ¶3.a.2".
   - FAA: the same, **or**, between sunrise and sunset only (game clock), the preceding lander has
     landed and is ≥ 6,000 ft (1,829 m) past the threshold, or the preceding departure is airborne and
     ≥ 6,000 ft past the threshold (3-10-3, all jets Cat III). Visibility of landmarks is assumed.
+- **A1b (all).** A pilot-initiated go-around for traffic on the runway needs the crew to see it: the
+  blocker must be within the visibility. Otherwise the aircraft lands and the runway incursion ends
+  the shift. Sending the aircraft around in time is the controller's job (Doc 4444 7.10.1; FAA
+  3-10-3, 3-10-5).
 - **A2 (FAA).** A landing clearance may be issued at any time (anticipating, 3-10-6 ¶1). It is an
   **error** only in the LUAW cases of L3. If the runway will not be clear in time, A1 produces the
   go-around penalty.
@@ -210,7 +214,9 @@ arrival may now cross the threshold when the preceding lander is 6,000 ft (1,829
 between sunrise and sunset (`level.sun`, default 06:30–19:30), not at night or under ICAO.
 `clearedOccupied` (−40) now follows A3 (Doc 4444 7.10.2): an anticipated ICAO landing clearance is
 legal; only clearing an arrival before a preceding arrival has crossed the threshold is penalised.
-The FAA LUAW check matches ¶3.a.1. The traffic wording in A4 and "continue approach" are missing.
+The FAA LUAW check matches ¶3.a.1. The traffic wording in A4 is missing. A5 is done: "continue" /
+"continue approach" (`continueApproach`) adds the number and traffic ahead (FAA 3-10-1 NOTE, 3-10-6
+example) and stops the pilot's reminder; without a landing clearance the pilot still goes around.
 
 ---
 
@@ -462,6 +468,15 @@ in split mode (3-1-3). No "report vacated" yet.
 
 ---
 
+## 6b. Take-off clearance before the holding point
+
+- FAA 3-9-10 ¶4: ensure *"all runways along the taxi route that lead to the departure runway are crossed before the takeoff clearance is issued"* (¶5 allows "CROSS RUNWAY (number), RUNWAY (number) CLEARED FOR TAKEOFF" where the layout leaves no room to hold between them). ¶1: turbine aircraft may be considered ready when they reach the runway.
+- ICAO Doc 4444 7.9.3 (as quoted by SKYbrary, "Immediate take-off clearances"): *"a clearance for immediate takeoff may be issued to an aircraft before it enters the runway."* The full 7.9.3 text could not be read here: **UNVERIFIED** beyond that sentence.
+- **Simulator rule T1.** A taxiing departure can be cleared for take-off once no runway crossing is left on its route and it is within 600 m of route from its holding point (game choice for "approaching"; neither document gives a distance). It then goes straight onto the runway. The normal separation checks apply at the roll.
+- **Code: Yes** (`takeoffWhileTaxiing`, tests/takeoff-taxiing.test.ts). The ¶5 combined crossing form is not modelled.
+
+---
+
 ## 7. Intersection departures
 
 ### (a) FAA
@@ -540,8 +555,18 @@ in split mode (3-1-3). No "report vacated" yet.
   (FAA), and the same is used for ICAO. F2: in split Tower/Ground multiplayer, an arrival is handed to
   Ground only after vacating, with "when vacated contact ground" (ICAO) or "contact ground" after
   exit (FAA). Taxi clearance from Tower before that is allowed (FAA 3-10-9).
-- **Code: Partly.** The departure handoff is correct. The arrival "contact ground" step is not voiced
-  and no exit instruction exists.
+- **Exits (FAA 3-10-9 a, ICAO / SERA 1.4.20 c, e).** "TURN LEFT/RIGHT (taxiway)" / "IF ABLE, TURN …";
+  ICAO "TAKE (or TURN) FIRST (or SECOND, or CONVENIENT) LEFT (or RIGHT)" (SERA has no "vacate via
+  (taxiway)" form, so the sim says the ordinal); "EXPEDITE VACATING". Simulator rule E1: an exit is
+  optional; without one the pilot takes the first it can make (AIM 4-3-21). E2: an assigned exit the
+  aircraft cannot slow down for with 1.5 x normal braking gets "unable" (no penalty); one that needs
+  more than normal braking is said with "if able" (FAA). E3: exits can be assigned on final or during
+  the roll to an exit still ahead that the aircraft can slow down for (3-10-9 a says not *normally*
+  just before or after touchdown, so this is a judgement for the player, not penalised); "expedite
+  vacating" during the roll.
+- **Code: Partly.** The departure handoff is correct. Exits and expedite vacating are done
+  (`exitVia`, `expedite` in the landing roll, tests/arrival-instructions.test.ts). The arrival
+  "contact ground" step is not voiced.
 
 ## 12. Wake turbulence departure intervals (only what the game models)
 

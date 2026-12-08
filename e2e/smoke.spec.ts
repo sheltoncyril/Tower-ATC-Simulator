@@ -122,3 +122,29 @@ test('after a shift ends, the replay plays the last moments back and returns to 
   await expect(page.locator('.card.end')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('after panning away, "Back to airport", Home and Esc glide back to the airport', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).click();
+  const pill = page.locator('.home-pill');
+  await expect(pill).toBeHidden();
+  const box = (await page.locator('.map canvas').boundingBox())!;
+  const drag = async () => {
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(box.x + box.width / 2 - i * box.width * 0.4, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+  };
+  await drag();
+  await expect(pill).toBeVisible();
+  await pill.click();
+  await expect(pill).toBeHidden();
+  await drag();
+  await expect(pill).toBeVisible();
+  await page.keyboard.press('Home');
+  await expect(pill).toBeHidden();
+  await drag();
+  await expect(pill).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pill).toBeHidden();
+});

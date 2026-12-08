@@ -70,3 +70,26 @@ test('game screen exposes landmarks, live regions and tab semantics', async ({ b
   await expect(page.locator('[data-speed].on')).toHaveAttribute('aria-pressed', 'true');
   await ctx.close();
 });
+
+test('no mouse: arrow keys pick the aircraft, letter keys instruct, left/right choose the exit', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('4');
+  await expect(page.locator('.strip.arrival')).toHaveCount(1, { timeout: 30_000 });
+  await page.keyboard.press('0');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.popup')).toBeVisible();
+  // Continue approach (A), then pick a different exit and assign it (R).
+  await page.keyboard.press('a');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.log.some((m: any) => m.who === 'atc' && / continue\.$/.test(m.text)))).toBe(true);
+  const before = await page.locator('.pp-exits .picked').textContent();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.pp-exits .picked')).not.toHaveText(before ?? '');
+  const after = await page.locator('.pp-exits .picked').textContent();
+  await page.keyboard.press('r');
+  const exit = (after ?? '').replace(/R$/, '');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.kind === 'arrival')?.assignedExit)).toBe(exit);
+  await page.keyboard.press('l');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.kind === 'arrival')?.landingCleared)).toBe(true);
+});

@@ -32,11 +32,51 @@ export class Camera {
   toWorld(s: Vec): Vec {
     return { x: this.center.x + (s.x - this.w / 2) / this.scale, y: this.center.y - (s.y - this.h / 2) / this.scale };
   }
+  /** Where an animated move is heading, if one is running. */
+  target: { center: Vec; scale: number } | null = null;
+
   fit(center: Vec, radius: number): void {
+    this.target = null;
     this.center = { ...center };
-    this.scale = Math.min(this.w, this.h * 1.5) / (radius * 2);
+    this.scale = this.fitScale(radius);
+  }
+  fitScale(radius: number): number {
+    return Math.min(this.w, this.h * 1.5) / (radius * 2);
+  }
+  /** Glide to a view instead of jumping, so the eye can follow where it went. */
+  animateTo(center: Vec, scale: number): void {
+    this.target = { center: { ...center }, scale };
+  }
+  /** Cancel an animated move (the user took over with a drag or the wheel). */
+  stop(): void {
+    this.target = null;
+  }
+  /** Advance an animated move by `dt` seconds. Returns true while still moving. */
+  step(dt: number): boolean {
+    const t = this.target;
+    if (!t) return false;
+    // Exponential ease: about 95 % of the way in 0.35 s, independent of frame rate.
+    const k = 1 - Math.exp(-dt * 8.5);
+    this.center.x += (t.center.x - this.center.x) * k;
+    this.center.y += (t.center.y - this.center.y) * k;
+    // Zoom in log space so zooming in and out feel the same.
+    this.scale = Math.exp(Math.log(this.scale) + (Math.log(t.scale) - Math.log(this.scale)) * k);
+    const px = Math.hypot(t.center.x - this.center.x, t.center.y - this.center.y) * this.scale;
+    if (px < 0.5 && Math.abs(t.scale / this.scale - 1) < 0.002) {
+      this.center = { ...t.center };
+      this.scale = t.scale;
+      this.target = null;
+      return false;
+    }
+    return true;
+  }
+  /** Is a world point inside the viewport, `inset` px in from the edges? */
+  inView(p: Vec, inset = 0): boolean {
+    const s = this.toScreen(p);
+    return s.x >= inset && s.y >= inset && s.x <= this.w - inset && s.y <= this.h - inset;
   }
   zoomAt(s: Vec, factor: number): void {
+    this.target = null;
     const before = this.toWorld(s);
     this.scale = Math.max(0.02, Math.min(3, this.scale * factor));
     const after = this.toWorld(s);
@@ -665,11 +705,15 @@ export class Canvas2DRenderer implements GameRenderer {
     }
   }
 
+  /** Side of the area overview in px, 0 when hidden (phone-sized maps: it would cover a third of the airport). */
+  minimapSize(): number {
+    return this.cam.w < 520 || this.cam.h < 360 ? 0 : Math.min(180, this.cam.w * 0.22);
+  }
+
   private drawMinimap(game: Game, view: ViewState): void {
-    // On a phone-sized map the area overview would cover a third of the airport.
-    if (this.cam.w < 520 || this.cam.h < 360) return;
+    const size = this.minimapSize();
+    if (!size) return;
     const ctx = this.ctx;
-    const size = Math.min(180, this.cam.w * 0.22);
     const x0 = 12;
     const y0 = this.cam.h - size - 12;
     const range = 13000;
