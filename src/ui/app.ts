@@ -98,6 +98,8 @@ export class App {
 
   showMenu(): void {
     cancelAnimationFrame(this.raf);
+    this.tower3d?.dispose();
+    this.tower3d = null;
     this.game = null;
     window.onkeydown = null;
     const best = loadBest();
@@ -181,6 +183,8 @@ export class App {
   // ---------------------------------------------------------------------------
 
   start(level: LevelDef): void {
+    this.tower3d?.dispose();
+    this.tower3d = null;
     this.game = new Game(level, level.seed + Math.floor(Math.random() * 100000));
     if (level.tutorial) this.game.startTutorial(tutorialSteps());
     this.selected = null;
@@ -207,6 +211,7 @@ export class App {
         <div class="speed" role="group" aria-label="Simulation speed">
           ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}">${s === 0 ? '❚❚' : `${s}x`}</button>`).join('')}
         </div>
+        <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">3D tower view</button>
         <button class="btn ghost" data-act="help" title="Help">?</button>
       </header>
       <div class="main">
@@ -214,7 +219,9 @@ export class App {
           <canvas></canvas>
           <div class="popup hidden"></div>
           <div class="tutorial hidden"></div>
+          <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
+          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in">+</button><button class="btn" data-act="zoomout" title="Zoom out">−</button><button class="btn" data-act="recentre" title="Re-centre on the airport">⌖</button></div>
         </div>
         <aside class="strips"></aside>
       </div>
@@ -248,13 +255,18 @@ export class App {
     q('.metar').innerHTML = `<b>${g.airport.icao}</b> wind ${String(w.windDir).padStart(3, '0')}@${w.windKt}${w.gustKt ? `G${w.gustKt}` : ''}kt · vis ${w.visibilitySm}SM${w.ceilingFt ? ` · ceiling ${w.ceilingFt}ft` : ''} · ${esc(w.label)}${w.wet ? ' · <span class="wet">runway wet</span>' : ''}<br>Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b>`;
     this.renderer = new Canvas2DRenderer(this.dom.canvas);
     this.onResize();
-    // Frame the airport plus the last couple of miles of final.
-    const back = dirFromHeading(g.arrEnd.heading);
-    const r = g.airport.view.radius;
-    this.renderer.cam.fit({ x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, r * 1.1);
+    this.frameAirport();
     window.onresize = () => this.onResize();
     this.bindInput(wrap);
     if (!this.speech.available()) this.dom.mic.style.display = 'none';
+  }
+
+  /** Frame the airport plus the last couple of miles of final. */
+  private frameAirport(): void {
+    const g = this.game!;
+    const back = dirFromHeading(g.arrEnd.heading);
+    const r = g.airport.view.radius;
+    this.renderer!.cam.fit({ x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, r * 1.1);
   }
 
   private onResize(): void {
@@ -263,6 +275,7 @@ export class App {
     const keep = { ...this.renderer.cam.center };
     const oldScale = this.renderer.cam.scale;
     this.renderer.resize(r.width, r.height, window.devicePixelRatio || 1);
+    this.tower3d?.resize();
     this.renderer.cam.center = keep;
     this.renderer.cam.scale = oldScale;
   }
@@ -326,6 +339,13 @@ export class App {
         this.speedIdx = +t.dataset.speed;
       } else if (t.dataset.act === 'menu') {
         this.showMenu();
+      } else if (t.dataset.act === 'zoomin' || t.dataset.act === 'zoomout') {
+        const cam = this.renderer!.cam;
+        cam.zoomAt({ x: cam.w / 2, y: cam.h / 2 }, t.dataset.act === 'zoomin' ? 1.3 : 1 / 1.3);
+      } else if (t.dataset.act === 'recentre') {
+        this.frameAirport();
+      } else if (t.dataset.act === 'tower3d') {
+        void this.toggleTower3D();
       } else if (t.dataset.act === 'help') {
         this.showHelp();
       } else if (t.dataset.act === 'retry') {
@@ -348,6 +368,28 @@ export class App {
     });
     this.dom.mic.onclick = () => this.listen();
     window.onkeydown = (e) => this.onKey(e);
+  }
+
+  private tower3d: { update(g: Game, sel: string | null, c: (a: Aircraft) => string): void; resize(): void; dispose(): void } | null = null;
+
+  private async toggleTower3D(): Promise<void> {
+    const box = this.root.querySelector('.tower3d') as HTMLElement;
+    const btn = this.root.querySelector('[data-act=tower3d]') as HTMLElement;
+    if (this.tower3d) {
+      this.tower3d.dispose();
+      this.tower3d = null;
+      box.classList.add('hidden');
+      btn.classList.remove('on');
+      return;
+    }
+    const { Tower3DView } = await import('./tower3d');
+    if (!Tower3DView.supported()) {
+      this.feedback('3D view needs WebGL, which this browser does not support.', 'bad');
+      return;
+    }
+    box.classList.remove('hidden');
+    btn.classList.add('on');
+    this.tower3d = new Tower3DView(box);
   }
 
   private listen(): void {
@@ -381,6 +423,10 @@ export class App {
     if (e.key === 'Enter') {
       e.preventDefault();
       this.dom.input.focus();
+      return;
+    }
+    if (e.key === '?') {
+      this.showHelp();
       return;
     }
     if (e.key === ' ') {
@@ -564,6 +610,7 @@ export class App {
     this.updateLog();
     this.updateTutorial();
     if (!this.dom.popup.classList.contains('hidden')) this.updatePopup();
+    this.tower3d?.update(g, this.selected, (a) => this.renderer!.colorFor(a));
     if ((g.over || g.won) && !this.endShown) this.showEnd();
     this.raf = requestAnimationFrame((t) => this.frame(t));
   }
