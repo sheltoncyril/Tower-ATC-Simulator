@@ -130,6 +130,8 @@ export interface Aircraft {
   assignedExit?: string | null;
   /** "Expedite vacating" / "exit without delay" (ICAO 1.4.20 c, FAA 3-7-2 ¶10). */
   expediteVacate?: boolean;
+  /** Intersection departure: where it enters the runway and the take-off run available from there. */
+  entry?: { name: string; hold: string; runwayNode: string; tora: number } | null;
   flags: Set<string>;
 }
 
@@ -217,6 +219,8 @@ export interface Command {
   sequence?: 'follow' | 'giveWay' | 'behind';
   /** "If able, turn left B3" (FAA 3-10-9 a): the pilot may decline. */
   ifAble?: boolean;
+  /** Intersection departure: the taxiway to enter the runway by (FAA 3-9-10 ¶2, ICAO / SERA 1.4.10 m). */
+  intersection?: string;
 }
 
 export interface CommandResult {
@@ -328,6 +332,11 @@ export const PENALTY = {
   intersectingRunway: -80,
   /** Departure roll behind a departure that has not crossed the runway end (ICAO 7.9.2) or is not 6,000 ft ahead (FAA 3-9-6). */
   departureRunwaySep: -60,
+  /**
+   * FAA 7110.65 3-9-4 ¶6 (f): line up and wait at an intersection between sunset and sunrise only under a
+   * facility directive on a departure-only runway. The sim assumes no such directive.
+   */
+  luawIntersectionNight: -60,
   /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
   luawTooLong: -60,
   /** A wrong readback the controller did not catch. */
@@ -784,6 +793,9 @@ export class Game {
       }
       case 'lineUp': {
         this.clearCondition(ac);
+        if (!this.icao && ac.entry && !this.daylight) {
+          this.penalize(ac, 'luawIntersectionNight', `Line up and wait at intersection ${ac.entry.name} at night (7110.65 3-9-4 ¶6: only under a facility directive, departure-only runway)`);
+        }
         const lander = this.lineUpConflict(ac);
         if (lander) {
           this.penalize(
@@ -905,7 +917,7 @@ export class Game {
       case 'taxi':
         if (ac.heldByAtc) return 'Holding position';
         if (ac.waitingCross) return `Holding short of ${this.activeName.get(ac.waitingCross)}`;
-        return this.taxi.status(ac) ?? (ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}`);
+        return this.taxi.status(ac) ?? (ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}${ac.entry ? ` at ${ac.entry.name}` : ''}`);
       case 'holding':
         switch (ac.waitReason) {
           case 'stand':
@@ -1141,7 +1153,7 @@ export class Game {
     let best: { seconds: number; behind: Liftoff | null; required: number } = { seconds: 0, behind: null, required: 0 };
     for (const l of this.liftoffs) {
       if (l.runwayId !== ac.runwayId) continue;
-      const need = departureWakeSeconds(this.region, l.wake, ac.type.wake);
+      const need = departureWakeSeconds(this.region, l.wake, ac.type.wake, !!ac.entry);
       const left = need - (this.t - l.t);
       if (left > best.seconds) best = { seconds: left, behind: l, required: need };
     }
@@ -1900,7 +1912,7 @@ export class Game {
    * (ICAO Doc 4444 7.6.3.1.3.2), or, FAA, any aircraft holding a landing clearance for it (3-9-4 ¶3.a.2).
    */
   lineUpConflict(dep: Aircraft): Aircraft | null {
-    const point = this.airport.nodes.get(dep.runway.thresholdNode)!.pos;
+    const point = this.airport.nodes.get(this.lineUpNode(dep))!.pos;
     for (const o of this.aircraft) {
       if (o === dep || o.runwayId !== dep.runwayId) continue;
       if (!this.icao && o.phase === 'final' && o.landingCleared) return o;
@@ -2016,7 +2028,7 @@ export class Game {
    */
   takeoffWhileTaxiing(ac: Aircraft): true | string {
     if (ac.kind !== 'departure' || ac.phase !== 'taxi' || ac.takeoffCleared) return 'not a departure taxiing to the runway';
-    if (ac.route[ac.route.length - 1] !== ac.runway.holdingPoint) return 'not taxiing to its departure runway';
+    if (ac.route[ac.route.length - 1] !== this.holdFor(ac)) return 'not taxiing to its departure runway';
     const left = routeCrossings(this.airport, ac.route.slice(ac.seg));
     if (left.length) return `runway ${this.activeName.get(left[0])} still to cross first (7110.65 3-9-10 ¶4)`;
     if (this.routeRemaining(ac) > TAKEOFF_APPROACHING) return 'still too far from the runway: clear it for take-off once it is approaching the holding point';
@@ -2123,8 +2135,9 @@ export class Game {
       ac.phase = 'holding';
       ac.waitReason = 'holdingPoint';
       ac.waitTime = 0;
-      ac.hdg = headingOf(sub(this.airport.nodes.get(ac.runway.thresholdNode)!.pos, ac.pos));
-      this.call(ac, this.icao ? `${ac.spoken}, holding point runway ${ac.runway.name}, ready for departure.` : `${ac.spoken}, holding short runway ${ac.runway.name}, ready for departure.`);
+      ac.hdg = headingOf(sub(this.airport.nodes.get(this.lineUpNode(ac))!.pos, ac.pos));
+      const at = ac.entry ? ` ${this.icao ? 'intersection' : 'at'} ${ac.entry.name}` : '';
+      this.call(ac, this.icao ? `${ac.spoken}, holding point runway ${ac.runway.name}${at}, ready for departure.` : `${ac.spoken}, holding short runway ${ac.runway.name}${at}, ready for departure.`);
     }
   }
 
@@ -2143,7 +2156,7 @@ export class Game {
 
     } else if (ac.waitReason === 'runway') {
       // Roll ahead to the next usable exit and vacate.
-      prefix = this.vacatePrefix(ac, ac.kind === 'arrival' ? null : ac.runway.holdingPoint);
+      prefix = this.vacatePrefix(ac, ac.kind === 'arrival' ? null : this.holdFor(ac));
       if (!prefix.length) {
         this.atc(ac, this.phraseFor(ac, 'taxi'));
         this.pilot(ac, `${ac.spoken}, unable to vacate, no exit available.`, 'warn');
@@ -2157,7 +2170,17 @@ export class Game {
       if (!ac.stand) ac.stand = this.freeStandFor(ac);
       dest = ac.stand!;
     } else {
-      dest = ac.runway.holdingPoint;
+      // Full length unless an intersection is named (FAA 3-9-10 ¶2; ICAO / SERA 1.4.10 m).
+      if (cmd.intersection !== undefined && ac.waitReason === 'stand') {
+        const e = this.resolveEntry(ac, cmd.intersection);
+        if ('error' in e) {
+          this.atc(ac, this.phraseFor(ac, 'taxi'));
+          this.pilot(ac, `${ac.spoken}, ${e.pilot}.`, 'warn');
+          return { error: `${ac.callsign}: ${e.error}` };
+        }
+        ac.entry = e.entry;
+      }
+      dest = this.holdFor(ac);
     }
     const route = findTaxiRoute(ap, start, dest, avoid, this.closedTaxiways);
     if (!route) {
@@ -2196,11 +2219,13 @@ export class Game {
     const clearance = this.icao
       ? ac.kind === 'arrival'
         ? `taxi to ${where}${via ? ` via ${via}` : ''}${twyText}${hs}`
-        : `taxi to holding point runway ${ac.runway.name}${via ? ` via ${via}` : ''}${twyText}${hs}, QNH ${this.qnh}`
+        : `taxi to holding point runway ${ac.runway.name}${ac.entry ? ` intersection ${ac.entry.name}` : ''}${via ? ` via ${via}` : ''}${twyText}${hs}, QNH ${this.qnh}`
       : ac.kind === 'arrival'
         ? `taxi to ${where}${via ? ` via ${via}` : ''}${twyText}${hs}`
-        : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${twyText}${hs}`;
-    const atcPhrase = `${ac.spoken}, ${clearance}.`;
+        : `runway ${ac.runway.name}${ac.entry ? ` at ${ac.entry.name}` : ''}, taxi${via ? ` via ${via}` : ''}${twyText}${hs}`;
+    // ICAO / SERA 1.4.10 p: "TORA RUNWAY (number), FROM INTERSECTION (name), (distance) METRES" when ATC offers one.
+    const tora = this.icao && ac.kind === 'departure' && ac.entry ? ` TORA runway ${ac.runway.name}, from intersection ${ac.entry.name}, ${Math.floor(ac.entry.tora / 10) * 10} metres.` : '';
+    const atcPhrase = `${ac.spoken}, ${clearance}.${tora}`;
     this.atc(ac, atcPhrase);
     // The classic hearback trap: the pilot reads back the route but drops the hold short.
     let rb = clearance;
@@ -2279,6 +2304,7 @@ export class Game {
         sequence: a.sequence ? { ...a.sequence } : a.sequence,
         expedite: a.expedite ? { ...a.expedite } : a.expedite,
         lineUpBehind: a.lineUpBehind ? { ...a.lineUpBehind } : a.lineUpBehind,
+        entry: a.entry ? { ...a.entry } : a.entry,
         readbackError: a.readbackError ? { ...a.readbackError } : a.readbackError,
       })),
       wx: { state: { ...this.wx.state }, reported: { ...this.wx.reported }, atisIndex: this.wx.atisIndex, cells: this.wx.cells.map((c) => ({ ...c })) },
@@ -2400,7 +2426,7 @@ export class Game {
     ac.phase = 'lineup';
     ac.waitReason = undefined;
     ac.takeoffCleared = takeoff;
-    ac.route = [ac.runway.holdingPoint, ac.runway.thresholdNode];
+    ac.route = [this.holdFor(ac), this.lineUpNode(ac)];
     ac.seg = 0;
   }
 
@@ -2435,9 +2461,11 @@ export class Game {
     }
     const r = runwayById(this.airport, ac.runwayId);
     const order = r.ends[0] === ac.runway ? [...r.nodes] : [...r.nodes].reverse();
-    ac.route = order;
+    // From the intersection, the roll starts there (the runway behind it is not used).
+    const from = Math.max(0, order.indexOf(this.lineUpNode(ac)));
+    ac.route = order.slice(from);
     ac.seg = 0;
-    ac.pos = { ...this.airport.nodes.get(order[0])!.pos };
+    ac.pos = { ...this.airport.nodes.get(ac.route[0])!.pos };
     ac.hdg = ac.runway.heading;
     ac.phase = 'takeoff';
     this.checkIntersecting(ac, 'roll');
@@ -2705,13 +2733,16 @@ export class Game {
         return `${cs}, cross runway ${runwayOverride ?? (r ? this.activeName.get(r) : '')}.`;
       }
       case 'lineUp':
+        // FAA 3-9-4 "RUNWAY (number) AT (taxiway), LINE UP AND WAIT"; ICAO / SERA 1.4.10 q "... INTERSECTION (name)".
+        if (ac.entry) return this.icao ? `${cs}, line up and wait runway ${rw}, intersection ${ac.entry.name}.` : `${cs}, runway ${rw} at ${ac.entry.name}, line up and wait.`;
         return `${cs}, runway ${rw}, line up and wait.`;
       case 'lineUpBehind': {
         const o = conditionTraffic(this, ac);
         return o ? conditionalLineUpPhrase(ac, o) : `${cs}, behind the traffic, runway ${rw}, line up and wait behind.`;
       }
       case 'clearTakeoff':
-        return `${cs}, runway ${rw}, ${wind}, cleared for takeoff.`;
+        // FAA 3-9-10 ¶2: "RUNWAY (number) AT (taxiway designator) CLEARED FOR TAKEOFF."
+        return `${cs}, runway ${rw}${ac.entry ? ` at ${ac.entry.name}` : ''}, ${wind}, cleared for takeoff.`;
       case 'cancelTakeoff':
         return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, stop immediately.` : `${cs}, hold position, cancel takeoff clearance.`;
       case 'correctReadback': {
@@ -2736,6 +2767,58 @@ export class Game {
   // -------------------------------------------------------------------------
   // Arrivals: continue approach, runway exits, expedite vacating
   // -------------------------------------------------------------------------
+
+  /** The holding point a departure taxis to: its intersection, or the full-length one. */
+  holdFor(ac: Aircraft): string {
+    return ac.entry?.hold ?? ac.runway.holdingPoint;
+  }
+
+  /** Where a departure lines up: the runway node at its intersection, or the threshold. */
+  lineUpNode(ac: Aircraft): string {
+    return ac.entry?.runwayNode ?? ac.runway.thresholdNode;
+  }
+
+  /** Take-off run the aircraft needs, with a margin (game model: ground roll to rotation x 1.15). */
+  toraNeeded(ac: Aircraft): number {
+    return ((ac.type.vR * ac.type.vR) / (2 * ac.type.accel)) * 1.15;
+  }
+
+  /**
+   * Intersections a departure could enter its runway by, in order from the threshold, with the take-off
+   * run available from each (FAA 3-7-1 ¶4 measures to the runway end; ICAO TORA). `ok`: enough for this
+   * aircraft and reachable from its stand.
+   */
+  entryOptions(ac: Aircraft): { name: string; hold: string; runwayNode: string; tora: number; ok: boolean }[] {
+    if (ac.kind !== 'departure') return [];
+    const r = runwayById(this.airport, ac.runwayId);
+    const idx = r.ends[0] === ac.runway ? 0 : 1;
+    const need = this.toraNeeded(ac);
+    const seen = new Set<string>();
+    const res: ReturnType<Game['entryOptions']> = [];
+    for (const e of this.allExits(r.id, idx)) {
+      if (e.hold === ac.runway.holdingPoint || e.runwayNode === ac.runway.thresholdNode) continue;
+      const name = this.edgeName(e.runwayNode, e.hold);
+      if (name === 'the hold line' || seen.has(name)) continue;
+      seen.add(name);
+      const tora = r.length - this.alongFrom(ac.runway, this.airport.nodes.get(e.runwayNode)!.pos);
+      if (tora < 600) continue; // the far end: nobody departs from there
+      const from = ac.stand ?? ac.route[ac.route.length - 1];
+      const ok = tora >= need && !!from && !!findTaxiRoute(this.airport, from, e.hold, undefined, this.closedTaxiways);
+      res.push({ name, hold: e.hold, runwayNode: e.runwayNode, tora, ok });
+    }
+    return res;
+  }
+
+  private resolveEntry(ac: Aircraft, name: string): { entry: Aircraft['entry'] } | { error: string; pilot: string } {
+    const n = name.toUpperCase();
+    if (!n || n === 'FULL') return { entry: null };
+    const o = this.entryOptions(ac).find((e) => e.name.toUpperCase() === n);
+    if (!o) return { error: `${n} is not an intersection for runway ${ac.runway.name}.`, pilot: `unable intersection ${n}, say again` };
+    if (o.tora < this.toraNeeded(ac))
+      return { error: `${Math.round(o.tora * 3.28084)} ft (${Math.round(o.tora)} m) from ${n} is too short for a ${ac.type.icao}: full length needed.`, pilot: `unable ${n}, we need full length` };
+    if (!o.ok) return { error: `no taxi route to ${n}.`, pilot: `unable ${n}, no route` };
+    return { entry: { name: o.name, hold: o.hold, runwayNode: o.runwayNode, tora: o.tora } };
+  }
 
   /**
    * The runway exits ahead of the touchdown point for an arrival, in the order the pilot meets them.

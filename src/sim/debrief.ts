@@ -17,6 +17,10 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Crossing runway not yet clear',
     tip: 'US crossing runways (7110.65 3-9-8, 3-10-4): a departure may not start its roll, and an arrival may not cross the threshold, until traffic on the crossing runway has passed the intersection, is airborne and turning away, is clear of its runway, or has finished its landing roll and will turn off before the intersection.',
   },
+  luawIntersectionNight: {
+    title: 'Line up and wait at an intersection at night',
+    tip: 'US (7110.65 3-9-4 ¶6): between sunset and sunrise an aircraft may line up and wait at an intersection only where a facility directive allows it on a departure-only runway. Hold it short and clear it for takeoff when the runway is free, or use the full length.',
+  },
   departureRunwaySep: {
     title: 'Departures released too close together',
     tip: 'The next departure may not start its roll until the previous one has crossed the runway end (ICAO Doc 4444 7.9.2), or in the US is airborne and 6,000 ft ahead (7110.65 3-9-6).',

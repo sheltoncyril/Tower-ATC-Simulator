@@ -93,3 +93,20 @@ test('no mouse: arrow keys pick the aircraft, letter keys instruct, left/right c
   await page.keyboard.press('l');
   await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.kind === 'arrival')?.landingCleared)).toBe(true);
 });
+
+test('no mouse: a departure taxis from an intersection with Left/Right then T', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('4');
+  await expect(page.locator('.strip.departure')).not.toHaveCount(0, { timeout: 60_000 });
+  await page.keyboard.press('0');
+  // Step until the popup offers the intersection row.
+  for (let i = 0; i < 8 && !(await page.locator('.pp-entry').isVisible()); i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.pp-entry')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.pp-entry .picked')).not.toHaveText(/Full length/);
+  const name = ((await page.locator('.pp-entry .picked').textContent()) ?? '').replace(/T$/, '');
+  await page.keyboard.press('t');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.entry)?.entry?.name)).toBe(name);
+});
