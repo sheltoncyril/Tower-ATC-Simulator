@@ -207,7 +207,7 @@ export class App {
   // ---------------------------------------------------------------------------
 
   private stopAudio(): void {
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    this.sound.hush();
     this.speech.stop();
   }
 
@@ -1514,9 +1514,10 @@ export class App {
       if (m.who === 'pilot' && !this.root.querySelector('.game.tab-radio')) this.unread++;
       if (quiet) continue;
       if (m.who === 'pilot') {
-        if (m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text)) this.sound.emergency();
+        const urgent = m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text);
+        if (urgent) this.sound.emergency();
         else this.sound.call();
-        this.sound.say(m.text);
+        this.sound.say(m.text, urgent);
       }
       if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
     }
