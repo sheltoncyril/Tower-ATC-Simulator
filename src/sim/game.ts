@@ -78,7 +78,9 @@ export interface Aircraft {
   rejectAt: number | null; // takeoff roll speed at which a rejected takeoff happens
   engineFailAt: number | null; // altitude (m) at which a departure loses an engine
   // Bookkeeping
-  waitTime: number;
+  waitTime: number; // current wait, for display
+  totalWait: number; // all waiting over the flight, for scoring
+  medicalPenalty?: number;
   spawnedAt: number;
   goArounds: number;
   requested: boolean; // has made its current request call
@@ -254,6 +256,7 @@ export class Game {
     this.activeName.set(d.runway.id, d.end.name);
     this.activeName.set(a.runway.id, a.end.name);
     this.computeExits();
+    if (!this.validExits.get(`${a.runway.id}|${a.end.name}`)?.length) throw new Error(`${this.airport.icao}: runway ${a.end.name} has no exit that leads to a gate`);
     this.nextArrival = level.tutorial ? Infinity : 5;
     this.nextDeparture = level.tutorial ? Infinity : 15;
     this.pendingEmergencies = [...(level.emergencies ?? [])].sort((p, q) => p.at - q.at);
@@ -337,7 +340,7 @@ export class Game {
     // Runway named by the controller must match the situation.
     const expected = this.relevantRunway(ac, cmd.kind);
     if (cmd.runway && expected && cmd.runway.toUpperCase() !== expected) {
-      this.atc(ac, this.phraseFor(ac, cmd.kind).replace(expected, cmd.runway.toUpperCase()));
+      this.atc(ac, this.phraseFor(ac, cmd.kind, cmd.runway.toUpperCase()));
       this.pilot(ac, `Say again the runway? We are ${ac.kind === 'arrival' ? 'landing' : 'departing'} runway ${expected}.`, 'warn');
       return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
     }
@@ -357,9 +360,12 @@ export class Game {
         else this.penalize(ac, PENALTY.unnecessaryGoAround, 'Unnecessary go-around');
         break;
       }
-      case 'taxi':
-        phrase = this.commandTaxi(ac) ?? phrase;
+      case 'taxi': {
+        const p = this.commandTaxi(ac);
+        if (!p) return { ok: false, message: `${ac.callsign} could not find a taxi route.` };
+        phrase = p;
         break;
+      }
       case 'holdPosition':
         ac.heldByAtc = true;
         this.pilot(ac, `Holding position, ${ac.spoken}.`);
@@ -497,6 +503,7 @@ export class Game {
       rejectAt: null,
       engineFailAt: null,
       waitTime: 0,
+      totalWait: 0,
       spawnedAt: this.t,
       goArounds: 0,
       requested: false,
@@ -524,7 +531,7 @@ export class Game {
     ac.waitTime = 0;
     if (opts.emergency !== undefined && opts.emergency !== null) {
       ac.emergency = opts.emergency;
-      if (opts.emergency === 'fuel') ac.fuelLeft = d / ac.speed + 75;
+      if (opts.emergency === 'fuel' && ac.fuelLeft === Infinity) ac.fuelLeft = d / ac.speed + 75;
     }
     this.aircraft.push(ac);
     const nm = Math.round(d / 1852);
@@ -537,7 +544,10 @@ export class Game {
     } else {
       this.pilot(ac, `${this.airport.name} tower, ${ac.spoken}, ${nm} mile final runway ${ac.runway.name}.`);
     }
-    if (ac.emergency) this.stats.emergencies++;
+    if (ac.emergency && !ac.flags.has('emergencyCounted')) {
+      ac.flags.add('emergencyCounted');
+      this.stats.emergencies++;
+    }
     return ac;
   }
 
@@ -573,7 +583,8 @@ export class Game {
     for (const o of this.aircraft) {
       if (o.phase !== 'final' || o.runway !== this.arrEnd) continue;
       const gap = d - o.finalDist;
-      const need = o.type.wake === 'H' ? HEAVY_SPACING : heavy ? ARRIVAL_SPACING : ARRIVAL_SPACING;
+      // Behind a heavy needs wake spacing; a heavy placed ahead of others likewise.
+      const need = (gap > 0 ? o.type.wake === 'H' : heavy) ? HEAVY_SPACING : ARRIVAL_SPACING;
       if (Math.abs(gap) < need) return false;
     }
     return true;
@@ -618,22 +629,17 @@ export class Game {
   }
 
   private releaseInbound(): void {
-    if (!this.inbound.length) return;
-    const next = this.inbound[0];
-    if (next.at > this.t) return;
-    const heavy = next.ac ? next.ac.type.wake === 'H' : this.rng.chance(this.level.heavyChance);
+    // First due entry, priority (emergency) entries first.
+    const due = this.inbound.filter((e) => e.at <= this.t);
+    if (!due.length) return;
+    const next = due.find((e) => e.priority) ?? due[0];
+    if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
+    const heavy = next.ac.type.wake === 'H';
     // Emergencies get a shorter final when approach can squeeze them in.
     const dist = next.priority ? 8000 : FINAL_SPAWN_DIST;
     if (!this.finalHasRoom(dist, heavy)) return;
-    this.inbound.shift();
-    let ac: Aircraft;
-    if (next.ac) {
-      ac = next.ac;
-      this.spawnArrival({ dist, ac, force: true, emergency: next.emergency ?? ac.emergency });
-    } else {
-      ac = this.baseAircraft('arrival', heavy);
-      this.spawnArrival({ dist, ac, force: true });
-    }
+    this.inbound.splice(this.inbound.indexOf(next), 1);
+    this.spawnArrival({ dist, ac: next.ac, force: true, emergency: next.emergency ?? next.ac.emergency });
   }
 
   // -------------------------------------------------------------------------
@@ -643,9 +649,17 @@ export class Game {
   private updateAircraft(ac: Aircraft, dt: number): void {
     const groundWait =
       (ac.phase === 'holding' || ac.phase === 'lined' || (ac.phase === 'taxi' && ac.speed < 0.5)) && ac.phase !== ('parked' as Phase);
-    if (groundWait) ac.waitTime += dt;
+    if (groundWait) {
+      ac.waitTime += dt;
+      ac.totalWait += dt;
+    }
     if (ac.emergency === 'medical' && groundWait && ac.waitTime > 20) {
       this.score += PENALTY.emergencyDelayPerSec * dt;
+      ac.medicalPenalty = (ac.medicalPenalty ?? 0) + PENALTY.emergencyDelayPerSec * dt;
+      if (ac.medicalPenalty <= -25) {
+        this.scoreEvents.push({ t: this.t, points: Math.round(ac.medicalPenalty), reason: 'Medical emergency kept waiting', callsign: ac.callsign, pos: { ...ac.pos } });
+        ac.medicalPenalty = 0;
+      }
     }
     if (ac.fuelLeft !== Infinity && ac.alt > 0) {
       ac.fuelLeft -= dt;
@@ -829,6 +843,10 @@ export class Game {
       ac.runwayId = this.arrRunway.id;
       ac.emergency = 'engine';
       ac.takeoffCleared = false;
+      ac.stand = null;
+      ac.route = [];
+      ac.seg = 0;
+      ac.crossCleared.clear();
       this.inbound.unshift({ at: this.t + 60, priority: true, ac, emergency: 'engine' });
       return;
     }
@@ -1023,6 +1041,7 @@ export class Game {
   }
 
   private onTaxiComplete(ac: Aircraft): void {
+    this.airport.nodes.delete(`__here${ac.id}`);
     ac.speed = 0;
     ac.waitingCross = null;
     if (ac.kind === 'arrival') {
@@ -1275,8 +1294,8 @@ export class Game {
     this.completed++;
     if (ac.kind === 'arrival') this.stats.arrivals++;
     else this.stats.departures++;
-    this.stats.totalDelay += ac.waitTime;
-    const delayPen = Math.min(80, Math.max(0, (ac.waitTime - DELAY_GRACE) / 3));
+    this.stats.totalDelay += ac.totalWait;
+    const delayPen = Math.min(80, Math.max(0, (ac.totalWait - DELAY_GRACE) / 3));
     const pts = Math.round(REWARD.flight - delayPen);
     this.reward(ac, pts, delayPen > 0 ? `Flight complete (delay -${Math.round(delayPen)})` : 'Flight complete');
     if (ac.emergency) this.reward(ac, REWARD.emergency, 'Emergency handled safely');
@@ -1337,29 +1356,30 @@ export class Game {
   }
 
   /** Controller phraseology (FAA style) for a command. */
-  phraseFor(ac: Aircraft, kind: CommandKind): string {
+  phraseFor(ac: Aircraft, kind: CommandKind, runwayOverride?: string): string {
     const cs = ac.spoken;
+    const rw = runwayOverride ?? ac.runway.name;
     const w = this.level.weather;
     const wind = `wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gust ${w.gustKt}` : ''}`;
     switch (kind) {
       case 'clearLand':
-        return `${cs}, runway ${ac.runway.name}, ${wind}, cleared to land.`;
+        return `${cs}, runway ${rw}, ${wind}, cleared to land.`;
       case 'goAround':
         return `${cs}, go around, fly runway heading, climb and maintain 2000.`;
       case 'taxi':
-        return ac.kind === 'arrival' ? `${cs}, taxi to the gate.` : `${cs}, runway ${ac.runway.name}, taxi via the published route.`;
+        return ac.kind === 'arrival' ? `${cs}, taxi to the gate.` : `${cs}, runway ${rw}, taxi via the published route.`;
       case 'holdPosition':
         return `${cs}, hold position.`;
       case 'continueTaxi':
         return `${cs}, continue taxi.`;
       case 'cross': {
         const r = this.nextCrossing(ac);
-        return `${cs}, cross runway ${r ? this.activeName.get(r) : ''}.`;
+        return `${cs}, cross runway ${runwayOverride ?? (r ? this.activeName.get(r) : '')}.`;
       }
       case 'lineUp':
-        return `${cs}, runway ${ac.runway.name}, line up and wait.`;
+        return `${cs}, runway ${rw}, line up and wait.`;
       case 'clearTakeoff':
-        return `${cs}, runway ${ac.runway.name}, ${wind}, cleared for takeoff.`;
+        return `${cs}, runway ${rw}, ${wind}, cleared for takeoff.`;
       case 'cancelTakeoff':
         return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, stop immediately.` : `${cs}, hold position, cancel takeoff clearance.`;
     }
