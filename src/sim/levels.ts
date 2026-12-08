@@ -38,6 +38,8 @@ export interface LevelDef {
   /** Chance per gusty approach of a pilot-initiated go-around (not penalised). */
   windshearChance?: number;
   tutorial?: boolean;
+  /** Chance a pilot reads an instruction back wrongly (default by difficulty). */
+  readbackErrorChance?: number;
   /** Star thresholds as a fraction of the maximum score. */
   seed: number;
 }

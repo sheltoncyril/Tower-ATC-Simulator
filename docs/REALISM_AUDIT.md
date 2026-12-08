@@ -26,6 +26,7 @@ a known gap with a plan, **Simplified** deliberately differs for gameplay.
 | FAA taxi to runway | "RUNWAY (number), TAXI VIA (route)"; do not use "cleared" for taxi (3-7-1, 3-7-2) | `runway 27, taxi via B, B3` | OK |
 | FAA crossing | a crossing clearance for each runway, one at a time; "CROSS (runway) AT (taxiway), HOLD SHORT OF (runway)" | crossing needs its own clearance per runway | OK |
 | Hold short readback | ATC must get a readback; "ROGER"/"WILCO" insufficient | pilots read back hold short | OK |
+| Hearback (catching wrong readbacks) | controllers must correct an incorrect readback ("NEGATIVE ..."); a dropped hold short is a classic incursion cause | pilots occasionally drop the hold short or read back the wrong landing runway; "negative" (N) within 20 s corrects it (+30); missed, the pilot crosses without clearance or sets up for the wrong runway (-120) | Done |
 | ICAO taxi | "TAXI TO HOLDING POINT [RUNWAY (number)] ... HOLD SHORT OF RUNWAY" | `taxi to holding point runway 27R via A, B, QNH 1013` | OK |
 | ICAO cancel takeoff | "HOLD POSITION, CANCEL TAKE-OFF I SAY AGAIN CANCEL TAKE-OFF"; "STOP IMMEDIATELY (callsign) STOP IMMEDIATELY" | same | OK |
 | ICAO landing with runway occupied | not cleared until runway is free; "CONTINUE APPROACH" meanwhile | landing clearance can be given at any time | Fixed: small penalty for clearing onto an occupied runway at ICAO airports |

@@ -165,6 +165,7 @@ export class App {
             <li>Loss of separation <b>-250</b></li>
             <li>Wake turbulence: rolling less than 2 min behind a heavy, 3 min behind an A380 (the strip shows a WAKE timer) <b>-100</b></li>
             <li>Line up and wait over 90 s with an arrival close in <b>-60</b></li>
+            <li>Missing a wrong readback (pilots sometimes drop a hold short or read back the wrong runway: press <kbd>N</kbd> or say "negative" within 20 s) <b>-120</b></li>
             <li>Long delays reduce each flight's <b>+100</b></li>
           </ul>
           <h3>Game over</h3>
@@ -890,7 +891,8 @@ export class App {
     const g = this.game!;
     const list = this.sortedAircraft();
     const rows = list.map((ac) => {
-      const cmds = g.available(ac).filter((k) => roleCan(this.role, k));
+      // "Negative" stays in the popup and on the N key: on every strip it would just be clutter.
+      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback');
       const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || (ac.phase === 'lined' && !ac.takeoffCleared));
       const wait = ac.phase === 'holding' || ac.waitingCross || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
       // Wake turbulence stopwatch for departures waiting behind a heavy or super.

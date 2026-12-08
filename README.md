@@ -44,6 +44,13 @@ right, taxiway names are approximations). Not for real-world navigation.
 
 Keys: `Tab` next aircraft, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
 
+## Listen to the readbacks
+
+Like real pilots, the simulated ones occasionally read an instruction back wrongly: they drop the
+"hold short" from a taxi clearance or read back the wrong landing runway. Listen to the radio log.
+Press **N** (or say "negative") within 20 seconds to correct it. A missed hold-short readback means
+the pilot will cross the runway without clearance.
+
 ## Weather
 
 Each shift has live weather. The wind drifts and gusts, fronts and fog come and go on a script, and

@@ -22,6 +22,8 @@ export function botTick(g: Game): void {
   for (const ac of g.aircraft) {
     const cmds = g.available(ac);
     const cs = ac.callsign;
+    // A careful controller listens to every readback.
+    if (ac.readbackError && cmds.includes('correctReadback')) g.issue({ callsign: cs, kind: 'correctReadback' });
     if (cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
     if (cmds.includes('taxi')) g.issue({ callsign: cs, kind: 'taxi' });
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
