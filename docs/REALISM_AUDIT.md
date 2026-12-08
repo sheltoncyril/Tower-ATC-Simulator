@@ -65,7 +65,7 @@ a known gap with a plan, **Simplified** deliberately differs for gameplay.
 | Thunderstorms | pilots will not depart or land through a cell; outflow gusts and windshear near cells | cells on the map and minimap; pilots refuse takeoff with a cell on the departure path and go around for a cell on final (no penalty); higher windshear risk near cells | Done |
 | Wet runway | longer landing roll; dries after rain stops | rain wets the runway, dries ~15 min after; deceleration x0.8 when wet | Done |
 | Low visibility procedures | entered below about 550 m RVR / 200 ft ceiling: larger arrival spacing, protect the ILS sensitive area, slower taxi | LVP below 600 m / 200 ft: 6 NM arrival spacing, penalty for a departure ahead of an arrival inside 2 NM, 60% taxi speed, fog veil on the map and in 3D | Done |
-| Runway selection | most nearly into wind at 5 kt or more; tailwind and crosswind take precedence over capacity (FAA 3-5-1); ICAO: noise-preferential runways not used above 15 kt crosswind or 5 kt tailwind | runway fixed per shift, components displayed | Planned: runway change command when the wind swings |
+| Runway selection | most nearly into wind at 5 kt or more; tailwind and crosswind take precedence over capacity (FAA 3-5-1); ICAO: noise-preferential runways not used above 15 kt crosswind or 5 kt tailwind | Santa Ana shift: a reported tailwind above 5 kt on the landing runway plans a change; approach stops feeding the old runway, its traffic finishes, new departures taxi to the new runway and may not use it until the change completes; ATIS letter advances | Done (one shift, as rare as in reality) |
 
 ## Other features
 

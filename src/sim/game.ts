@@ -40,6 +40,22 @@ export type Phase =
 
 export type WaitReason = 'stand' | 'vacated' | 'holdingPoint' | 'runway';
 
+/**
+ * Runway change after a wind shift. planned: approach stops sending arrivals to the old runway,
+ * departures already taxiing for it still leave from it, departures not yet taxiing are told to
+ * expect the new runway; done (once the old runway's traffic has gone): the new configuration is in use.
+ */
+export interface RunwayChange {
+  state: 'planned' | 'done';
+  since: number;
+  from: { arrival: string; departure: string };
+  to: { arrival: string; departure: string };
+  lastReminder: number;
+}
+
+/** FAA 7110.65 3-5-1: most nearly into a wind of 5 kt or more. A tailwind above this triggers a change. */
+export const RUNWAY_CHANGE_TAILWIND = 5;
+
 export type Emergency = 'medical' | 'fuel' | 'engine' | null;
 
 export interface Aircraft {
@@ -134,6 +150,7 @@ export interface GameSnapshot {
   wx: { state: WeatherState; reported: WeatherState; atisIndex: number; cells: Cell[] };
   liftoffs: Liftoff[];
   inspection: Inspection | null;
+  runways: { arrival: string; departure: string; change: RunwayChange | null };
   logFrom: number;
   log: RadioMsg[];
 }
@@ -391,10 +408,11 @@ export class Game {
   tutorial: TutorialStep[] = [];
   tutorialIndex = 0;
 
-  readonly arrEnd: RunwayEnd;
-  readonly arrRunway: Runway;
-  readonly depEnd: RunwayEnd;
-  readonly depRunway: Runway;
+  arrEnd: RunwayEnd;
+  arrRunway: Runway;
+  depEnd: RunwayEnd;
+  depRunway: Runway;
+  runwayChange: RunwayChange | null = null;
   readonly activeName = new Map<string, string>();
   private nextId = 1;
   private nextArrival: number;
@@ -477,6 +495,7 @@ export class Game {
     if (this.wx.update(dt)) this.onAtisChange();
     this.spawnLogic();
     this.updateDisruptions(dt);
+    this.updateRunwayChange();
     for (const ac of [...this.aircraft]) this.updateAircraft(ac, dt);
     this.aircraft = this.aircraft.filter((a) => !(a.phase === 'parked' && a.doneAt !== null && this.t - a.doneAt > 6));
     this.checkSafety();
@@ -596,6 +615,11 @@ export class Game {
       this.atc(ac, this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind));
       this.pilot(ac, `Unable, ${this.statusText(ac).toLowerCase()}.`, 'warn');
       return { ok: false, message: `${ac.callsign} cannot "${COMMAND_LABELS[cmd.kind]}" now.` };
+    }
+    if ((cmd.kind === 'lineUp' || cmd.kind === 'lineUpBehind' || cmd.kind === 'clearTakeoff') && this.runwayNotYetInUse(ac)) {
+      this.atc(ac, this.phraseFor(ac, cmd.kind));
+      this.pilot(ac, `${ac.spoken}, confirm runway ${ac.runway.name} is in use? We see traffic still using ${this.arrEnd.name}.`, 'warn');
+      return { ok: false, message: `Runway ${ac.runway.name} is not in use yet: the change completes once runway ${this.runwayChange!.from.arrival} traffic has gone.` };
     }
     // Runway named by the controller must match the situation.
     const expected = this.relevantRunway(ac, cmd.kind);
@@ -820,6 +844,7 @@ export class Game {
             return this.icao ? `Holding point ${ac.runway.name}, ready` : `Holding short ${ac.runway.name}, ready`;
           case 'runway':
             return 'Stopped on runway, request taxi';
+
         }
         return 'Holding';
       case 'lineup':
@@ -900,8 +925,9 @@ export class Game {
 
   private baseAircraft(kind: 'arrival' | 'departure', heavy: boolean): Aircraft {
     const { callsign, spoken, type } = this.newCallsign(heavy);
-    const end = kind === 'arrival' ? this.arrEnd : this.depEnd;
-    const rwy = kind === 'arrival' ? this.arrRunway : this.depRunway;
+    let end = kind === 'arrival' ? this.arrEnd : this.depEnd;
+    let rwy = kind === 'arrival' ? this.arrRunway : this.depRunway;
+    if (kind === 'departure' && this.runwayChange?.state === 'planned') ({ end, runway: rwy } = findRunwayEnd(this.airport, this.runwayChange.to.departure));
     return {
       id: this.nextId++,
       callsign,
@@ -951,6 +977,11 @@ export class Game {
     if (!opts.force && !this.finalHasRoom(d, opts.ac?.type.wake ?? (opts.heavy ? 'H' : 'M'))) return null;
     const ac = opts.ac ?? this.baseAircraft('arrival', opts.heavy ?? this.rng.chance(this.level.heavyChance));
     if (!opts.ac) this.spawned++;
+    // Queued before a runway change: approach vectors it to the runway in use now.
+    if (ac.kind === 'arrival' && ac.runway !== this.arrEnd) {
+      ac.runway = this.arrEnd;
+      ac.runwayId = this.arrRunway.id;
+    }
     ac.phase = 'final';
     ac.finalDist = d;
     ac.landingCleared = false;
@@ -1086,7 +1117,8 @@ export class Game {
     const due = this.inbound.filter((e) => e.at <= this.t);
     if (!due.length) return;
     // Approach holds normal arrivals while the landing runway is closed for an inspection.
-    const closed = !!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id);
+    // Approach also stops feeding the old runway once a runway change is planned.
+    const closed = (!!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id)) || this.runwayChange?.state === 'planned';
     const next = due.find((e) => e.priority) ?? (closed ? undefined : due[0]);
     if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
@@ -1096,6 +1128,89 @@ export class Game {
     if (!this.finalHasRoom(dist, next.ac.type.wake, next.priority ? 2800 : 0)) return;
     this.inbound.splice(this.inbound.indexOf(next), 1);
     this.spawnArrival({ dist, ac: next.ac, force: true, emergency: next.emergency ?? next.ac.emergency });
+  }
+
+  // -------------------------------------------------------------------------
+  // Runway change on a wind shift (FAA 7110.65 3-5-1, 3-5-3)
+  // -------------------------------------------------------------------------
+
+  /** Reported tailwind on the landing runway, knots (positive = tailwind), gusts included. */
+  tailwindNow(end: RunwayEnd = this.arrEnd): number {
+    const c = this.wx.components(end.heading, this.wx.reported);
+    return -Math.min(c.head, c.gustHead);
+  }
+
+  private updateRunwayChange(): void {
+    const plan = this.level.runwayChange;
+    if (!plan) return;
+    const rc = this.runwayChange;
+    if (!rc) {
+      if (this.tailwindNow() <= RUNWAY_CHANGE_TAILWIND) return;
+      const to = { arrival: plan.arrivalRunway, departure: plan.departureRunway };
+      if (to.arrival === this.arrEnd.name && to.departure === this.depEnd.name) return;
+      this.runwayChange = { state: 'planned', since: this.t, from: { arrival: this.arrEnd.name, departure: this.depEnd.name }, to, lastReminder: this.t };
+      const w = this.windNow();
+      this.sys(
+        `Supervisor: wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gusting ${w.gustKt}` : ''}, a ${Math.round(this.tailwindNow())} knot tailwind on runway ${this.arrEnd.name}. Runway change to land ${to.arrival}, depart ${to.departure}. Approach has stopped sending arrivals to ${this.arrEnd.name}. Finish its traffic (departures already taxiing still leave from ${this.depEnd.name}); new departures taxi to ${to.departure} and wait there until the change is complete.`,
+        'warn',
+      );
+      // Departures that have not taxied yet are told to expect the new runway.
+      const next = findRunwayEnd(this.airport, to.departure);
+      for (const ac of this.aircraft) {
+        if (ac.kind === 'departure' && ac.phase === 'holding' && ac.waitReason === 'stand') {
+          ac.runway = next.end;
+          ac.runwayId = next.runway.id;
+        }
+      }
+      return;
+    }
+    if (rc.state !== 'planned') return;
+    const busy = this.oldRunwayTraffic();
+    if (busy) {
+      if (this.t - rc.lastReminder > 150) {
+        rc.lastReminder = this.t;
+        this.sys(`Runway change to ${rc.to.arrival} is waiting for ${busy.callsign} (runway ${busy.runway.name}).`, 'warn');
+      }
+      return;
+    }
+    this.applyRunwayConfig(rc.to.arrival, rc.to.departure);
+    rc.state = 'done';
+    rc.since = this.t;
+    this.wx.atisIndex++;
+    this.sys(`Runway change complete: landing ${this.arrEnd.name}, departing ${this.depEnd.name}. Information ${this.wx.atisWord} is current.`, 'good');
+  }
+
+  /** Traffic still using the old configuration: arrivals on final or landing, departures not yet airborne. */
+  private oldRunwayTraffic(): Aircraft | undefined {
+    return this.aircraft.find(
+      (o) =>
+        (o.runway === this.arrEnd && (o.phase === 'final' || o.phase === 'landing')) ||
+        (o.kind === 'departure' && o.runway === this.depEnd && o.phase !== 'climb' && !(o.phase === 'holding' && o.waitReason === 'stand')),
+    );
+  }
+
+  /** During a planned change, a departure for the new runway may not use it yet (opposite-direction traffic). */
+  private runwayNotYetInUse(ac: Aircraft): boolean {
+    const rc = this.runwayChange;
+    return !!rc && rc.state === 'planned' && ac.kind === 'departure' && ac.runway.name === rc.to.departure && ac.runway !== this.depEnd;
+  }
+
+  /** Departure and missed-approach headings for the runway configuration in use. */
+  private headings(): { departure?: number; missed?: number } {
+    const plan = this.level.runwayChange;
+    if (plan && this.runwayChange?.state === 'done') return { departure: plan.departureHeading, missed: plan.missedHeading };
+    return { departure: this.level.departureHeading, missed: this.level.missedHeading };
+  }
+
+  private applyRunwayConfig(arrival: string, departure: string): void {
+    const a = findRunwayEnd(this.airport, arrival);
+    const d = findRunwayEnd(this.airport, departure);
+    this.arrEnd = a.end;
+    this.arrRunway = a.runway;
+    this.depEnd = d.end;
+    this.depRunway = d.runway;
+    this.activeName.set(d.runway.id, d.end.name);
+    this.activeName.set(a.runway.id, a.end.name);
   }
 
   // -------------------------------------------------------------------------
@@ -1261,6 +1376,7 @@ export class Game {
       else if (ac.waitReason === 'vacated') this.pilot(ac, `${ac.spoken}, clear of the runway, still waiting for taxi.`, 'warn');
       else if (ac.waitReason === 'stand') this.pilot(ac, `${ac.spoken}, still waiting for taxi clearance.`, 'warn');
       else if (ac.waitReason === 'runway') this.pilot(ac, `${ac.spoken}, still on the runway, request taxi.`, 'warn');
+
     }
   }
 
@@ -1392,7 +1508,7 @@ export class Game {
     const r = ac.runway;
     const past = runwayCoords(runwayById(this.airport, ac.runwayId), ac.pos);
     const alongFromThr = r === runwayById(this.airport, ac.runwayId).ends[0] ? past.along : runwayById(this.airport, ac.runwayId).length - past.along;
-    if (alongFromThr > runwayById(this.airport, ac.runwayId).length + 1500) ac.targetHdg = this.level.missedHeading ?? r.heading;
+    if (alongFromThr > runwayById(this.airport, ac.runwayId).length + 1500) ac.targetHdg = this.headings().missed ?? r.heading;
     if (dist(ac.pos, this.airport.view.center) > HANDOFF_DIST) {
       // Back to approach control for another try.
       this.aircraft = this.aircraft.filter((a) => a !== ac);
@@ -1403,7 +1519,7 @@ export class Game {
 
   private updateClimb(ac: Aircraft, dt: number): void {
     this.flyFree(ac, dt, 3);
-    if (ac.alt > 180) ac.targetHdg = this.level.departureHeading ?? ac.runway.heading;
+    if (ac.alt > 180) ac.targetHdg = this.headings().departure ?? ac.runway.heading;
     if (ac.engineFailAt !== null && ac.alt >= ac.engineFailAt) {
       ac.engineFailAt = null;
       this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, engine failure, request immediate return to land.`, 'emergency');
@@ -1857,6 +1973,7 @@ export class Game {
       start = ac.stand!;
     } else if (ac.waitReason === 'vacated') {
       avoid = ac.route[ac.route.length - 2];
+
     } else if (ac.waitReason === 'runway') {
       // Roll ahead to the next usable exit and vacate.
       prefix = this.vacatePrefix(ac, ac.kind === 'arrival' ? null : ac.runway.holdingPoint);
@@ -1993,6 +2110,7 @@ export class Game {
       wx: { state: { ...this.wx.state }, reported: { ...this.wx.reported }, atisIndex: this.wx.atisIndex, cells: this.wx.cells.map((c) => ({ ...c })) },
       liftoffs: [...this.liftoffs],
       inspection: this.inspection ? { ...this.inspection, pos: { ...this.inspection.pos }, exempt: [...this.inspection.exempt] } : null,
+      runways: { arrival: this.arrEnd.name, departure: this.depEnd.name, change: this.runwayChange ? { ...this.runwayChange } : null },
       logFrom,
       log: this.log.slice(logFrom),
     };
@@ -2031,6 +2149,8 @@ export class Game {
     this.wx.cells = s.wx.cells;
     this.liftoffs = s.liftoffs;
     this.inspection = s.inspection ? { ...s.inspection, pos: { ...s.inspection.pos } } : null;
+    if (s.runways.arrival !== this.arrEnd.name || s.runways.departure !== this.depEnd.name) this.applyRunwayConfig(s.runways.arrival, s.runways.departure);
+    this.runwayChange = s.runways.change ? { ...s.runways.change } : null;
     this.log.length = Math.min(this.log.length, s.logFrom);
     this.log.push(...s.log);
   }
@@ -2087,7 +2207,7 @@ export class Game {
     const r = runwayById(this.airport, ac.runwayId);
     const far = r.ends[0] === ac.runway ? r.ends[1] : r.ends[0];
     const end = far.threshold;
-    const out = add(end, scale(dirFromHeading(this.level.departureHeading ?? ac.runway.heading), 9000));
+    const out = add(end, scale(dirFromHeading(this.headings().departure ?? ac.runway.heading), 9000));
     return this.wx.cellOnPath(end, out);
   }
 

@@ -1143,7 +1143,7 @@ export class App {
     };
     const s = g.wx.state;
     const insp = g.inspection;
-    const sig = `${g.metar}|${w.windDir}|${w.windKt}|${w.gustKt}|${s.wet}|${g.wx.lvp}|${insp?.runwayId}|${insp?.state}`;
+    const sig = `${g.metar}|${w.windDir}|${w.windKt}|${w.gustKt}|${s.wet}|${g.wx.lvp}|${insp?.runwayId}|${insp?.state}|${g.runwayChange?.state}|${g.arrEnd.name}`;
     if (sig === this.metarSig) return;
     this.metarSig = sig;
     const runways = g.arrEnd === g.depEnd ? comp(g.arrEnd.name, g.arrEnd.heading) : `${comp(g.arrEnd.name, g.arrEnd.heading)} ${comp(g.depEnd.name, g.depEnd.heading)}`;
@@ -1162,6 +1162,8 @@ export class App {
       const name = r ? r.ends.map((e) => e.name).join('/') : insp.runwayId;
       items.push(`<span class="tag ${insp.state === 'active' ? 'em' : 'warn'}" title="${insp.state === 'active' ? 'Ops vehicle on the runway' : 'Waiting for the runway to be free'}">RWY ${esc(name)} ${insp.state === 'active' ? 'CLOSED' : 'INSPECTION DUE'}</span>`);
     }
+    const rc = g.runwayChange;
+    if (rc?.state === 'planned') items.push(`<span class="tag warn" title="Tailwind on ${esc(rc.from.arrival)}: finish its traffic, then the change takes effect">RWY CHANGE TO ${esc(rc.to.arrival)} PENDING</span>`);
     for (const t of g.closedTaxiways) items.push(`<span class="tag warn" title="Closed by NOTAM">TWY ${esc(t)} CLOSED</span>`);
     return items.length ? `<div class="m-row m-notam">${items.join(' ')}</div>` : '';
   }

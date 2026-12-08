@@ -8,6 +8,12 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+- Runway change on a wind shift (FAA 7110.65 3-5-1): new San Diego "Santa Ana wind shift" shift. A
+  tailwind above 5 kt on runway 27 plans the change to runway 9; approach stops feeding 27, its
+  traffic finishes, new departures taxi to 9 and wait until the change completes. Shown as a NOTAM
+  tag, announced by the supervisor, and the ATIS letter changes.
+
 ## [0.1.0] - 2026-12-08
 
 First tagged release.

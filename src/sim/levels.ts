@@ -53,6 +53,12 @@ export interface LevelDef {
   blockedChance?: number;
   /** Taxiways closed by NOTAM for the whole shift (works in progress). */
   closedTaxiways?: string[];
+  /**
+   * The runway configuration to change to when the wind swings to a tailwind of more than 5 kt on
+   * the landing runway (FAA 7110.65 3-5-1: runway most nearly into a wind of 5 kt or more; tailwind
+   * takes precedence over capacity). See RunwayChange in game.ts.
+   */
+  runwayChange?: { arrivalRunway: string; departureRunway: string; departureHeading?: number; missedHeading?: number };
   /** Chance per shift that two similar callsigns share the frequency (default by difficulty). */
   similarCallsignChance?: number;
   /** Star thresholds as a fraction of the maximum score. */
@@ -171,6 +177,33 @@ export const LEVELS: LevelDef[] = [
     ],
     closedTaxiways: ['B4'],
     seed: 202,
+  },
+  {
+    id: 'san-santa-ana',
+    title: 'San Diego: Santa Ana wind shift',
+    airport: 'KSAN',
+    difficulty: 'Medium',
+    blurb:
+      'Hot, dry offshore wind. The sea breeze dies and an easterly Santa Ana sets in: once the tailwind on 27 passes 5 knots, change the airport to runway 9. Finish the traffic on 27 first, then re-taxi the departures.',
+    arrivalRunway: '27',
+    departureRunway: '27',
+    departureHeading: 290,
+    missedHeading: 250,
+    goal: 12,
+    arrivalEvery: [115, 150],
+    departureEvery: [100, 140],
+    heavyChance: 0,
+    airlines: DOMESTIC_WEST,
+    heavyAirlines: [],
+    weather: { windDir: 260, windKt: 6, visibilitySm: 10, wet: false, tempC: 29, dewC: 2, label: 'Hot and dry, light sea breeze' },
+    // Santa Ana: the westerly sea breeze dies and a gusty easterly sets in (east-flow operations).
+    weatherChanges: [
+      { at: 200, over: 120, windDir: 200, windKt: 3, label: 'Sea breeze dying' },
+      { at: 330, over: 150, windDir: 75, windKt: 9, label: 'Santa Ana, easterly' },
+    ],
+    runwayChange: { arrivalRunway: '09', departureRunway: '09', departureHeading: 95, missedHeading: 90 },
+    startHour: 10,
+    seed: 233,
   },
   {
     id: 'lgw-summer',
