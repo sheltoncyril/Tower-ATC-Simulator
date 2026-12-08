@@ -12,6 +12,7 @@ describe('levels are completable by a careful controller', () => {
       expect(g.over, info).toBeNull();
       expect(g.won, info).toBe(true);
       process.stderr.write(`${level.id}: ${info} goArounds=${g.stats.goArounds} sep=${g.stats.separationLosses}\n`);
-    });
+      // A whole shift is simulated (about 3 s locally, over 5 s under CI coverage instrumentation).
+    }, 30_000);
   }
 });
