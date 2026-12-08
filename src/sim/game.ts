@@ -124,6 +124,12 @@ export interface Aircraft {
   expedite?: Expedite | null;
   /** ICAO conditional line-up: line up once this aircraft has passed (Doc 4444 12.2.7, conditional.ts). */
   lineUpBehind?: { id: number; callsign: string } | null;
+  /** Told to continue the approach: no landing clearance yet, the pilot stops asking (FAA 3-10-1, ICAO 12.3.4.15 d). */
+  continuing?: boolean;
+  /** Runway exit the controller assigned (FAA 3-10-9 a, ICAO 1.4.20 e); otherwise the pilot picks one. */
+  assignedExit?: string | null;
+  /** "Expedite vacating" / "exit without delay" (ICAO 1.4.20 c, FAA 3-7-2 ¶10). */
+  expediteVacate?: boolean;
   flags: Set<string>;
 }
 
@@ -192,7 +198,9 @@ export type CommandKind =
   | 'follow'
   | 'giveWay'
   | 'behind'
-  | 'expedite';
+  | 'expedite'
+  | 'continueApproach'
+  | 'exitVia';
 
 export interface Command {
   callsign: string;
@@ -207,6 +215,8 @@ export interface Command {
   expedite?: boolean;
   /** Sequencing inside a taxi clearance ("taxi via B, follow the Delta 737"); `traffic` names who. */
   sequence?: 'follow' | 'giveWay' | 'behind';
+  /** "If able, turn left B3" (FAA 3-10-9 a): the pilot may decline. */
+  ifAble?: boolean;
 }
 
 export interface CommandResult {
@@ -231,6 +241,8 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   giveWay: 'Give way to (traffic) (ICAO)',
   behind: 'Behind (traffic) (FAA)',
   expedite: 'Expedite / without delay',
+  continueApproach: 'Continue approach (landing clearance later)',
+  exitVia: 'Exit the runway at (taxiway)',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -250,6 +262,8 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   giveWay: 'W',
   behind: 'B',
   expedite: 'E',
+  continueApproach: 'A',
+  exitVia: 'R',
 };
 
 // ---------------------------------------------------------------------------
@@ -272,6 +286,8 @@ const TOUCHDOWN = 300; // metres past the threshold
 const TAXI_SPEED = 14;
 const LINEUP_SPEED = 6;
 const EXIT_SPEED = 13;
+/** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
+const MAX_EXIT_BRAKE = 1.5;
 const HANDOFF_DIST = 9500;
 const SEP_H = 1300; // separation minima (tower environment, simplified)
 const SEP_V = 150;
@@ -523,7 +539,12 @@ export class Game {
     switch (ac.phase) {
       case 'final':
         if (!ac.landingCleared) res.push('clearLand');
+        if (!ac.landingCleared && !ac.continuing) res.push('continueApproach');
         res.push('goAround');
+        if (!ac.emergency && this.exitOptions(ac).some((e) => e.valid)) res.push('exitVia');
+        break;
+      case 'landing':
+        if (!ac.expediteVacate && !ac.flags.has('disabledStop')) res.push('expedite');
         break;
       case 'holding':
         if (ac.waitReason === 'holdingPoint') {
@@ -576,6 +597,8 @@ export class Game {
     const ac = this.byCallsign(cmd.callsign);
     if (!ac) return { ok: false, message: `No aircraft ${cmd.callsign} on frequency.` };
     cmd = this.taxi.normalize(ac, cmd);
+    // A bare "continue" to an aircraft on final is FAA 3-10-1 "CONTINUE", not "continue taxiing".
+    if (cmd.kind === 'continueTaxi' && ac.phase === 'final') cmd = { ...cmd, kind: 'continueApproach' };
     const owner = cmd.kind === 'expedite' && role !== 'solo' ? this.taxi.expediteOwner(ac) : null;
     if (!roleCan(role, cmd.kind) || (owner && owner !== role)) {
       const other = role === 'tower' ? 'Ground' : 'Tower';
@@ -637,7 +660,7 @@ export class Game {
       this.pilot(ac, `Say again the runway? We are ${ac.kind === 'arrival' ? 'landing' : 'departing'} runway ${expected}.`, 'warn');
       return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
     }
-    let phrase = this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind);
+    let phrase = this.arrivalPhrase(ac, cmd) ?? this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind);
     // Log the condition the controller actually gave, even if it named the wrong traffic.
     const said = cmd.kind === 'lineUpBehind' && cmd.traffic ? this.byCallsign(cmd.traffic) : undefined;
     if (said) phrase = conditionalLineUpPhrase(ac, said);
@@ -696,12 +719,26 @@ export class Game {
         // ICAO 1.4.8 e: "HOLDING" (ROGER / WILCO is not enough).
         this.pilot(ac, `${this.icao ? 'Holding' : 'Holding position'}, ${ac.spoken}.`);
         break;
+      case 'continueApproach':
+        ac.continuing = true;
+        this.pilot(ac, this.icao ? `Continuing approach, ${ac.spoken}.` : `Continue, ${ac.spoken}.`);
+        break;
+      case 'exitVia': {
+        const err = this.assignExit(ac, cmd);
+        if (err) return { ok: false, message: err };
+        break;
+      }
       case 'continueTaxi':
       case 'holdShortOf':
       case 'follow':
       case 'giveWay':
       case 'behind':
       case 'expedite': {
+        if (ac.phase === 'landing') {
+          ac.expediteVacate = true;
+          this.pilot(ac, this.icao ? `Expediting, ${ac.spoken}.` : `Without delay, ${ac.spoken}.`);
+          break;
+        }
         const err = this.taxi.issue(ac, cmd);
         if (err) return { ok: false, message: err };
         break;
@@ -832,7 +869,9 @@ export class Game {
   statusText(ac: Aircraft): string {
     switch (ac.phase) {
       case 'final':
-        return ac.landingCleared ? `Cleared to land ${ac.runway.name}` : `Final ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM`;
+        return ac.landingCleared
+          ? `Cleared to land ${ac.runway.name}`
+          : `${ac.continuing ? 'Continuing, final' : 'Final'} ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM`;
       case 'goaround':
         return 'Going around';
       case 'landing':
@@ -1401,7 +1440,7 @@ export class Game {
     ac.hdg = ac.runway.heading;
     ac.alt = d > 0 ? d * GLIDE + 15 : Math.max(0, 15 * (1 + d / TOUCHDOWN));
     // Remind controller of missing landing clearance at 2.5 NM.
-    if (!ac.landingCleared && before > 4600 && d <= 4600) this.pilot(ac, `${ac.spoken}, 2 and a half mile final runway ${ac.runway.name}, request landing clearance.`, 'warn');
+    if (!ac.landingCleared && !ac.continuing && before > 4600 && d <= 4600) this.pilot(ac, `${ac.spoken}, 2 and a half mile final runway ${ac.runway.name}, request landing clearance.`, 'warn');
     const limit = this.icao ? CLEARANCE_LIMIT_ICAO : CLEARANCE_LIMIT_FAA;
     if (!ac.landingCleared && before > limit && d <= limit) {
       this.pilot(ac, `${ac.spoken}, no landing clearance, going around.`, 'bad');
@@ -1454,6 +1493,9 @@ export class Game {
     const free = (e: { hold: string }) =>
       !this.aircraft.some((o) => o !== ac && !this.isAirborne(o) && dist(o.pos, this.airport.nodes.get(e.hold)!.pos) < 60);
     let exit = exits.find((e) => along(e.runwayNode) >= TOUCHDOWN + stopDist && free(e));
+    // An exit the controller assigned wins (checked as reachable when it was given).
+    const assigned = ac.assignedExit ? exits.find((e) => this.edgeName(e.runwayNode, e.hold) === ac.assignedExit) : undefined;
+    if (assigned) exit = assigned;
     if (!exit) exit = exits[exits.length - 1];
     const exitIdx = order.indexOf(exit.runwayNode);
     ac.route = [...order.slice(0, exitIdx + 1), exit.hold];
@@ -1485,9 +1527,19 @@ export class Game {
       return;
     }
     const onExitLeg = ac.seg >= ac.route.length - 2;
-    const target = onExitLeg ? TAXI_SPEED : EXIT_SPEED;
+    // Expedite vacating: a faster turn-off and a brisk taxi clear of the hold line.
+    const quick = ac.expediteVacate ? 1.3 : 1;
+    const target = (onExitLeg ? TAXI_SPEED : EXIT_SPEED) * quick;
     const stopLimit = Math.sqrt(2 * 2.0 * Math.max(0, remain));
-    ac.speed = Math.min(Math.max(target, ac.speed - decel * dt), stopLimit, ac.speed);
+    let brake = decel;
+    if (!onExitLeg && ac.assignedExit) {
+      // An early assigned exit needs firmer braking (up to MAX_EXIT_BRAKE x normal) to make the turn.
+      const n = ac.route.length;
+      const leg = dist(this.airport.nodes.get(ac.route[n - 2])!.pos, this.airport.nodes.get(ac.route[n - 1])!.pos);
+      const toTurn = Math.max(1, remain - leg);
+      brake = Math.min(decel * MAX_EXIT_BRAKE, Math.max(decel, (ac.speed * ac.speed - target * target) / (2 * toTurn)));
+    }
+    ac.speed = Math.min(Math.max(target, ac.speed - brake * dt), stopLimit, ac.speed);
     const arrived = this.moveAlongRoute(ac, ac.speed * dt);
     if (arrived) {
       ac.speed = 0;
@@ -1578,6 +1630,8 @@ export class Game {
   private startGoAround(ac: Aircraft, _why: string | null): void {
     ac.phase = 'goaround';
     ac.landingCleared = false;
+    ac.continuing = false;
+    ac.assignedExit = null;
     ac.goArounds++;
     this.stats.goArounds++;
     ac.targetHdg = ac.runway.heading;
@@ -2613,8 +2667,159 @@ export class Game {
       case 'giveWay':
       case 'behind':
       case 'expedite':
-        return this.taxi.phrase(ac, { callsign: ac.callsign, kind }) ?? `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
+        return this.arrivalPhrase(ac, { callsign: ac.callsign, kind }) ?? this.taxi.phrase(ac, { callsign: ac.callsign, kind }) ?? `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
+      case 'continueApproach':
+      case 'exitVia':
+        return this.arrivalPhrase(ac, { callsign: ac.callsign, kind }) ?? `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Arrivals: continue approach, runway exits, expedite vacating
+  // -------------------------------------------------------------------------
+
+  /**
+   * The runway exits ahead of the touchdown point for an arrival, in the order the pilot meets them.
+   * `valid`: it leads to the gates. `reachable`: the pilot can slow down for it with at most
+   * MAX_EXIT_BRAKE x normal braking. `firm`: it needs more than normal braking ("if able").
+   */
+  exitOptions(ac: Aircraft): { name: string; side: 'left' | 'right'; ordinal: number; along: number; valid: boolean; reachable: boolean; firm: boolean }[] {
+    if (ac.kind !== 'arrival') return [];
+    const r = runwayById(this.airport, ac.runwayId);
+    const idx = r.ends[0] === ac.runway ? 0 : 1;
+    const valid = new Set((this.validExits.get(`${r.id}|${ac.runway.name}`) ?? []).map((e) => `${e.runwayNode}|${e.hold}`));
+    const dir = dirFromHeading(ac.runway.heading);
+    const v = ac.phase === 'final' ? ac.speed : ac.type.vApp;
+    const stop = (decel: number) => (v * v - EXIT_SPEED * EXIT_SPEED) / (2 * decel);
+    const decel = this.decelFor(ac);
+    const counts = { left: 0, right: 0 };
+    const seen = new Set<string>();
+    const res: ReturnType<Game['exitOptions']> = [];
+    for (const e of this.allExits(r.id, idx)) {
+      const p = this.airport.nodes.get(e.runwayNode)!.pos;
+      const h = this.airport.nodes.get(e.hold)!.pos;
+      const along = runwayCoords(r, p).along;
+      const a = idx === 0 ? along : r.length - along;
+      if (a < TOUCHDOWN) continue;
+      const name = this.edgeName(e.runwayNode, e.hold);
+      if (name === 'the hold line' || seen.has(name)) continue;
+      seen.add(name);
+      // Cross product of the runway direction and the exit direction: positive = left.
+      const side = dir.x * (h.y - p.y) - dir.y * (h.x - p.x) > 0 ? 'left' : 'right';
+      counts[side]++;
+      res.push({
+        name,
+        side,
+        ordinal: counts[side],
+        along: a,
+        valid: valid.has(`${e.runwayNode}|${e.hold}`),
+        reachable: a >= TOUCHDOWN + stop(decel * MAX_EXIT_BRAKE),
+        firm: a < TOUCHDOWN + stop(decel),
+      });
+    }
+    return res;
+  }
+
+  /** ICAO "take second left": the exit it means, by name. "Convenient": the first one the pilot can make. */
+  exitByOrdinal(callsign: string, n: number | 'convenient', side: 'left' | 'right'): string | null {
+    const ac = this.byCallsign(callsign);
+    if (!ac) return null;
+    const on = this.exitOptions(ac).filter((e) => e.side === side);
+    if (n === 'convenient') return (on.find((e) => e.valid && !e.firm) ?? on.find((e) => e.valid))?.name ?? null;
+    return on.find((e) => e.ordinal === n)?.name ?? null;
+  }
+
+  /** The exit for the popup's buttons and the R key: the usable exit with the shortest taxi to the gate. */
+  suggestedExit(ac: Aircraft): string | null {
+    const opts = this.exitOptions(ac).filter((e) => e.valid && e.reachable);
+    if (!opts.length) return null;
+    const r = runwayById(this.airport, ac.runwayId);
+    const idx = r.ends[0] === ac.runway ? 0 : 1;
+    const exits = this.allExits(r.id, idx);
+    const stand = ac.stand ?? this.airport.stands[0];
+    let best: { name: string; cost: number } | null = null;
+    for (const o of opts) {
+      const e = exits.find((x) => this.edgeName(x.runwayNode, x.hold) === o.name);
+      const route = e ? findTaxiRoute(this.airport, e.hold, stand, e.runwayNode, this.closedTaxiways) : null;
+      if (!route) continue;
+      let len = r.length - o.along;
+      for (let i = 1; i < route.length; i++) len += dist(this.airport.nodes.get(route[i - 1])!.pos, this.airport.nodes.get(route[i])!.pos);
+      // Runway time matters more than taxi time: weigh the remaining roll lightly.
+      const cost = len + o.along * 0.3;
+      if (!best || cost < best.cost) best = { name: o.name, cost };
+    }
+    return best?.name ?? opts[0].name;
+  }
+
+  /** Controller phrase for continue approach, exits and expedite vacating; null for other commands. */
+  private arrivalPhrase(ac: Aircraft, cmd: Command): string | null {
+    const cs = ac.spoken;
+    switch (cmd.kind) {
+      case 'continueApproach': {
+        const traffic = this.approachTraffic(ac);
+        // FAA 3-10-1 a: "CONTINUE", normally with additional information. ICAO 12.3.4.15 d "CONTINUE APPROACH".
+        return this.icao ? `${cs}, continue approach${traffic ? `, ${traffic}` : ''}.` : `${cs}, ${traffic ? `${traffic}, ` : ''}runway ${ac.runway.name}, continue.`;
+      }
+      case 'exitVia': {
+        const name = (cmd.taxiway ?? this.suggestedExit(ac) ?? '').toUpperCase();
+        const o = this.exitOptions(ac).find((e) => e.name.toUpperCase() === name);
+        const side = o?.side ?? 'left';
+        if (this.icao) {
+          // ICAO 1.4.20 e: "TAKE (or TURN) FIRST (or SECOND, or CONVENIENT) LEFT (or RIGHT)"; c: "EXPEDITE VACATING".
+          const nth = ['first', 'second', 'third', 'fourth', 'fifth'][(o?.ordinal ?? 1) - 1] ?? 'next';
+          return `${cs}, take ${nth} ${side}${cmd.expedite ? ', expedite vacating' : ''}.`;
+        }
+        // FAA 3-10-9 a: "TURN LEFT/RIGHT (taxiway)" or "IF ABLE, TURN ..."; 3-7-2 ¶10 "EXIT (runway) AT (taxiway) WITHOUT DELAY".
+        if (cmd.expedite) return `${cs}, exit runway ${ac.runway.name} at ${name} without delay.`;
+        return `${cs}, ${cmd.ifAble || o?.firm ? 'if able, ' : ''}turn ${side} ${name}.`;
+      }
+      case 'expedite':
+        if (ac.phase !== 'landing') return null;
+        return this.icao ? `${cs}, expedite vacating.` : `${cs}, exit the runway without delay.`;
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Traffic information to go with "continue" (FAA 3-10-1 NOTE, 3-10-6 example "number two following
+   * a United Seven-Thirty-Seven two mile final"): the arrival ahead, or what is on the runway.
+   */
+  private approachTraffic(ac: Aircraft): string {
+    const ahead = this.aircraft
+      .filter((o) => o !== ac && o.phase === 'final' && o.runwayId === ac.runwayId && o.finalDist < ac.finalDist)
+      .sort((a, b) => b.finalDist - a.finalDist);
+    if (ahead.length) {
+      const o = ahead[0];
+      const miles = Math.max(1, Math.round(o.finalDist / 1852));
+      const d = this.describeTraffic(o);
+      return this.icao ? `number ${ahead.length + 1}, traffic ${d} ${miles} miles final` : `number ${ahead.length + 1}, following ${d}, ${miles} mile final`;
+    }
+    const dep = this.aircraft.find((o) => o.runwayId === ac.runwayId && (o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'takeoff'));
+    if (dep) return `traffic ${this.describeTraffic(dep)} departing runway ${dep.runway.name}`;
+    const lander = this.aircraft.find((o) => o !== ac && o.runwayId === ac.runwayId && (o.phase === 'landing' || (o.phase === 'holding' && o.waitReason === 'runway')));
+    if (lander) return `traffic ${this.describeTraffic(lander)} landing ahead`;
+    return '';
+  }
+
+  /** "Turn left B3": check the exit, then the pilot reads it back (or says unable). Returns an error text. */
+  private assignExit(ac: Aircraft, cmd: Command): string | null {
+    const name = (cmd.taxiway ?? this.suggestedExit(ac) ?? '').toUpperCase();
+    const o = this.exitOptions(ac).find((e) => e.name.toUpperCase() === name);
+    const unable = (why: string, tip: string) => {
+      this.pilot(ac, `Unable ${name || 'that exit'}, ${why}, ${ac.spoken}.`, 'warn');
+      return `${ac.callsign}: ${tip}`;
+    };
+    if (!name) return unable('no exit', 'no runway exit to assign.');
+    if (this.closedTaxiways.has(name)) return unable('it is closed', `${name} is closed by NOTAM.`);
+    if (!o) return unable('not an exit off our runway', `${name} is not an exit ahead of the touchdown point on runway ${ac.runway.name}.`);
+    if (!o.valid) return unable('no way to the ramp from there', `${name} does not lead to the gates.`);
+    if (!o.reachable) return unable('too close to the threshold to make it', `${name} comes too early for a ${ac.type.icao} to slow down for (FAA 3-10-9: pilots may decline; "if able" lets them).`);
+    ac.assignedExit = o.name;
+    if (cmd.expedite) ac.expediteVacate = true;
+    const what = this.icao ? `${['First', 'Second', 'Third', 'Fourth', 'Fifth'][o.ordinal - 1] ?? 'Next'} ${o.side}` : `${o.side === 'left' ? 'Left' : 'Right'} ${o.name}`;
+    this.pilot(ac, `${what}${cmd.expedite ? (this.icao ? ', expediting' : ', without delay') : ''}, ${ac.spoken}.`);
+    return null;
   }
 
   // -------------------------------------------------------------------------

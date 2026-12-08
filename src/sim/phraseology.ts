@@ -68,6 +68,18 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
     ],
   },
   { kind: 'lineUp', patterns: [/line ?up/, /position and hold/, /lineup/] },
+  // Runway exits (FAA 3-10-9 a "TURN LEFT/RIGHT (taxiway)"; ICAO 1.4.20 c "EXPEDITE VACATING", e "TAKE FIRST LEFT").
+  {
+    kind: 'exitVia',
+    patterns: [
+      /\b(?:vacate|exit)(?: the)?(?: runway)?(?: \d+[lrc]?)? (?:via|at)\b/,
+      /\bturn (?:left|right)\b/,
+      /\b(?:take|turn) (?:the )?(?:first|second|third|fourth|1st|2nd|3rd|4th|next|convenient) (?:left|right)\b/,
+    ],
+  },
+  // FAA 3-10-1 a "CONTINUE"; ICAO 12.3.4.15 d / SERA 1.4.15 d "CONTINUE APPROACH". Bare "continue" to an
+  // aircraft on final is mapped in Game.issue.
+  { kind: 'continueApproach', patterns: [/\bcontinue approach\b/, /\bcontinue,? (?:you are |you're )?number \d\b/, /\bnumber \d\b.*\bcontinue$/] },
   // Taxi sequencing (ICAO 1.4.7 t, x; FAA 3-7-2 FOLLOW / BEHIND). The sim maps give way <-> behind by region.
   { kind: 'giveWay', patterns: [/\bgiv(?:e|ing) way\b/] },
   { kind: 'behind', patterns: [/\bbehind\b/] },
@@ -144,7 +156,42 @@ const PHONETIC: Record<string, string> = {
 export function findHoldShortTaxiway(words: string[], game: Game): string | null {
   const i = words.findIndex((w, k) => w === 'hold' && words[k + 1] === 'short');
   if (i < 0) return null;
-  let j = i + 2;
+  return taxiwayAt(words, i + 2, game);
+}
+
+/**
+ * The runway exit in "vacate via B3", "exit at B3", "turn left B3" / "turn left at bravo three"
+ * (FAA 7110.65 3-10-9 a). Null when none is named.
+ */
+export function findExitTaxiway(words: string[], game: Game): string | null {
+  const i = words.findIndex((w, k) => ((w === 'vacate' || w === 'exit') && ['via', 'at', 'the', 'runway'].includes(words[k + 1] ?? '')) || (w === 'turn' && (words[k + 1] === 'left' || words[k + 1] === 'right')));
+  if (i < 0) return null;
+  let j = i + 1;
+  for (;;) {
+    if (['via', 'at', 'the', 'runway', 'left', 'right', 'onto', 'on'].includes(words[j])) j++;
+    else if (words[j - 1] === 'runway' && /^\d{1,2}[lrc]?$/.test(words[j] ?? '')) j += SIDE_WORDS[words[j + 1] ?? ''] ? 2 : 1;
+    else break;
+  }
+  return taxiwayAt(words, j, game);
+}
+
+const ORDINALS: Record<string, number> = { first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, next: 1 };
+
+/** ICAO 1.4.20 e: "take (or turn) first (or second, or convenient) left (or right)". */
+export function findExitOrdinal(words: string[]): { n: number | 'convenient'; side: 'left' | 'right' } | null {
+  for (let k = 0; k < words.length - 2; k++) {
+    if (words[k] !== 'take' && words[k] !== 'turn') continue;
+    let j = k + 1;
+    if (words[j] === 'the') j++;
+    const n = words[j] === 'convenient' ? 'convenient' : ORDINALS[words[j]];
+    const side = words[j + 1];
+    if (n && (side === 'left' || side === 'right')) return { n, side };
+  }
+  return null;
+}
+
+/** A taxiway name starting at word `j`, skipping filler words. */
+function taxiwayAt(words: string[], j: number, game: Game): string | null {
   while (['of', 'at', 'the', 'taxiway'].includes(words[j])) j++;
   const w = words[j];
   if (!w || w === 'runway' || w === 'rwy') return null;
@@ -188,6 +235,16 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
   for (const intent of INTENTS) {
     if (intent.patterns.some((p) => p.test(phrase))) {
       const command: Command = { callsign, kind: intent.kind, runway: findRunway(words, intent.kind === 'taxi') };
+      if (command.kind === 'exitVia') {
+        const ord = findExitOrdinal(words);
+        const exit = findExitTaxiway(words, game) ?? (ord ? game.exitByOrdinal(callsign, ord.n, ord.side) : null);
+        if (!exit) return { ok: false, error: ord ? `There is no ${ord.n === 1 ? 'first' : ord.n === 'convenient' ? 'convenient' : `number ${ord.n}`} ${ord.side} exit for ${callsign}.` : 'Which exit? e.g. "vacate via B3", "turn left B3" or "take second left".' };
+        command.taxiway = exit;
+        if (/\bif able\b/.test(phrase)) command.ifAble = true;
+        if (/\bexpedite\b|\bwithout delay\b/.test(phrase)) command.expedite = true;
+        if (command.runway === undefined) delete command.runway;
+        return { ok: true, command };
+      }
       const twy = findHoldShortTaxiway(words, game);
       if (twy && (command.kind === 'taxi' || command.kind === 'continueTaxi')) command.taxiway = twy;
       if (twy && command.kind === 'holdPosition') {

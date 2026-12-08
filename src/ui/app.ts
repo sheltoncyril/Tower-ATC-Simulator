@@ -1,7 +1,7 @@
 import { ReplayPlayer, ReplayRecorder } from '../sim/replay';
 import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
-import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type CommandKind, Game, type RadioMsg } from '../sim/game';
+import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type CommandKind, Game, type RadioMsg } from '../sim/game';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
@@ -711,14 +711,14 @@ export class App {
       const t = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null;
       if (!t || e.button !== 0) return;
       e.preventDefault();
-      this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+      this.command(t.dataset.cs!, t.dataset.cmd as CommandKind, t.dataset.arg);
     });
     wrap.addEventListener('click', (e) => {
       const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab]') as HTMLElement | null;
       if (!t) return;
       if (t.dataset.cmd) {
         // Pointer presses already ran on pointerdown; detail 0 means Enter or Space on a focused button.
-        if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+        if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind, t.dataset.arg);
         return;
       }
       if (t.dataset.tab) {
@@ -958,7 +958,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'exitVia' ? this.exitButtons(ac) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
@@ -966,6 +966,17 @@ export class App {
     const y = Math.min(Math.max(8, s.y + 18), this.renderer!.cam.h - this.dom.popup.offsetHeight - 8);
     this.dom.popup.style.left = `${x}px`;
     this.dom.popup.style.top = `${y}px`;
+  }
+
+  /** One small button per usable runway exit (FAA 3-10-9 a / ICAO 1.4.20 e). The suggested one carries the R key. */
+  private exitButtons(ac: Aircraft): string {
+    const g = this.game!;
+    const best = g.suggestedExit(ac);
+    const opts = g.exitOptions(ac).filter((e) => e.valid && e.reachable);
+    const btns = opts
+      .map((e) => `<button class="btn sm cmd cmd-exitVia" data-cs="${ac.callsign}" data-cmd="exitVia" data-arg="${esc(e.name)}" title="${e.side === 'left' ? 'Left' : 'Right'} turn-off${e.firm ? ', needs firm braking (if able)' : ''}">${esc(e.name)}${e.name === best ? `<kbd>${COMMAND_KEYS.exitVia}</kbd>` : ''}</button>`)
+      .join('');
+    return `<div class="pp-exits" role="group" aria-label="Assign a runway exit"><span>Exit</span>${btns}</div>`;
   }
 
   private cmdLabel(ac: Aircraft, k: CommandKind): string {
@@ -997,7 +1008,14 @@ export class App {
         const t = g.suggestions(ac).traffic ?? 'traffic';
         return k === 'follow' ? `Follow ${t}` : k === 'giveWay' ? `Give way to ${t}` : `Behind ${t}`;
       }
+      case 'continueApproach':
+        return g.icao ? 'Continue approach' : 'Continue';
+      case 'exitVia': {
+        const e = g.suggestedExit(ac);
+        return e ? `Exit at ${e}` : 'Assign exit';
+      }
       case 'expedite':
+        if (ac.phase === 'landing') return g.icao ? 'Expedite vacating' : 'Exit without delay';
         if (ac.crossCleared.size) return g.icao ? 'Expedite crossing' : 'Cross without delay';
         return g.icao ? 'Expedite taxi' : 'Taxi without delay';
       default:
@@ -1005,15 +1023,16 @@ export class App {
     }
   }
 
-  private command(cs: string, kind: CommandKind): void {
+  private command(cs: string, kind: CommandKind, taxiway?: string): void {
     if (this.replay) return this.replayRefuse();
+    const cmd: Command = taxiway ? { callsign: cs, kind, taxiway } : { callsign: cs, kind };
     if (this.net?.mode === 'guest') {
-      this.net.link.send({ t: 'cmd', cmd: { callsign: cs, kind } });
+      this.net.link.send({ t: 'cmd', cmd });
       this.sound.click();
       this.dom.popup.dataset.sig = '';
       return;
     }
-    const r = this.game!.issue({ callsign: cs, kind }, this.role);
+    const r = this.game!.issue(cmd, this.role);
     this.sound.click();
     this.feedback(r.ok ? `✓ ${r.message}` : r.message, r.ok ? 'ok' : 'bad');
     this.dom.popup.dataset.sig = '';
@@ -1244,7 +1263,7 @@ export class App {
     const rows = list.map((ac) => {
       // "Negative" stays in the popup and on the N key: on every strip it would just be clutter.
       // Hold short of a taxiway and expedite are offered on every moving aircraft: popup and keys only.
-      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback' && k !== 'holdShortOf' && k !== 'expedite');
+      const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback' && k !== 'holdShortOf' && k !== 'expedite' && k !== 'exitVia');
       const taxiWait = g.needsTaxiInstruction(ac);
       const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || taxiWait || (ac.phase === 'lined' && !ac.takeoffCleared));
       const wait = ac.phase === 'holding' || ac.waitingCross || taxiWait || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;

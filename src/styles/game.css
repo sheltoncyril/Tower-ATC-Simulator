@@ -44,7 +44,7 @@
 .zoom svg { width: 16px; height: 16px; }
 
 /* Shown when the airport has gone out of view: one press glides back (also the Home key). */
-.home-pill { position: absolute; left: 50%; bottom: var(--s-3); transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--s-2); box-shadow: var(--shadow-float); z-index: 2; }
+.home-pill { position: absolute; right: var(--s-2); top: calc(var(--s-2) + 3 * 34px + var(--s-2)); display: inline-flex; align-items: center; gap: var(--s-2); box-shadow: var(--shadow-float); z-index: 2; }
 .home-pill svg { width: 14px; height: 14px; }
 
 .tower3d { position: absolute; right: 54px; top: var(--s-2); width: min(46%, 520px); aspect-ratio: 16 / 9; border: 1px solid var(--rule-strong); border-radius: var(--radius-2); overflow: hidden; box-shadow: var(--shadow-float); background: var(--sky); z-index: 3; }
@@ -60,6 +60,11 @@
 .popup .cmd { justify-content: space-between; height: 32px; border: 0; border-radius: 0; border-left: 3px solid transparent; background: transparent; padding: 0 var(--s-3) 0 calc(var(--s-3) - 3px); font-size: var(--fs-sm); text-align: left; }
 .popup .cmd + .cmd { border-top: 1px solid var(--rule); }
 .popup .cmd:hover { background: var(--surface-3); }
+/* Runway exits: one small button per usable turn-off (FAA 3-10-9 a, ICAO 1.4.20 e). */
+.pp-exits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--rule); }
+.pp-exits > span { font-size: var(--fs-xs); color: var(--text-3); margin-right: var(--s-1); }
+.popup .pp-exits .cmd { height: 26px; padding: 0 var(--s-2); border: 1px solid var(--rule-strong); border-radius: var(--radius-1); font-family: var(--font-data); font-size: var(--fs-xs); gap: var(--s-1); }
+.popup .pp-exits .cmd + .cmd { border-top: 1px solid var(--rule-strong); }
 
 /* Instruction intent, used on popup rows and strip buttons:
    clearances green, runway entry/crossing yellow, aborts red. */
