@@ -210,6 +210,30 @@ export function findIntersection(words: string[], game: Game): string | null {
   return null;
 }
 
+/**
+ * The route in a taxi clearance: the taxiways after "via" ("taxi via alpha, bravo", "via A B4"), up to the
+ * next part of the clearance (hold short, cross, follow, behind ...). Empty when none is named.
+ */
+export function findVia(words: string[], game: Game): string[] {
+  const i = words.indexOf('via');
+  if (i < 0) return [];
+  const stop = new Set(['hold', 'cross', 'crossing', 'follow', 'behind', 'give', 'giving', 'runway', 'to', 'intersection', 'qnh', 'then', 'expedite', 'without', 'contact', 'monitor', 'at']);
+  const out: string[] = [];
+  let j = i + 1;
+  while (j < words.length && !stop.has(words[j])) {
+    if (words[j] === 'and' || words[j] === 'taxiway') {
+      j++;
+      continue;
+    }
+    const t = taxiwayAt(words, j, game);
+    if (!t) break;
+    out.push(t);
+    // Skip the words the name took ("bravo 4" is two).
+    j += /^\d{1,2}$/.test(words[j + 1] ?? '') && t.endsWith(words[j + 1]) ? 2 : 1;
+  }
+  return out;
+}
+
 /** A taxiway name starting at word `j`, skipping filler words. */
 function taxiwayAt(words: string[], j: number, game: Game): string | null {
   while (['of', 'at', 'the', 'taxiway'].includes(words[j])) j++;
@@ -280,6 +304,8 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
       if (command.kind === 'taxi') {
         const ix = findIntersection(words, game);
         if (ix) command.intersection = ix;
+        const via = findVia(seqAt < 0 ? words : words.slice(0, seqAt), game);
+        if (via.length) command.via = via;
       }
       // "Runway 13, taxi via B, follow the Delta 737": one taxi clearance with the sequence in it.
       if ((command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind') && words.slice(0, seqAt).includes('taxi')) {

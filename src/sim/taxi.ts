@@ -547,7 +547,9 @@ export class TaxiRules {
     if (!this.g.icao && cmd.kind === 'giveWay') return { ...cmd, kind: 'behind' };
     if (ac.phase !== 'taxi') return cmd;
     if (this.g.icao && cmd.kind === 'continueTaxi') return { ...cmd, kind: 'taxi' };
-    if (!this.g.icao && cmd.kind === 'taxi') return { ...cmd, kind: 'continueTaxi' };
+    // FAA: a bare "taxi" to an aircraft stopped on its route means "continue taxiing"; one naming an
+    // intersection or a route (or to an aircraft still rolling) is a new clearance (Game.amendTaxi).
+    if (!this.g.icao && cmd.kind === 'taxi' && cmd.intersection === undefined && !cmd.via?.length && (ac.heldByAtc || this.needsInstruction(ac))) return { ...cmd, kind: 'continueTaxi' };
     return cmd;
   }
 

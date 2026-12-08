@@ -152,16 +152,31 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
         }
         break;
       }
-      case 'taxi':
-        if (ac.kind === 'arrival') out.push({ kind: k, phrase: game.icao ? 'taxi to stand' : 'taxi to the gate' });
-        else if (ac.phase === 'holding' && ac.waitReason === 'stand') {
-          out.push({ kind: k, phrase: game.icao ? `taxi to holding point runway ${rw}` : `runway ${rw}, taxi` });
-          for (const e of game.entryOptions(ac).filter((x) => x.ok)) {
-            const len = game.icao ? `${Math.floor(e.tora / 10) * 10} m` : `${Math.floor((e.tora * 3.28084) / 50) * 50} ft`;
-            out.push({ kind: k, phrase: game.icao ? `taxi to holding point runway ${rw} intersection ${e.name}` : `runway ${rw} at ${e.name}, taxi`, hint: `${len} available` });
-          }
-        } else out.push({ kind: k, phrase: game.icao ? `taxi to holding point runway ${rw}` : `runway ${rw}, taxi` });
+      case 'taxi': {
+        // Full length or an intersection, along the shortest route or another one (FAA 3-7-2 ¶1, 3-9-10 ¶2;
+        // ICAO 12.3.4.7, SERA 1.4.10 m). For an aircraft already taxiing these replace its clearance.
+        const head = (entry: string) =>
+          ac.kind === 'arrival'
+            ? game.icao
+              ? 'taxi to stand'
+              : 'taxi to the gate'
+            : game.icao
+              ? `taxi to holding point runway ${rw}${entry ? ` intersection ${entry}` : ''}`
+              : `runway ${rw}${entry ? ` at ${entry}` : ''}, taxi`;
+        const len = (m: number) => (game.icao ? `${Math.floor(m / 10) * 10} m` : `${Math.floor((m * 3.28084) / 50) * 50} ft`);
+        const entries: { name: string; hint?: string }[] = [{ name: '' }];
+        if (ac.kind === 'departure') for (const e of game.taxiEntryOptions(ac)) entries.push({ name: e.name, hint: `${len(e.tora)} available` });
+        // Already taxiing at an ICAO airport, a plain "taxi" resumes: say full length explicitly to change it.
+        if (ac.phase === 'taxi' && ac.entry && game.icao) entries[0] = { name: '', hint: 'full length' };
+        for (const e of entries) {
+          let phrase = head(e.name);
+          if (ac.phase === 'taxi' && ac.entry && !e.name) phrase = game.icao ? `${phrase} full length` : phrase;
+          out.push({ kind: k, phrase, hint: e.hint });
+        }
+        const routes = game.routeOptions(ac, ac.kind === 'departure' ? ac.entry?.name ?? 'FULL' : undefined);
+        for (const r of routes.slice(1)) out.push({ kind: k, phrase: `${head(ac.entry?.name ?? '')} via ${r.via.join(', ')}`, hint: 'other route' });
         break;
+      }
     }
   }
   return out;

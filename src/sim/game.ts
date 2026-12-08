@@ -221,6 +221,8 @@ export interface Command {
   ifAble?: boolean;
   /** Intersection departure: the taxiway to enter the runway by (FAA 3-9-10 ¶2, ICAO / SERA 1.4.10 m). */
   intersection?: string;
+  /** Taxi route: the taxiways to follow, in order ("taxi via A, B": FAA 3-7-2 ¶1, ICAO 12.3.4.7). */
+  via?: string[];
 }
 
 export interface CommandResult {
@@ -292,6 +294,14 @@ const LINEUP_SPEED = 6;
 const EXIT_SPEED = 13;
 /** Distance a landing aircraft stops short of traffic blocking its exit (centre to centre). */
 const EXIT_STOP_GAP = 50;
+/**
+ * An arrival stopped on the runway after an engine failure: fire services inspect it before it may taxi
+ * (it vacates under its own power afterwards), then airport operations inspect the runway for debris.
+ * Real checks take several minutes; compressed a little for the game. A PAN PAN alone never closes a runway.
+ */
+const ENGINE_STOP_SECONDS = 180;
+/** A rejected takeoff (engine fire warning): fire services check the engine and the hot brakes on the runway. */
+const RTO_STOP_SECONDS = 90;
 /** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
 const MAX_EXIT_BRAKE = 1.5;
 /** A taxiing departure this close to its holding point (metres of route) may be cleared for take-off. */
@@ -600,6 +610,8 @@ export class Game {
         // Resume: FAA "continue taxiing", ICAO re-issued taxi instruction (taxi.ts).
         if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
         if (!ac.heldByAtc) res.push('holdPosition');
+        // A new taxi clearance replacing the one being followed (another route or intersection).
+        if (!res.includes('taxi') && this.canAmendTaxi(ac)) res.push('taxi');
         res.push(...this.taxi.available(ac));
         if (this.takeoffWhileTaxiing(ac) === true) res.push('clearTakeoff');
         break;
@@ -684,7 +696,9 @@ export class Game {
       this.penalize(ac, 'conditionalMisuse', 'Conditional line-up used in the US: 7110.65 3-9-4 ¶1 forbids "behind landing traffic" phrases');
       return { ok: false, message: 'No conditional line-up in the US (7110.65 3-9-4 ¶1). Give "line up and wait" once the runway is free, with a traffic advisory.' };
     }
-    if (!this.available(ac).includes(cmd.kind)) {
+    // A new taxi clearance naming an intersection or route always gets a considered answer (amendTaxi says why not).
+    const amending = cmd.kind === 'taxi' && ac.phase === 'taxi' && (cmd.intersection !== undefined || !!cmd.via?.length);
+    if (!amending && !this.available(ac).includes(cmd.kind)) {
       if (cmd.kind === 'clearTakeoff' && ac.phase === 'taxi' && ac.kind === 'departure' && !ac.takeoffCleared) {
         const why = this.takeoffWhileTaxiing(ac);
         this.atc(ac, this.phraseFor(ac, cmd.kind));
@@ -1337,6 +1351,12 @@ export class Game {
   // -------------------------------------------------------------------------
 
   private updateDisruptions(dt: number): void {
+    // After an engine failure on the runway: once the aircraft is clear, Ops inspect for debris.
+    const disabled = this.aircraft.find((a) => a.flags.has('inspectAfter') && a.phase !== 'stopped' && !inRunwayStrip(runwayById(this.airport, a.runwayId), a.pos));
+    if (disabled && !this.inspection) {
+      disabled.flags.delete('inspectAfter');
+      this.startInspection(disabled.runwayId, 'fod', `the engine failure of ${disabled.callsign} (possible debris)`);
+    }
     while (this.pendingDisruptions.length && this.pendingDisruptions[0].at <= this.t) {
       this.armedDisruption = this.pendingDisruptions.shift()!.kind;
     }
@@ -1387,12 +1407,13 @@ export class Game {
     }
   }
 
-  private startInspection(runwayId: string, reason: DisruptionKind): void {
+  private startInspection(runwayId: string, reason: DisruptionKind, cause?: string): void {
+    if (this.inspection) return;
     this.armedDisruption = null;
     const exempt = this.aircraft.filter((o) => (o.phase === 'lineup' || o.phase === 'lined') && this.runwaysConflict(o.runwayId, runwayId)).map((o) => o.callsign);
     this.inspection = { runwayId, reason, state: 'pending', since: this.t, progress: 0, pos: { x: 0, y: 0 }, hdg: 0, delayed: false, exempt };
     const name = this.activeName.get(runwayId);
-    const why = reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris';
+    const why = cause ?? (reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris');
     this.sys(
       `Airport operations need runway ${name} for an inspection after ${why}. Stop clearing aircraft onto it; Ops 1 will enter as soon as it is free. Approach is holding new arrivals for it.`,
       'warn',
@@ -1641,7 +1662,9 @@ export class Game {
       if (ac.speed <= 0) {
         ac.flags.delete('disabledStop');
         ac.phase = 'stopped';
-        ac.stoppedUntil = this.t + 45;
+        // Fire services check the aircraft where it stopped before it may taxi (a few minutes in reality).
+        ac.stoppedUntil = this.t + ENGINE_STOP_SECONDS;
+        ac.flags.add('inspectAfter');
         this.pilot(ac, `${ac.spoken}, stopped on the runway, fire services inspecting.`, 'emergency');
       }
       return;
@@ -2384,8 +2407,9 @@ export class Game {
 
   /** Issues the taxi clearance; returns the controller phrase used. */
   private commandTaxi(ac: Aircraft, cmd: Command): { phrase: string } | { error: string } {
-    // Already taxiing: ICAO re-issues the taxi instruction to resume (Doc 4444 12.3.4.7).
-    if (ac.phase === 'taxi') return this.taxi.resume(ac, cmd);
+    // Already taxiing: a new route or intersection replaces the clearance; otherwise ICAO re-issues the taxi
+    // instruction to resume (Doc 4444 12.3.4.7).
+    if (ac.phase === 'taxi') return cmd.via?.length || cmd.intersection !== undefined || this.taxi.resumeKind() !== 'taxi' ? this.amendTaxi(ac, cmd) : this.taxi.resume(ac, cmd);
     const ap = this.airport;
     let start = ac.route[ac.route.length - 1];
     let prefix: string[] = [];
@@ -2423,9 +2447,13 @@ export class Game {
       }
       dest = this.holdFor(ac);
     }
-    const route = findTaxiRoute(ap, start, dest, avoid, this.closedTaxiways);
+    const route = findTaxiRoute(ap, start, dest, avoid, this.closedTaxiways, cmd.via);
     if (!route) {
       this.atc(ac, this.phraseFor(ac, 'taxi'));
+      if (cmd.via?.length) {
+        this.pilot(ac, `${ac.spoken}, unable via ${cmd.via.join(', ')}, say again the route.`, 'warn');
+        return { error: `${ac.callsign}: no route via ${cmd.via.join(', ')} to ${ac.kind === 'arrival' ? 'the gate' : `runway ${ac.runway.name}`}.` };
+      }
       this.pilot(ac, `${ac.spoken}, unable to find a route, holding.`, 'warn');
       return { error: `${ac.callsign} could not find a taxi route.` };
     }
@@ -2732,7 +2760,8 @@ export class Game {
     if (ac.rejectAt !== null && ac.speed >= ac.rejectAt) {
       ac.rejectAt = null;
       ac.phase = 'stopped';
-      ac.stoppedUntil = this.t + 25;
+      // Fire services check the engine and the hot brakes before the aircraft leaves the runway.
+      ac.stoppedUntil = this.t + RTO_STOP_SECONDS;
       ac.takeoffCleared = false;
       this.pilot(ac, `${ac.spoken}, rejecting takeoff! Engine fire warning, stopping on the runway.`, 'emergency');
       this.stats.emergencies++;
@@ -3013,6 +3042,177 @@ export class Game {
   // -------------------------------------------------------------------------
 
   /** The holding point a departure taxis to: its intersection, or the full-length one. */
+  /**
+   * Taxi routes worth offering from where the aircraft is (or would start): the shortest first, then the
+   * genuinely different ones along another main taxiway, up to 1.8x as long. `via` is what to say.
+   */
+  routeOptions(ac: Aircraft, intersection?: string): { via: string[]; label: string; length: number }[] {
+    // Several route searches: cached while the aircraft is on the same leg (available() asks every frame).
+    const ck = `${ac.id}|${ac.phase}|${ac.waitReason}|${ac.seg}|${ac.route.length}|${ac.entry?.name}|${intersection}|${[...this.closedTaxiways].join()}|${Math.floor(this.t)}`;
+    const hit = this.routeOptionCache.get(ac.id);
+    if (hit?.key === ck) return hit.value;
+    const value = this.computeRouteOptions(ac, intersection);
+    this.routeOptionCache.set(ac.id, { key: ck, value });
+    return value;
+  }
+
+  private routeOptionCache = new Map<number, { key: string; value: { via: string[]; label: string; length: number }[] }>();
+
+  private computeRouteOptions(ac: Aircraft, intersection?: string): { via: string[]; label: string; length: number }[] {
+    const from = this.taxiStart(ac);
+    if (!from) return [];
+    let dest: string;
+    if (ac.kind === 'arrival') dest = ac.stand ?? this.airport.stands[0];
+    else {
+      const e = intersection === undefined ? ac.entry : intersection === 'FULL' ? null : this.entryOptions(ac).find((x) => x.name === intersection);
+      dest = e ? e.hold : ac.runway.holdingPoint;
+    }
+    const len = (r: string[]) => {
+      let d = 0;
+      for (let i = 1; i < r.length; i++) d += dist(this.airport.nodes.get(r[i - 1])!.pos, this.airport.nodes.get(r[i])!.pos);
+      return d;
+    };
+    const base = findTaxiRoute(this.airport, from.node, dest, from.avoid, this.closedTaxiways);
+    if (!base) return [];
+    const seen = new Set<string>();
+    const out: { via: string[]; label: string; length: number }[] = [];
+    const add = (r: string[] | null) => {
+      if (!r) return;
+      const names = routeTaxiways(this.airport, [...from.prefix, ...r.slice(1)]);
+      const key = names.join(',');
+      if (seen.has(key)) return;
+      seen.add(key);
+      // The main taxiways (single letters, e.g. A, B) are what a controller names; stubs and apron lanes follow.
+      const main = names.filter((n) => /^[A-Z]{1,2}$/.test(n));
+      out.push({ via: main.length ? main : names, label: names.join(' '), length: len(r) });
+    };
+    add(base);
+    const mains = [...new Set(this.airport.edges.filter((e) => !e.runway && /^[A-Z]{1,2}$/.test(e.name) && !this.closedTaxiways.has(e.name)).map((e) => e.name))];
+    for (const m of mains) {
+      const r = findTaxiRoute(this.airport, from.node, dest, from.avoid, this.closedTaxiways, [m]);
+      if (r && len(r) <= len(base) * 1.8 + 200) add(r);
+    }
+    return out.sort((a, b) => a.length - b.length).slice(0, 4);
+  }
+
+  /** Where a new taxi route would begin: the stand, the end of the exit, or a node ahead the pilot can still turn at. */
+  private taxiStart(ac: Aircraft): { node: string; avoid?: string; prefix: string[] } | null {
+    if (ac.phase === 'holding' && ac.waitReason === 'stand') return { node: ac.stand!, prefix: [] };
+    if (ac.phase === 'holding' && ac.waitReason === 'vacated') return { node: ac.route[ac.route.length - 1], avoid: ac.route[ac.route.length - 2], prefix: [] };
+    if (ac.phase !== 'taxi') return null;
+    // Turns happen at nodes. The next one is usable if the pilot can still slow for the turn; otherwise the one after.
+    let i = ac.seg + 1;
+    if (i >= ac.route.length) return null;
+    const toNext = dist(ac.pos, this.airport.nodes.get(ac.route[i])!.pos);
+    if (toNext < this.taxiTurnDistance(ac) && i + 1 < ac.route.length) i++;
+    return { node: ac.route[i], avoid: ac.route[i - 1], prefix: ac.route.slice(ac.seg + 1, i) };
+  }
+
+  /** Distance a taxiing aircraft needs to slow to turning speed: v^2 / 2a with a gentle 1 m/s^2, plus a margin. */
+  private taxiTurnDistance(ac: Aircraft): number {
+    return (ac.speed * ac.speed) / 2 + 15;
+  }
+
+  /**
+   * Intersections a departure can be sent to now: long enough for it, and reachable from its stand or, when
+   * already taxiing, from where it can still turn (no U-turns).
+   */
+  taxiEntryOptions(ac: Aircraft): { name: string; tora: number }[] {
+    if (ac.kind !== 'departure') return [];
+    const atStand = ac.phase === 'holding' && ac.waitReason === 'stand';
+    if (!atStand && ac.phase !== 'taxi') return [];
+    // Route searches: cached for a second on the same leg (the strips ask every frame).
+    const ck = `e|${ac.phase}|${ac.seg}|${ac.route.length}|${[...this.closedTaxiways].join()}|${Math.floor(this.t)}`;
+    const hit = this.entryOptionCache.get(ac.id);
+    if (hit?.key === ck) return hit.value;
+    if (atStand) {
+      const value = this.entryOptions(ac).filter((e) => e.ok);
+      this.entryOptionCache.set(ac.id, { key: ck, value });
+      return value;
+    }
+    const start = this.taxiStart(ac);
+    const need = this.toraNeeded(ac);
+    const value = start
+      ? this.entryOptions(ac).filter((e) => e.tora >= need && (e.hold === start.node || findTaxiRoute(this.airport, start.node, e.hold, start.avoid, this.closedTaxiways)))
+      : [];
+    this.entryOptionCache.set(ac.id, { key: ck, value });
+    return value;
+  }
+
+  private entryOptionCache = new Map<number, { key: string; value: { name: string; tora: number }[] }>();
+
+  /** A taxiing aircraft can still be given another route or intersection (not mid-crossing, not at the runway). */
+  private canAmendTaxi(ac: Aircraft): boolean {
+    if (ac.phase !== 'taxi' || ac.crossCleared.size) return false;
+    // Stopped and waiting for "continue taxiing": that is the button. A new route can still be typed.
+    if (ac.heldByAtc || this.taxi.needsInstruction(ac)) return false;
+    if (this.airport.runways.some((r) => inRunwayStrip(r, ac.pos))) return false;
+    if (ac.kind === 'departure' && (ac.entry || this.taxiEntryOptions(ac).some((e) => e.name !== ac.entry?.name))) return true;
+    return this.routeOptions(ac).length > 1;
+  }
+
+  /**
+   * Replace the taxi clearance of an aircraft already taxiing: another intersection (or full length), or
+   * another route. Issued as a complete new clearance (FAA 7110.65 3-7-2: the clearance includes the specific
+   * route; ICAO Doc 4444 12.3.4.7). The pilot says unable if the new point is behind it or it cannot turn in time.
+   */
+  private amendTaxi(ac: Aircraft, cmd: Command): { phrase: string } | { error: string } {
+    const ap = this.airport;
+    const unable = (atc: string, why: string, tip: string) => {
+      this.atc(ac, `${ac.spoken}, ${atc}.`);
+      this.pilot(ac, `${ac.spoken}, unable, ${why}.`, 'warn');
+      return { error: `${ac.callsign}: ${tip}` };
+    };
+    const headFor = (entry: string | null) =>
+      ac.kind === 'arrival'
+        ? `taxi to ${ap.nodes.get(ac.stand!)?.stand ?? 'the gate'}`
+        : this.icao
+          ? `taxi to holding point runway ${ac.runway.name}${entry ? ` intersection ${entry}` : ''}`
+          : `runway ${ac.runway.name}${entry ? ` at ${entry}` : ''}, taxi`;
+    if (ac.crossCleared.size || ap.runways.some((r) => inRunwayStrip(r, ac.pos))) return unable(headFor(ac.entry?.name ?? null), 'we are on the runway', 'wait until it is clear of the runway.');
+    // A complete new clearance: full length unless it names an intersection.
+    let entry: Aircraft['entry'] = null;
+    if (ac.kind === 'departure' && cmd.intersection !== undefined) {
+      const name = cmd.intersection.toUpperCase();
+      if (name !== 'FULL') {
+        const o = this.entryOptions(ac).find((e) => e.name.toUpperCase() === name);
+        if (!o) return unable(headFor(name), `${name} is not an intersection for runway ${ac.runway.name}`, `${name} is not an intersection for runway ${ac.runway.name}.`);
+        if (o.tora < this.toraNeeded(ac)) return unable(headFor(name), `we need full length`, `${Math.round(o.tora * 3.28084)} ft (${Math.round(o.tora)} m) from ${name} is too short for a ${ac.type.icao}.`);
+        entry = { name: o.name, hold: o.hold, runwayNode: o.runwayNode, tora: o.tora };
+      }
+    }
+    const start = this.taxiStart(ac);
+    const dest = ac.kind === 'arrival' ? ac.stand! : entry?.hold ?? ac.runway.holdingPoint;
+    const route = start && findTaxiRoute(ap, start.node, dest, start.avoid, this.closedTaxiways, cmd.via);
+    const head = headFor(entry?.name ?? null);
+    if (!start || !route) {
+      const passed = ac.kind === 'departure' && entry && !ac.route.slice(ac.seg + 1).includes(entry.hold) && ac.route.slice(0, ac.seg + 1).some((n) => n === entry!.hold || n === entry!.runwayNode);
+      const what = cmd.via?.length ? `via ${cmd.via.join(', ')}` : entry ? entry.name : 'that';
+      return unable(`${head}${cmd.via?.length ? ` via ${cmd.via.join(', ')}` : ''}`, passed ? `we are already past ${entry!.name}` : `we cannot make ${what} from here without turning around`, passed ? `${entry!.name} is behind ${ac.callsign} now.` : `no route ${what} ahead of ${ac.callsign}: too late to turn, or it needs a U-turn.`);
+    }
+    const full = [ac.route[ac.seg], ...start.prefix, ...route];
+    const via = routeTaxiways(ap, full).join(', ');
+    const crossings = routeCrossings(ap, full).map((r) => this.activeName.get(r));
+    const hs = crossings.length ? `, hold short of runway ${crossings[0]}` : '';
+    // Optional hold short of a taxiway (FAA 3-7-2 "VIA (route), HOLD SHORT OF (location)"; ICAO 1.4.8 d).
+    const twyHs = cmd.taxiway ? this.taxi.holdShortInClearance(ac, full, cmd.taxiway) : null;
+    if (twyHs && 'error' in twyHs) return unable(`${head} via ${via}, hold short of ${cmd.taxiway!.toUpperCase()}`, twyHs.error, `${twyHs.error}.`);
+    const clearance = `${head}${via ? ` via ${via}` : ''}${twyHs ? twyHs.text : ''}${hs}`;
+    const tora = this.icao && ac.kind === 'departure' && entry ? ` TORA runway ${ac.runway.name}, from intersection ${entry.name}, ${Math.floor(entry.tora / 10) * 10} metres.` : '';
+    ac.entry = entry;
+    ac.route = full;
+    ac.seg = 0;
+    ac.heldByAtc = false;
+    ac.waitingCross = null;
+    ac.takeoffCleared = false;
+    this.taxi.reset(ac);
+    if (twyHs) this.taxi.armHoldShort(ac, twyHs);
+    const phrase = `${ac.spoken}, ${clearance}.${tora}`;
+    this.atc(ac, phrase);
+    this.readback(ac, `${clearance.charAt(0).toUpperCase()}${clearance.slice(1)}, ${ac.spoken}.`);
+    return { phrase };
+  }
+
   holdFor(ac: Aircraft): string {
     return ac.entry?.hold ?? ac.runway.holdingPoint;
   }

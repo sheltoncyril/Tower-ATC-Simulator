@@ -13,13 +13,15 @@ releases page. Multiplayer guests are warned when the host runs a different MAJO
 
 ## Steps
 
+Every pull request with player-visible changes bumps the version:
+
 1. Move the `## [Unreleased]` notes in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading.
 2. Set `"version"` in `package.json` (and the lock file) to `X.Y.Z`: `npm version X.Y.Z --no-git-tag-version`.
 3. Merge that to `master` through a pull request as usual.
-4. Publish it, either way:
-   - **One click:** GitHub > Actions > **Release** > Run workflow, branch `master`, tag `vX.Y.Z`.
-     The workflow creates the tag on master's latest commit.
-   - Or tag the merge commit yourself: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`.
+
+That is all: the **Release** workflow runs on every push to `master` and, when `package.json`'s version
+has no `vX.Y.Z` tag yet, tags that commit and publishes the release. Pushes that keep the version do nothing.
+It can still be run by hand (Actions > Release > Run workflow, with a tag) or by pushing a tag.
 
 The **Release** workflow (`.github/workflows/release.yml`) then checks that the tag matches
 `package.json`, runs lint, typecheck and tests, builds the one-file game, and publishes the release

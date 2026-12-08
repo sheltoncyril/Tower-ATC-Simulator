@@ -1,11 +1,13 @@
 name: Release
 
 # Publishes a GitHub Release: notes from CHANGELOG.md, plus the one-file build of the game as a
-# download. Either push a vX.Y.Z tag, or run this workflow by hand (Actions > Release > Run
-# workflow) with the tag: if the tag does not exist yet it is created on the commit the run uses
-# (normally master). See docs/RELEASING.md.
+# download. Automatic: every push to master whose package.json version has no vX.Y.Z tag yet tags
+# that commit and publishes the release (so bumping the version in a PR is all it takes). It also
+# runs for a pushed vX.Y.Z tag, or by hand (Actions > Release > Run workflow) with a tag, which is
+# created on the commit the run uses if missing. See docs/RELEASING.md.
 on:
   push:
+    branches: [master]
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
@@ -31,7 +33,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: On master, release package.json's version unless it is released already
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::$tag is already released: nothing to do"
+            echo "SKIP=true" >> "$GITHUB_ENV"
+          fi
       - name: Use the tag if it exists
+        if: env.SKIP != 'true'
         run: |
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             git checkout -q "refs/tags/$TAG"
@@ -41,23 +53,31 @@ jobs:
             echo "::notice::Tag $TAG does not exist yet; it will be created on $(git rev-parse --short HEAD)"
             echo "TARGET=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           fi
-      - uses: actions/setup-node@v7
+      - if: env.SKIP != 'true'
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
       - name: Tag must match package.json
+        if: env.SKIP != 'true'
         run: |
           v="v$(node -p "require('./package.json').version")"
           if [ "$v" != "$TAG" ]; then echo "::error::Tag $TAG does not match package.json version $v"; exit 1; fi
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build:single
+      - if: env.SKIP != 'true'
+        run: npm ci
+      - if: env.SKIP != 'true'
+        run: npm run check
+      - if: env.SKIP != 'true'
+        run: npm run build:single
       - name: Package the one-file game
+        if: env.SKIP != 'true'
         run: |
           mkdir -p release
           cp dist-single/index.html "release/tower-atc-simulator-$TAG.html"
-      - run: node scripts/release-notes.mjs "$TAG" > release/notes.md
+      - if: env.SKIP != 'true'
+        run: node scripts/release-notes.mjs "$TAG" > release/notes.md
       - name: Publish the GitHub Release
+        if: env.SKIP != 'true'
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TAG" --notes-file release/notes.md

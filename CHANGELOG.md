@@ -8,6 +8,25 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Taxi routes and changing a taxi clearance
+- Choose the taxi route, not just the runway: "taxi via A, L, K, S" is understood (FAA 7110.65 3-7-2 ¶1,
+  ICAO Doc 4444 12.3.4.7), and the strip and popup offer the real alternatives ("via A S", "via A L K S")
+  next to full length / intersection. Keys: Left / Right intersection, Shift + Left / Right route, T taxi.
+- Change a clearance while the aircraft taxis: full length to an intersection still ahead (or back), or another
+  route. It is issued as a complete new clearance and read back. Once the intersection is behind the aircraft,
+  or too close to turn, the pilot says "unable, we are already past B2" and keeps the old clearance.
+- The radio box suggests these too ("runway 27 at B2, taxi", "... via B").
+
+### Emergencies
+- A PAN PAN never closes the runway. An engine failure that stops on the runway now holds it for about three
+  minutes of fire-service checks, and once the aircraft is clear operations inspect the runway for debris.
+  A rejected takeoff (engine fire warning) stops for about 90 seconds before it can taxi back.
+
+### Releases
+- Merging a version bump to master now publishes the release automatically (tag, notes, one-file game).
+
 ### Fixes: runway exits and collisions
 - An arrival whose exit is blocked (an earlier arrival still waiting at its end, or a departure holding there)
   no longer drives into it: the crew takes the next free exit and says so ("traffic on B5, we'll vacate at

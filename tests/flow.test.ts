@@ -117,8 +117,15 @@ describe('emergencies', () => {
     const ac = g.spawnArrival({ dist: 4000, force: true, emergency: 'engine' })!;
     g.issue({ callsign: ac.callsign, kind: 'clearLand' });
     expect(runUntil(g, () => ac.phase === 'stopped', 200)).toBe(true);
-    expect(runUntil(g, () => ac.waitReason === 'runway', 100)).toBe(true);
+    const stoppedAt = g.t;
+    // Fire services take a few minutes before it may taxi; a PAN PAN would never close the runway.
+    expect(runUntil(g, () => ac.waitReason === 'runway', 400)).toBe(true);
+    expect(g.t - stoppedAt).toBeGreaterThan(170);
+    expect(g.inspection).toBeNull();
     g.issue({ callsign: ac.callsign, kind: 'taxi' });
+    // Once it is off the runway, operations inspect it for debris.
+    expect(runUntil(g, () => !!g.inspection, 300)).toBe(true);
+    expect(g.log.some((m) => /inspection after the engine failure of/.test(m.text))).toBe(true);
     expect(runUntil(g, () => ac.phase === 'parked', 900)).toBe(true);
     expect(g.over).toBeNull();
     expect(g.score).toBe(250);
