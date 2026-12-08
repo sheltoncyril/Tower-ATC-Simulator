@@ -1,0 +1,723 @@
+import { AIRPORTS } from '../sim/airports';
+import { Aircraft, COMMAND_KEYS, COMMAND_LABELS, CommandKind, Game, RadioMsg } from '../sim/game';
+import { KT_PER_MS, dirFromHeading } from '../sim/geom';
+import { LEVELS, LevelDef } from '../sim/levels';
+import { parseCommand } from '../sim/phraseology';
+import { tutorialSteps } from '../sim/tutorial';
+import { Sound } from './audio';
+import { Canvas2DRenderer, shortStatus } from './renderer';
+import { BrowserSpeechInput, SpeechInput } from './voice';
+
+const SPEEDS = [0, 1, 2, 4, 8];
+const BEST_KEY = 'tower-atc-best';
+
+interface Best {
+  score: number;
+  stars: number;
+}
+
+function loadBest(): Record<string, Best> {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveBest(levelId: string, b: Best): void {
+  const all = loadBest();
+  const cur = all[levelId];
+  if (!cur || b.score > cur.score) all[levelId] = b;
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify(all));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+};
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+export class App {
+  private root: HTMLElement;
+  private game: Game | null = null;
+  private renderer: Canvas2DRenderer | null = null;
+  private selected: string | null = null;
+  private hover: string | null = null;
+  private speedIdx = 1;
+  private lastFrame = 0;
+  private logCount = 0;
+  private stripSig = '';
+  private sound = new Sound();
+  private speech: SpeechInput = new BrowserSpeechInput();
+  private raf = 0;
+  private endShown = false;
+  private tutorialShownIdx = -1;
+  private dom!: {
+    canvas: HTMLCanvasElement;
+    map: HTMLElement;
+    strips: HTMLElement;
+    log: HTMLElement;
+    input: HTMLInputElement;
+    feedback: HTMLElement;
+    popup: HTMLElement;
+    top: HTMLElement;
+    tutorial: HTMLElement;
+    overlay: HTMLElement;
+    mic: HTMLButtonElement;
+  };
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    const saved = localStorage.getItem('tower-atc-settings');
+    if (saved) {
+      try {
+        const s = JSON.parse(saved);
+        this.sound.muted = !!s.muted;
+        this.sound.voices = !!s.voices;
+      } catch {
+        /* ignore */
+      }
+    }
+    this.showMenu();
+  }
+
+  private saveSettings(): void {
+    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Menu
+  // ---------------------------------------------------------------------------
+
+  showMenu(): void {
+    cancelAnimationFrame(this.raf);
+    this.game = null;
+    window.onkeydown = null;
+    const best = loadBest();
+    this.root.innerHTML = '';
+    const menu = el('div', 'menu');
+    menu.innerHTML = `
+      <header class="menu-head">
+        <div class="logo">
+          <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true"><path fill="#4fd1ff" d="M30 4h4l2 10h8v6h-6l-2 34h6v6H22v-6h6l-2-34h-6v-6h8z"/><circle cx="32" cy="17" r="5" fill="#14261c"/></svg>
+        </div>
+        <div>
+          <h1>Tower ATC Simulator</h1>
+          <p class="sub">Work the tower at real airports. Clear aircraft to land and take off, taxi them safely, and handle emergencies. One serious incident ends your shift.</p>
+        </div>
+      </header>
+      <div class="menu-body">
+        <section>
+          <h2>Choose your shift</h2>
+          <div class="levels"></div>
+        </section>
+        <aside class="howto">
+          <h2>How to play</h2>
+          <ul>
+            <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
+            <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>.</li>
+            <li><b>Arrivals</b> (blue) need a landing clearance before 1 NM, then a taxi instruction to their gate.</li>
+            <li><b>Departures</b> (orange) need taxi, then line up and wait / cleared for takeoff.</li>
+            <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
+            <li><b>Emergencies</b> (red, MAYDAY / PAN) need priority: keep the runway clear for them.</li>
+          </ul>
+          <h3>Penalties</h3>
+          <ul class="pen">
+            <li>Go-around for no clearance <b>-150</b></li>
+            <li>Cleared to land on a busy runway <b>-200</b></li>
+            <li>Loss of separation <b>-250</b></li>
+            <li>Departing within 2 min behind a heavy <b>-100</b></li>
+            <li>Long delays reduce each flight's <b>+100</b></li>
+          </ul>
+          <h3>Game over</h3>
+          <p>Two aircraft on a runway (or intersection) during a takeoff or landing, a collision, a near mid-air, or an emergency aircraft running out of fuel.</p>
+          <div class="settings">
+            <label><input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}> Sound effects</label>
+            <label><input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}> Pilot voices (text-to-speech)</label>
+          </div>
+        </aside>
+      </div>
+      <footer class="menu-foot">Airport layouts are simplified for gameplay and are not for real-world navigation.</footer>`;
+    const list = menu.querySelector('.levels')!;
+    for (const lv of LEVELS) {
+      const ap = AIRPORTS[lv.airport]();
+      const b = best[lv.id];
+      const card = el('button', `level-card diff-${lv.difficulty.toLowerCase()}`);
+      card.innerHTML = `
+        <div class="lc-top"><span class="icao">${lv.airport}</span><span class="diff">${lv.difficulty}</span></div>
+        <div class="lc-title">${esc(lv.title)}</div>
+        <div class="lc-ap">${esc(ap.name)} · ${esc(ap.city)}</div>
+        <div class="lc-blurb">${esc(lv.blurb)}</div>
+        <div class="lc-meta">
+          <span>Land ${lv.arrivalRunway} · Depart ${lv.departureRunway}</span>
+          <span>${lv.tutorial ? 'Guided' : `${lv.goal} flights`}</span>
+          <span>${esc(lv.weather.label)}</span>
+          ${lv.emergencies?.length ? '<span class="em">Emergencies</span>' : ''}
+        </div>
+        <div class="lc-best">${b ? `Best ${Math.round(b.score)} ${'★'.repeat(b.stars)}${'☆'.repeat(3 - b.stars)}` : 'Not played yet'}</div>`;
+      card.onclick = () => this.start(lv);
+      list.appendChild(card);
+    }
+    this.root.appendChild(menu);
+    (menu.querySelector('#opt-sound') as HTMLInputElement).onchange = (e) => {
+      this.sound.muted = !(e.target as HTMLInputElement).checked;
+      this.saveSettings();
+    };
+    (menu.querySelector('#opt-voices') as HTMLInputElement).onchange = (e) => {
+      this.sound.voices = (e.target as HTMLInputElement).checked;
+      this.saveSettings();
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Game screen
+  // ---------------------------------------------------------------------------
+
+  start(level: LevelDef): void {
+    this.game = new Game(level, level.seed + Math.floor(Math.random() * 100000));
+    if (level.tutorial) this.game.startTutorial(tutorialSteps());
+    this.selected = null;
+    this.speedIdx = 1;
+    this.logCount = 0;
+    this.stripSig = '';
+    this.endShown = false;
+    this.tutorialShownIdx = -1;
+    this.buildGameDom();
+    this.lastFrame = performance.now();
+    cancelAnimationFrame(this.raf);
+    this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  private buildGameDom(): void {
+    const g = this.game!;
+    this.root.innerHTML = '';
+    const wrap = el('div', 'game');
+    wrap.innerHTML = `
+      <header class="topbar">
+        <button class="btn ghost" data-act="menu" title="Back to menu">☰ Menu</button>
+        <div class="tb-title"><b>${g.airport.icao}</b> ${esc(g.level.title)}</div>
+        <div class="tb-stats"></div>
+        <div class="speed" role="group" aria-label="Simulation speed">
+          ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}">${s === 0 ? '❚❚' : `${s}x`}</button>`).join('')}
+        </div>
+        <button class="btn ghost" data-act="help" title="Help">?</button>
+      </header>
+      <div class="main">
+        <div class="map">
+          <canvas></canvas>
+          <div class="popup hidden"></div>
+          <div class="tutorial hidden"></div>
+          <div class="metar"></div>
+        </div>
+        <aside class="strips"></aside>
+      </div>
+      <footer class="radio">
+        <div class="log" aria-live="polite"></div>
+        <form class="tx">
+          <span class="freq">TWR ${freqFor(g.airport.icao)}</span>
+          <input type="text" placeholder="Type an instruction, e.g. ${g.arrEnd ? `SWA123 runway ${g.arrEnd.name} cleared to land` : ''}  (Enter to focus)" autocomplete="off" spellcheck="false" />
+          <button class="btn mic" type="button" title="Speak an instruction (browser speech recognition)">🎙</button>
+          <button class="btn primary" type="submit">Transmit</button>
+          <div class="feedback"></div>
+        </form>
+      </footer>
+      <div class="overlay hidden"></div>`;
+    this.root.appendChild(wrap);
+    const q = <T extends HTMLElement>(s: string) => wrap.querySelector(s) as T;
+    this.dom = {
+      canvas: q('canvas'),
+      map: q('.map'),
+      strips: q('.strips'),
+      log: q('.log'),
+      input: q('input'),
+      feedback: q('.feedback'),
+      popup: q('.popup'),
+      top: q('.tb-stats'),
+      tutorial: q('.tutorial'),
+      overlay: q('.overlay'),
+      mic: q('.mic'),
+    };
+    const w = g.level.weather;
+    q('.metar').innerHTML = `<b>${g.airport.icao}</b> wind ${String(w.windDir).padStart(3, '0')}@${w.windKt}${w.gustKt ? `G${w.gustKt}` : ''}kt · vis ${w.visibilitySm}SM${w.ceilingFt ? ` · ceiling ${w.ceilingFt}ft` : ''} · ${esc(w.label)}${w.wet ? ' · <span class="wet">runway wet</span>' : ''}<br>Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b>`;
+    this.renderer = new Canvas2DRenderer(this.dom.canvas);
+    this.onResize();
+    // Frame the airport plus the last couple of miles of final.
+    const back = dirFromHeading(g.arrEnd.heading);
+    const r = g.airport.view.radius;
+    this.renderer.cam.fit({ x: g.airport.view.center.x - back.x * r * 0.3, y: g.airport.view.center.y - back.y * r * 0.3 }, r * 1.1);
+    window.onresize = () => this.onResize();
+    this.bindInput(wrap);
+    if (!this.speech.available()) this.dom.mic.style.display = 'none';
+  }
+
+  private onResize(): void {
+    if (!this.renderer) return;
+    const r = this.dom.map.getBoundingClientRect();
+    const keep = { ...this.renderer.cam.center };
+    const oldScale = this.renderer.cam.scale;
+    this.renderer.resize(r.width, r.height, window.devicePixelRatio || 1);
+    this.renderer.cam.center = keep;
+    this.renderer.cam.scale = oldScale;
+  }
+
+  private bindInput(wrap: HTMLElement): void {
+    const cv = this.dom.canvas;
+    let drag: { x: number; y: number; moved: boolean } | null = null;
+    cv.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const r = cv.getBoundingClientRect();
+      this.renderer!.cam.zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      this.hidePopup();
+    }, { passive: false });
+    cv.addEventListener('pointerdown', (e) => {
+      drag = { x: e.clientX, y: e.clientY, moved: false };
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener('pointermove', (e) => {
+      const r = cv.getBoundingClientRect();
+      if (drag) {
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (drag.moved || Math.abs(dx) + Math.abs(dy) > 4) {
+          drag.moved = true;
+          const cam = this.renderer!.cam;
+          cam.center.x -= dx / cam.scale;
+          cam.center.y += dy / cam.scale;
+          drag.x = e.clientX;
+          drag.y = e.clientY;
+          this.hidePopup();
+        }
+      } else if (this.game) {
+        const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
+        this.hover = ac?.callsign ?? null;
+        cv.style.cursor = ac ? 'pointer' : 'grab';
+      }
+    });
+    cv.addEventListener('pointerup', (e) => {
+      const r = cv.getBoundingClientRect();
+      if (drag && !drag.moved && this.game) {
+        const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
+        if (ac) this.select(ac.callsign, true);
+        else {
+          this.selected = null;
+          this.hidePopup();
+        }
+      }
+      drag = null;
+    });
+    // Commands fire on pointerdown: strips re-render often and a click could be lost in between.
+    wrap.addEventListener('pointerdown', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null;
+      if (!t || e.button !== 0) return;
+      e.preventDefault();
+      this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+    });
+    wrap.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip]') as HTMLElement | null;
+      if (!t || t.dataset.cmd) return;
+      if (t.dataset.speed) {
+        this.speedIdx = +t.dataset.speed;
+      } else if (t.dataset.act === 'menu') {
+        this.showMenu();
+      } else if (t.dataset.act === 'help') {
+        this.showHelp();
+      } else if (t.dataset.act === 'retry') {
+        this.start(this.game!.level);
+      } else if (t.dataset.act === 'close') {
+        this.dom.overlay.classList.add('hidden');
+      } else if (t.dataset.act === 'next') {
+        this.game?.advanceTutorial();
+      } else if (t.dataset.act === 'nextlevel') {
+        const i = LEVELS.indexOf(this.game!.level);
+        this.start(LEVELS[Math.min(LEVELS.length - 1, i + 1)]);
+      } else if (t.dataset.strip) {
+        this.select(t.dataset.strip, false);
+      }
+    });
+    const form = wrap.querySelector('form')!;
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.transmit(this.dom.input.value);
+    });
+    this.dom.mic.onclick = () => this.listen();
+    window.onkeydown = (e) => this.onKey(e);
+  }
+
+  private listen(): void {
+    const mic = this.dom.mic;
+    if (mic.classList.contains('on')) {
+      this.speech.stop();
+      return;
+    }
+    mic.classList.add('on');
+    this.feedback('Listening… say e.g. "Southwest one two three, runway two seven, cleared to land"', 'info');
+    this.speech.listen(
+      (text) => {
+        this.dom.input.value = text;
+        this.transmit(text);
+      },
+      (msg) => this.feedback(msg, 'bad'),
+      () => mic.classList.remove('on'),
+    );
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (!this.game) return;
+    const typing = document.activeElement === this.dom.input;
+    if (e.key === 'Escape') {
+      if (typing) this.dom.input.blur();
+      this.selected = null;
+      this.hidePopup();
+      return;
+    }
+    if (typing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      this.dom.input.focus();
+      return;
+    }
+    if (e.key === ' ') {
+      e.preventDefault();
+      this.speedIdx = this.speedIdx === 0 ? 1 : 0;
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const list = this.sortedAircraft();
+      if (!list.length) return;
+      const i = list.findIndex((a) => a.callsign === this.selected);
+      const next = list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+      this.select(next.callsign, true);
+      return;
+    }
+    if (/^[0-4]$/.test(e.key)) {
+      this.speedIdx = +e.key;
+      return;
+    }
+    const ac = this.selected ? this.game.byCallsign(this.selected) : null;
+    if (ac) {
+      const key = e.key.toUpperCase();
+      const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
+      if (kind && this.game.available(ac).includes(kind)) {
+        e.preventDefault();
+        this.command(ac.callsign, kind);
+      }
+    }
+  }
+
+  private select(cs: string, popup: boolean): void {
+    this.selected = cs;
+    this.sound.click();
+    if (popup) this.showPopup(cs);
+    else this.hidePopup();
+    // Centre the map on aircraft selected from the strip bay if off-screen.
+    const ac = this.game?.byCallsign(cs);
+    if (ac && this.renderer && !popup) {
+      const s = this.renderer.cam.toScreen(ac.pos);
+      if (s.x < 0 || s.y < 0 || s.x > this.renderer.cam.w || s.y > this.renderer.cam.h) this.renderer.cam.center = { ...ac.pos };
+    }
+  }
+
+  private showPopup(cs: string): void {
+    this.dom.popup.dataset.cs = cs;
+    this.dom.popup.classList.remove('hidden');
+    this.updatePopup();
+  }
+
+  private hidePopup(): void {
+    this.dom.popup.classList.add('hidden');
+    delete this.dom.popup.dataset.cs;
+  }
+
+  private updatePopup(): void {
+    const cs = this.dom.popup.dataset.cs;
+    const g = this.game!;
+    if (!cs) return;
+    const ac = g.byCallsign(cs);
+    if (!ac) return this.hidePopup();
+    const cmds = g.available(ac);
+    const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}`;
+    if (this.dom.popup.dataset.sig !== sig) {
+      this.dom.popup.dataset.sig = sig;
+      this.dom.popup.innerHTML = `
+        <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
+        <div class="pp-status">${esc(g.statusText(ac))}</div>
+        ${cmds.length ? cmds.map((k) => `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+    }
+    const s = this.renderer!.cam.toScreen(ac.pos);
+    const pw = 220;
+    const x = Math.min(Math.max(8, s.x + 24), this.renderer!.cam.w - pw - 8);
+    const y = Math.min(Math.max(8, s.y + 18), this.renderer!.cam.h - this.dom.popup.offsetHeight - 8);
+    this.dom.popup.style.left = `${x}px`;
+    this.dom.popup.style.top = `${y}px`;
+  }
+
+  private cmdLabel(ac: Aircraft, k: CommandKind): string {
+    const g = this.game!;
+    switch (k) {
+      case 'clearLand':
+        return `Cleared to land ${ac.runway.name}`;
+      case 'cross': {
+        const r = g.nextCrossing(ac);
+        return `Cross runway ${r ? g.activeName.get(r) : ''}`;
+      }
+      case 'taxi':
+        if (ac.kind === 'arrival') return 'Taxi to gate';
+        if (ac.waitReason === 'runway') return `Vacate, taxi to ${ac.runway.name}`;
+        return `Taxi to runway ${ac.runway.name}`;
+      case 'lineUp':
+        return `Line up and wait ${ac.runway.name}`;
+      case 'clearTakeoff':
+        return `Cleared for takeoff ${ac.runway.name}`;
+      case 'cancelTakeoff':
+        return ac.phase === 'takeoff' ? 'STOP immediately' : 'Cancel takeoff clearance';
+      default:
+        return COMMAND_LABELS[k];
+    }
+  }
+
+  private command(cs: string, kind: CommandKind): void {
+    const r = this.game!.issue({ callsign: cs, kind });
+    this.sound.click();
+    this.feedback(r.ok ? `✓ ${r.message}` : r.message, r.ok ? 'ok' : 'bad');
+    this.dom.popup.dataset.sig = '';
+  }
+
+  private transmit(text: string): void {
+    if (!this.game || !text.trim()) return;
+    const p = parseCommand(text, this.game, this.selected ?? undefined);
+    if (!p.ok) {
+      this.feedback(p.error, 'bad');
+      this.sound.bad();
+      return;
+    }
+    const r = this.game.issue(p.command);
+    this.feedback(r.ok ? `✓ ${r.message}` : r.message, r.ok ? 'ok' : 'bad');
+    if (r.ok) {
+      this.dom.input.value = '';
+      this.selected = p.command.callsign;
+    }
+  }
+
+  private feedback(msg: string, tone: 'ok' | 'bad' | 'info'): void {
+    this.dom.feedback.textContent = msg;
+    this.dom.feedback.className = `feedback ${tone}`;
+  }
+
+  private showHelp(): void {
+    this.speedIdx = 0;
+    const g = this.game!;
+    this.dom.overlay.classList.remove('hidden');
+    this.dom.overlay.innerHTML = `
+      <div class="card help">
+        <h2>Tower controller cheat sheet</h2>
+        <div class="cols">
+          <div>
+            <h3>Instructions</h3>
+            <table>
+              ${(Object.keys(COMMAND_LABELS) as CommandKind[]).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
+            </table>
+            <h3>Keys</h3>
+            <p><kbd>Tab</kbd> next aircraft · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
+          </div>
+          <div>
+            <h3>Radio phraseology</h3>
+            <p>Start with the callsign (code like <code>SWA123</code> or spoken like <code>Southwest 123</code>), then the instruction. Numbers can be digits or words ("two seven").</p>
+            <ul>
+              <li><code>SWA123 runway ${g.arrEnd.name} cleared to land</code></li>
+              <li><code>SWA123 taxi to the gate</code></li>
+              <li><code>DAL45 runway ${g.depEnd.name} taxi</code></li>
+              <li><code>DAL45 cross runway …</code></li>
+              <li><code>DAL45 runway ${g.depEnd.name} line up and wait</code></li>
+              <li><code>DAL45 runway ${g.depEnd.name} cleared for takeoff</code></li>
+              <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>UAL9 continue taxi</code></li>
+            </ul>
+            <h3>Safety</h3>
+            <p>Only one aircraft may use a runway (or a runway intersection) during a takeoff or landing. Wait until a departure is airborne or an arrival has turned off before using the runway again. Keep 2 minutes behind a departing heavy.</p>
+          </div>
+        </div>
+        <button class="btn primary" data-act="close">Back to the tower</button>
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Frame loop
+  // ---------------------------------------------------------------------------
+
+  private frame(now: number): void {
+    const g = this.game;
+    if (!g || !this.renderer) return;
+    const dtReal = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    if (!g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
+    if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
+    this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
+    this.updateTop();
+    this.updateStrips();
+    this.updateLog();
+    this.updateTutorial();
+    if (!this.dom.popup.classList.contains('hidden')) this.updatePopup();
+    if ((g.over || g.won) && !this.endShown) this.showEnd();
+    this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  private updateTop(): void {
+    const g = this.game!;
+    const clock = 14 * 3600 + g.t;
+    const hh = String(Math.floor(clock / 3600) % 24).padStart(2, '0');
+    const mm = String(Math.floor(clock / 60) % 60).padStart(2, '0');
+    const ss = String(Math.floor(clock) % 60).padStart(2, '0');
+    const html = `<span class="clock">${hh}:${mm}:${ss}</span>
+      <span>Score <b class="${g.score < 0 ? 'neg' : ''}">${Math.round(g.score)}</b></span>
+      <span>Flights <b>${g.completed}</b>/${g.level.tutorial ? '3' : g.level.goal}</span>
+      <span title="Go-arounds">GA <b>${g.stats.goArounds}</b></span>`;
+    if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
+    this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === this.speedIdx));
+  }
+
+  private sortedAircraft(): Aircraft[] {
+    const g = this.game!;
+    const order = (a: Aircraft) => {
+      if (g.isAirborne(a)) return a.kind === 'arrival' ? 0 : 3;
+      if (a.kind === 'departure') return 2;
+      return 1;
+    };
+    return [...g.aircraft]
+      .filter((a) => a.phase !== 'parked')
+      .sort((a, b) => order(a) - order(b) || (a.phase === 'final' && b.phase === 'final' ? a.finalDist - b.finalDist : a.id - b.id));
+  }
+
+  private updateStrips(): void {
+    const g = this.game!;
+    const list = this.sortedAircraft();
+    const rows = list.map((ac) => {
+      const cmds = g.available(ac);
+      const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || (ac.phase === 'lined' && !ac.takeoffCleared));
+      const wait = ac.phase === 'holding' || ac.waitingCross || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
+      return { ac, cmds, needs, wait, status: g.statusText(ac) };
+    });
+    const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}`).join(';');
+    if (sig === this.stripSig) return;
+    this.stripSig = sig;
+    const group = (title: string, items: typeof rows) =>
+      items.length
+        ? `<h4>${title} <span>${items.length}</span></h4>` +
+          items
+            .map(({ ac, cmds, needs, wait, status }) => {
+              const cls = ['strip', ac.kind, ac.emergency ? 'emerg' : '', needs ? 'needs' : '', this.selected === ac.callsign ? 'sel' : ''].join(' ');
+              const info = g.isAirborne(ac)
+                ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
+                : shortStatus(g, ac);
+              return `<div class="${cls}" data-strip="${ac.callsign}">
+                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}${ac.type.wake === 'H' ? '/H' : '/M'}</span><span class="s-rwy">${ac.runway.name}</span>${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}</div>
+                <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
+                ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`).join('')}</div>` : ''}
+              </div>`;
+            })
+            .join('')
+        : '';
+    const air = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'arrival');
+    const ground = rows.filter((r) => !g.isAirborne(r.ac));
+    const dep = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'departure');
+    this.dom.strips.innerHTML =
+      group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty">Frequency quiet. Traffic will call shortly…</div>';
+  }
+
+  private updateLog(): void {
+    const g = this.game!;
+    const log = this.dom.log;
+    while (this.logCount < g.log.length) {
+      const m = g.log[this.logCount++];
+      log.appendChild(this.logLine(m));
+      if (m.who === 'pilot') {
+        if (m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text)) this.sound.emergency();
+        else this.sound.call();
+        this.sound.say(m.text);
+      }
+      if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
+    }
+    while (log.childElementCount > 200) log.firstElementChild?.remove();
+    log.scrollTop = log.scrollHeight;
+  }
+
+  private logLine(m: RadioMsg): HTMLElement {
+    const line = el('div', `msg ${m.who} ${m.tone ?? ''}`);
+    const clock = 14 * 3600 + m.t;
+    const ts = `${String(Math.floor(clock / 3600) % 24).padStart(2, '0')}:${String(Math.floor(clock / 60) % 60).padStart(2, '0')}`;
+    const who = m.who === 'atc' ? 'TWR' : m.who === 'pilot' ? m.callsign ?? '' : '•';
+    line.innerHTML = `<span class="ts">${ts}</span><span class="who">${esc(who)}</span><span class="txt">${esc(m.text)}</span>`;
+    if (m.callsign) {
+      line.dataset.strip = m.callsign;
+      line.style.cursor = 'pointer';
+    }
+    return line;
+  }
+
+  private updateTutorial(): void {
+    const g = this.game!;
+    const box = this.dom.tutorial;
+    if (!g.level.tutorial || !g.tutorial.length || g.won) {
+      box.classList.add('hidden');
+      return;
+    }
+    if (this.tutorialShownIdx === g.tutorialIndex && box.dataset.text === g.tutorial[g.tutorialIndex]?.text) return;
+    this.tutorialShownIdx = g.tutorialIndex;
+    const step = g.tutorial[g.tutorialIndex];
+    if (!step) return;
+    box.dataset.text = step.text;
+    box.classList.remove('hidden');
+    box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p>${step.manual ? '<button class="btn primary" data-act="next">Next ›</button>' : ''}`;
+  }
+
+  private showEnd(): void {
+    const g = this.game!;
+    this.endShown = true;
+    this.hidePopup();
+    const stars = g.stars();
+    if (!g.over) saveBest(g.level.id, { score: Math.round(g.score), stars });
+    if (g.won) this.sound.good();
+    const avgDelay = g.completed ? Math.round(g.stats.totalDelay / g.completed) : 0;
+    const isLast = LEVELS.indexOf(g.level) === LEVELS.length - 1;
+    this.dom.overlay.classList.remove('hidden');
+    this.dom.overlay.innerHTML = g.over
+      ? `<div class="card end bad">
+          <div class="end-icon">⚠</div>
+          <h2>Serious incident: ${esc(g.over.reason)}</h2>
+          <p>${esc(g.over.detail)}</p>
+          <p class="muted">Your shift has been ended and the incident is under investigation.</p>
+          ${this.statsHtml(avgDelay)}
+          <div class="end-actions"><button class="btn primary" data-act="retry">Try again</button><button class="btn" data-act="menu">Menu</button><button class="btn ghost" data-act="close">Look at the map</button></div>
+        </div>`
+      : `<div class="card end good">
+          <div class="stars">${'★'.repeat(stars)}<span>${'★'.repeat(3 - stars)}</span></div>
+          <h2>${g.level.tutorial ? 'Tutorial complete!' : 'Shift complete!'}</h2>
+          <p>Score <b>${Math.round(g.score)}</b> of ${g.maxScore} possible.</p>
+          ${this.statsHtml(avgDelay)}
+          <div class="end-actions">${isLast ? '' : '<button class="btn primary" data-act="nextlevel">Next shift ›</button>'}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button></div>
+        </div>`;
+  }
+
+  private statsHtml(avgDelay: number): string {
+    const g = this.game!;
+    const pens = g.scoreEvents.filter((e) => e.points < 0);
+    return `<div class="end-stats">
+      <div><b>${g.stats.arrivals}</b><span>arrivals</span></div>
+      <div><b>${g.stats.departures}</b><span>departures</span></div>
+      <div><b>${g.stats.goArounds}</b><span>go-arounds</span></div>
+      <div><b>${g.stats.separationLosses}</b><span>separation losses</span></div>
+      <div><b>${avgDelay}s</b><span>avg wait</span></div>
+    </div>
+    ${pens.length ? `<details><summary>${pens.length} penalt${pens.length === 1 ? 'y' : 'ies'}</summary><ul class="pens">${pens.map((p) => `<li><b>${Math.round(p.points)}</b> ${esc(p.reason)}</li>`).join('')}</ul></details>` : ''}`;
+  }
+}
+
+function freqFor(icao: string): string {
+  return { KSAN: '118.300', KLGA: '118.700', KLAX: '120.950' }[icao] ?? '118.100';
+}
