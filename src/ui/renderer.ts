@@ -111,7 +111,14 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.fillStyle = C.bg;
     ctx.fillRect(0, 0, this.cam.w, this.cam.h);
     this.drawAirport(game.airport, game);
+    this.drawCells(game, (p) => this.cam.toScreen(p), this.cam.toScreen({ x: 1000, y: 0 }).x - this.cam.toScreen({ x: 0, y: 0 }).x);
     this.drawFinal(game);
+    // Fog / sand veil in poor visibility: the picture is now mostly ground radar.
+    const vis = game.wx.state.visibilityM;
+    if (vis < 3000) {
+      ctx.fillStyle = `rgba(150,160,170,${(0.28 * (1 - vis / 3000)).toFixed(3)})`;
+      ctx.fillRect(0, 0, this.cam.w, this.cam.h);
+    }
     for (const ac of game.aircraft) if (!game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     for (const ac of game.aircraft) if (game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     this.drawOffscreen(game, view);
@@ -525,6 +532,27 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.stroke();
   }
 
+  /** Weather radar returns: green (light), yellow (moderate) and red (heavy) storm cells. `pxPerKm` scales radii. */
+  private drawCells(game: Game, tp: (p: Vec) => Vec, pxPerKm: number): void {
+    const ctx = this.ctx;
+    const colors = ['', '80,200,100', '240,210,60', '240,70,60'];
+    for (const c of game.wx.cells) {
+      const s = tp(c.pos);
+      const r = (c.radius / 1000) * pxPerKm;
+      for (let lvl = 1; lvl <= c.intensity; lvl++) {
+        const rr = r * (1 - (lvl - 1) * 0.3);
+        const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, rr);
+        g.addColorStop(0, `rgba(${colors[lvl]},0.42)`);
+        g.addColorStop(0.7, `rgba(${colors[lvl]},0.22)`);
+        g.addColorStop(1, `rgba(${colors[lvl]},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, rr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
   private drawMinimap(game: Game, view: ViewState): void {
     const ctx = this.ctx;
     const size = Math.min(180, this.cam.w * 0.22);
@@ -543,6 +571,7 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.fill();
     ctx.stroke();
     ctx.clip();
+    this.drawCells(game, tp, 1000 * k);
     // Range rings.
     ctx.strokeStyle = 'rgba(120,200,140,0.18)';
     for (const nm of [2, 4, 6]) {

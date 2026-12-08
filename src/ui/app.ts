@@ -262,8 +262,8 @@ export class App {
       overlay: q('.overlay'),
       mic: q('.mic'),
     };
-    const w = g.level.weather;
-    q('.metar').innerHTML = `<b>${g.airport.icao}</b> wind ${String(w.windDir).padStart(3, '0')}@${w.windKt}${w.gustKt ? `G${w.gustKt}` : ''}kt · vis ${w.visibilitySm}SM${w.ceilingFt ? ` · ceiling ${w.ceilingFt}ft` : ''} · ${esc(w.label)}${w.wet ? ' · <span class="wet">runway wet</span>' : ''}<br>Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b>`;
+    this.metarSig = '';
+    this.updateMetar();
     this.renderer = new Canvas2DRenderer(this.dom.canvas);
     this.onResize();
     this.frameAirport();
@@ -637,9 +637,35 @@ export class App {
     this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
+  private metarSig = '';
+
+  /** METAR, ATIS letter, live wind and runway wind components, LVP and wet runway flags. */
+  private updateMetar(): void {
+    const g = this.game!;
+    const el = this.root.querySelector<HTMLElement>('.metar');
+    if (!el) return;
+    const w = g.windNow();
+    const comp = (name: string, hdg: number) => {
+      const c = g.wx.components(hdg, { ...g.wx.state, windDir: w.windDir, windKt: w.windKt, gustKt: w.gustKt });
+      const head = Math.round(c.head);
+      const cross = Math.round(Math.abs(c.cross));
+      const tail = head < 0;
+      return `<span class="rc${tail && -head >= 5 ? ' bad' : ''}${cross >= 20 ? ' warn' : ''}"><b>${name}</b> ${tail ? `tail ${-head}` : `head ${head}`} · x ${cross}${cross ? (c.cross > 0 ? 'R' : 'L') : ''}</span>`;
+    };
+    const s = g.wx.state;
+    const sig = `${g.metar}|${w.windDir}|${w.windKt}|${w.gustKt}|${s.wet}|${g.wx.lvp}`;
+    if (sig === this.metarSig) return;
+    this.metarSig = sig;
+    const runways = g.arrEnd === g.depEnd ? comp(g.arrEnd.name, g.arrEnd.heading) : `${comp(g.arrEnd.name, g.arrEnd.heading)} ${comp(g.depEnd.name, g.depEnd.heading)}`;
+    el.innerHTML = `<div class="m-row"><span class="atis" title="Current ATIS information">${g.wx.atisLetter}</span><code class="m-code">${esc(g.metar)}</code></div>
+      <div class="m-row">Wind <b>${String(w.windDir).padStart(3, '0')}/${w.windKt}${w.gustKt ? `G${w.gustKt}` : ''}</b> ${runways}${g.wx.lvp ? ' <span class="lvp">LVP</span>' : ''}${s.wet ? ' <span class="wet">runway wet</span>' : ''}</div>
+      <div class="m-row m-cfg">Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b> · ${esc(s.label)}</div>`;
+  }
+
   private updateTop(): void {
     const g = this.game!;
-    const clock = 14 * 3600 + g.t;
+    this.updateMetar();
+    const clock = g.clock;
     const hh = String(Math.floor(clock / 3600) % 24).padStart(2, '0');
     const mm = String(Math.floor(clock / 60) % 60).padStart(2, '0');
     const ss = String(Math.floor(clock) % 60).padStart(2, '0');
@@ -720,7 +746,7 @@ export class App {
 
   private logLine(m: RadioMsg): HTMLElement {
     const line = el('div', `msg ${m.who} ${m.tone ?? ''}`);
-    const clock = 14 * 3600 + m.t;
+    const clock = (this.game?.level.startHour ?? 14) * 3600 + m.t;
     const ts = `${String(Math.floor(clock / 3600) % 24).padStart(2, '0')}:${String(Math.floor(clock / 60) % 60).padStart(2, '0')}`;
     const who = m.who === 'atc' ? 'TWR' : m.who === 'pilot' ? m.callsign ?? '' : '•';
     line.innerHTML = `<span class="ts">${ts}</span><span class="who">${esc(who)}</span><span class="txt">${esc(m.text)}</span>`;

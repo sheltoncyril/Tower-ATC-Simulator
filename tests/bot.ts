@@ -27,10 +27,10 @@ export function botTick(g: Game): void {
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
       if (!runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
     }
-    if (ac.phase === 'holding' && ac.waitReason === 'holdingPoint') {
+    if ((ac.phase === 'holding' && ac.waitReason === 'holdingPoint') || (ac.phase === 'lined' && cmds.includes('clearTakeoff'))) {
       const wakeOk = g.wakeWait(ac).seconds === 0;
       const airborneAhead = g.aircraft.some((o) => o.phase === 'climb' && o.runwayId === ac.runwayId && o.alt < 250);
-      if (!runwayBusy(ac.runwayId, ac) && !arrivalSoon(ac.runwayId, 5500) && wakeOk && !airborneAhead) {
+      if ((ac.phase === 'lined' || !runwayBusy(ac.runwayId, ac)) && !arrivalSoon(ac.runwayId, 5500) && wakeOk && !airborneAhead && !g.weatherOnDeparture(ac)) {
         g.issue({ callsign: cs, kind: 'clearTakeoff' });
       }
     }

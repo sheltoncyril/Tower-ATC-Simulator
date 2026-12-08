@@ -1,14 +1,9 @@
 export type EmergencyKind = 'medical' | 'fuel' | 'engine' | 'departureEngine' | 'rejectedTakeoff';
 
-export interface Weather {
-  windDir: number;
-  windKt: number;
-  gustKt?: number;
-  visibilitySm: number;
-  ceilingFt?: number;
-  wet: boolean;
-  label: string;
-}
+import type { CellSpec, WeatherChange, WeatherSpec } from './weather';
+
+/** Weather a level starts with (see weather.ts for how it evolves). */
+export type Weather = WeatherSpec;
 
 export interface LevelDef {
   id: string;
@@ -32,6 +27,12 @@ export interface LevelDef {
   airlines: string[];
   heavyAirlines: string[];
   weather: Weather;
+  /** Scripted weather changes over the shift (fronts, fog, sand). */
+  weatherChanges?: WeatherChange[];
+  /** Thunderstorm cells drifting across the area. */
+  cells?: CellSpec;
+  /** Local time the shift starts, hours (default 14). */
+  startHour?: number;
   /** Scripted emergencies at given sim times (seconds). */
   emergencies?: { at: number; kind: EmergencyKind }[];
   /** Chance per gusty approach of a pilot-initiated go-around (not penalised). */
@@ -73,8 +74,9 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0,
     airlines: DOMESTIC_WEST,
     heavyAirlines: [],
-    weather: { windDir: 270, windKt: 8, visibilitySm: 10, wet: false, label: 'Clear' },
+    weather: { windDir: 270, windKt: 8, visibilitySm: 10, wet: false, tempC: 19, dewC: 12, label: 'Clear' },
     tutorial: true,
+    startHour: 14,
     seed: 11,
   },
   {
@@ -93,7 +95,8 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0,
     airlines: DOMESTIC_WEST,
     heavyAirlines: [],
-    weather: { windDir: 270, windKt: 10, visibilitySm: 10, wet: false, label: 'Clear skies' },
+    weather: { windDir: 270, windKt: 10, visibilitySm: 10, wet: false, tempC: 22, dewC: 13, label: 'Clear skies' },
+    startHour: 13,
     seed: 101,
   },
   {
@@ -112,7 +115,13 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.1,
     airlines: IRELAND,
     heavyAirlines: ['EIN', 'UAL', 'DAL', 'AAL'],
-    weather: { windDir: 250, windKt: 16, visibilitySm: 6, ceilingFt: 1400, wet: true, label: 'Light rain, broken cloud' },
+    weather: { windDir: 250, windKt: 16, visibilitySm: 6, ceilingFt: 1400, wet: true, tempC: 9, dewC: 6, label: 'Light rain, broken cloud' },
+    startHour: 7,
+    // A cold front arrives mid-shift: the wind veers and freshens with rain, then clears behind it.
+    weatherChanges: [
+      { at: 420, over: 240, windDir: 280, windKt: 18, gustKt: 28, visibilityM: 5000, ceilingFt: 1200, precip: 'RA', qnh: 1006, label: 'Cold front, rain' },
+      { at: 900, over: 300, windDir: 300, windKt: 14, gustKt: 0, visibilityM: 9999, ceilingFt: 3500, precip: '-SHRA', qnh: 1009, label: 'Clearing behind the front' },
+    ],
     seed: 1001,
   },
   {
@@ -131,10 +140,16 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0,
     airlines: DOMESTIC_WEST,
     heavyAirlines: [],
-    weather: { windDir: 260, windKt: 6, visibilitySm: 3, ceilingFt: 900, wet: true, label: 'Marine layer, mist' },
+    weather: { windDir: 260, windKt: 6, visibilitySm: 3, ceilingFt: 900, wet: true, tempC: 16, dewC: 15, label: 'Marine layer, mist' },
     emergencies: [
       { at: 240, kind: 'medical' },
       { at: 600, kind: 'fuel' },
+    ],
+    startHour: 7,
+    // The marine layer thickens into fog around sunrise (low visibility procedures), then burns off.
+    weatherChanges: [
+      { at: 240, over: 240, visibilityM: 500, ceilingFt: 200, precip: 'FG', label: 'Fog' },
+      { at: 780, over: 420, visibilityM: 8000, ceilingFt: 1800, precip: 'BR', label: 'Fog burning off' },
     ],
     seed: 202,
   },
@@ -154,7 +169,9 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.1,
     airlines: LONDON_LGW,
     heavyAirlines: ['VIR', 'TOM', 'UAE'],
-    weather: { windDir: 240, windKt: 9, visibilitySm: 10, wet: false, label: 'Fair weather cumulus' },
+    weather: { windDir: 240, windKt: 9, visibilitySm: 10, wet: false, tempC: 24, dewC: 14, label: 'Fair weather cumulus' },
+    startHour: 10,
+    cells: { from: 500, every: [400, 600], maxIntensity: 2, spread: 7000 },
     seed: 1101,
   },
   {
@@ -173,7 +190,8 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0,
     airlines: DOMESTIC_EAST,
     heavyAirlines: [],
-    weather: { windDir: 200, windKt: 12, visibilitySm: 10, wet: false, label: 'Scattered clouds' },
+    weather: { windDir: 200, windKt: 12, visibilitySm: 10, wet: false, tempC: 26, dewC: 17, label: 'Scattered clouds' },
+    startHour: 17,
     seed: 303,
   },
   {
@@ -192,8 +210,10 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.15,
     airlines: INDIA,
     heavyAirlines: INDIA_LONG,
-    weather: { windDir: 280, windKt: 12, visibilitySm: 5, wet: false, label: 'Haze, westerly breeze' },
+    weather: { windDir: 280, windKt: 12, visibilitySm: 5, wet: false, tempC: 19, dewC: 14, label: 'Haze, westerly breeze' },
     emergencies: [{ at: 480, kind: 'medical' }],
+    startHour: 6,
+    weatherChanges: [{ at: 600, over: 600, visibilityM: 8000, label: 'Haze lifting' }],
     seed: 707,
   },
   {
@@ -212,8 +232,10 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.12,
     airlines: BAVARIA,
     heavyAirlines: ['DLH', 'UAE', 'SIA', 'THA'],
-    weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, label: 'Foehn, clear skies' },
+    weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, tempC: 18, dewC: 4, label: 'Foehn, clear skies' },
     emergencies: [{ at: 540, kind: 'departureEngine' }],
+    startHour: 15,
+    weatherChanges: [{ at: 700, over: 300, windKt: 16, gustKt: 30, label: 'Foehn, gusty' }],
     seed: 1501,
   },
   {
@@ -232,12 +254,14 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0,
     airlines: DOMESTIC_EAST,
     heavyAirlines: [],
-    weather: { windDir: 210, windKt: 18, gustKt: 30, visibilitySm: 4, ceilingFt: 1800, wet: true, label: 'Rain, gusty winds' },
+    weather: { windDir: 210, windKt: 18, gustKt: 30, visibilitySm: 4, ceilingFt: 1800, wet: true, tempC: 27, dewC: 22, label: 'Rain, gusty winds' },
     windshearChance: 0.12,
     emergencies: [
       { at: 300, kind: 'engine' },
       { at: 520, kind: 'rejectedTakeoff' },
     ],
+    startHour: 18,
+    cells: { from: 150, every: [220, 320], maxIntensity: 3, spread: 6000 },
     seed: 404,
   },
   {
@@ -256,7 +280,8 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.3,
     airlines: DOMESTIC_WEST,
     heavyAirlines: LONG_HAUL,
-    weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, label: 'Clear, sea breeze' },
+    weather: { windDir: 250, windKt: 11, visibilitySm: 10, wet: false, tempC: 21, dewC: 12, label: 'Clear, sea breeze' },
+    startHour: 13,
     seed: 505,
   },
   {
@@ -275,12 +300,14 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.4,
     airlines: LONDON_LHR,
     heavyAirlines: TRANSATLANTIC,
-    weather: { windDir: 230, windKt: 14, gustKt: 24, visibilitySm: 7, ceilingFt: 2200, wet: true, label: 'Showers, gusty' },
+    weather: { windDir: 230, windKt: 14, gustKt: 24, visibilitySm: 7, ceilingFt: 2200, wet: true, tempC: 12, dewC: 8, label: 'Showers, gusty' },
     windshearChance: 0.04,
     emergencies: [
       { at: 360, kind: 'medical' },
       { at: 640, kind: 'departureEngine' },
     ],
+    startHour: 8,
+    cells: { from: 300, every: [350, 500], maxIntensity: 2, spread: 8000 },
     seed: 1201,
   },
   {
@@ -299,8 +326,10 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.25,
     airlines: FRANCE,
     heavyAirlines: ['AFR', 'DAL', 'UAE', 'SIA', 'CPA'],
-    weather: { windDir: 250, windKt: 12, visibilitySm: 8, ceilingFt: 3000, wet: false, label: 'Overcast' },
+    weather: { windDir: 250, windKt: 12, visibilitySm: 8, ceilingFt: 3000, wet: false, tempC: 11, dewC: 9, label: 'Overcast' },
     emergencies: [{ at: 420, kind: 'rejectedTakeoff' }],
+    startHour: 9,
+    weatherChanges: [{ at: 500, over: 400, ceilingFt: 700, visibilityM: 4000, precip: '-RA', qnh: 1004, label: 'Warm front, drizzle' }],
     seed: 1401,
   },
   {
@@ -319,9 +348,11 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.3,
     airlines: GERMANY,
     heavyAirlines: ['DLH', 'UAE', 'SIA', 'CPA', 'KAL'],
-    weather: { windDir: 240, windKt: 15, gustKt: 25, visibilitySm: 6, ceilingFt: 1800, wet: true, label: 'Rain showers' },
+    weather: { windDir: 240, windKt: 15, gustKt: 25, visibilitySm: 6, ceilingFt: 1800, wet: true, tempC: 14, dewC: 11, label: 'Rain showers' },
     windshearChance: 0.06,
     emergencies: [{ at: 500, kind: 'fuel' }],
+    startHour: 16,
+    cells: { from: 250, every: [300, 450], maxIntensity: 2, spread: 7000 },
     seed: 1301,
   },
   {
@@ -340,9 +371,11 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.3,
     airlines: SINGAPORE,
     heavyAirlines: SINGAPORE_LONG,
-    weather: { windDir: 210, windKt: 14, gustKt: 28, visibilitySm: 3, ceilingFt: 1200, wet: true, label: 'Thunderstorms, heavy rain' },
+    weather: { windDir: 210, windKt: 14, gustKt: 28, visibilitySm: 3, ceilingFt: 1200, wet: true, tempC: 29, dewC: 25, label: 'Thunderstorms, heavy rain' },
     windshearChance: 0.08,
     emergencies: [{ at: 300, kind: 'medical' }, { at: 660, kind: 'engine' }],
+    startHour: 15,
+    cells: { from: 60, every: [180, 280], maxIntensity: 3, spread: 6000 },
     seed: 1601,
   },
   {
@@ -361,7 +394,9 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.55,
     airlines: GULF,
     heavyAirlines: GULF_LONG,
-    weather: { windDir: 310, windKt: 9, visibilitySm: 6, wet: false, label: 'Clear night, dust haze' },
+    weather: { windDir: 310, windKt: 9, visibilitySm: 6, wet: false, tempC: 30, dewC: 19, label: 'Clear night, dust haze' },
+    startHour: 23,
+    weatherChanges: [{ at: 600, over: 600, visibilityM: 4000, precip: 'DU', label: 'Dust haze thickening' }],
     seed: 808,
   },
   {
@@ -380,13 +415,14 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.35,
     airlines: DOMESTIC_WEST,
     heavyAirlines: LONG_HAUL,
-    weather: { windDir: 240, windKt: 14, gustKt: 22, visibilitySm: 6, wet: false, label: 'Haze, breezy' },
+    weather: { windDir: 240, windKt: 14, gustKt: 22, visibilitySm: 6, wet: false, tempC: 20, dewC: 13, label: 'Haze, breezy' },
     windshearChance: 0.05,
     emergencies: [
       { at: 260, kind: 'departureEngine' },
       { at: 560, kind: 'fuel' },
       { at: 820, kind: 'medical' },
     ],
+    startHour: 17,
     seed: 606,
   },
   {
@@ -405,12 +441,18 @@ export const LEVELS: LevelDef[] = [
     heavyChance: 0.6,
     airlines: GULF,
     heavyAirlines: GULF_LONG,
-    weather: { windDir: 320, windKt: 22, gustKt: 34, visibilitySm: 1.5, ceilingFt: 1200, wet: false, label: 'Blowing sand' },
+    weather: { windDir: 320, windKt: 22, gustKt: 34, visibilitySm: 1.5, ceilingFt: 1200, wet: false, tempC: 38, dewC: 11, label: 'Blowing sand' },
     windshearChance: 0.08,
     emergencies: [
       { at: 300, kind: 'fuel' },
       { at: 540, kind: 'departureEngine' },
       { at: 800, kind: 'rejectedTakeoff' },
+    ],
+    startHour: 13,
+    // The sand gets worse mid-shift (low visibility procedures), then eases.
+    weatherChanges: [
+      { at: 300, over: 300, visibilityM: 500, windKt: 26, gustKt: 38, ceilingFt: 0, precip: 'SA', label: 'Sandstorm' },
+      { at: 1000, over: 400, visibilityM: 3000, windKt: 18, gustKt: 28, label: 'Sandstorm easing' },
     ],
     seed: 909,
   },
