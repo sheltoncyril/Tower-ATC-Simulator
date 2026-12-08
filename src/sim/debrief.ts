@@ -13,6 +13,10 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Conditional line-up used wrongly',
     tip: 'ICAO (Doc 4444 12.2.7, SERA.8015(ec)): "behind the landing A320, line up and wait behind" only when pilot and controller both see the traffic, and it must be the first aircraft to pass in front. Never in low visibility. The US has no conditional line-up (7110.65 3-9-4 ¶1): wait until the runway is free, then "line up and wait".',
   },
+  intersectingRunway: {
+    title: 'Crossing runway not yet clear',
+    tip: 'US crossing runways (7110.65 3-9-8, 3-10-4): a departure may not start its roll, and an arrival may not cross the threshold, until traffic on the crossing runway has passed the intersection, is airborne and turning away, is clear of its runway, or has finished its landing roll and will turn off before the intersection.',
+  },
   departureRunwaySep: {
     title: 'Departures released too close together',
     tip: 'The next departure may not start its roll until the previous one has crossed the runway end (ICAO Doc 4444 7.9.2), or in the US is airborne and 6,000 ft ahead (7110.65 3-9-6).',

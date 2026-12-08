@@ -299,6 +299,13 @@ export const PENALTY = {
    * first to pass, or not seen by controller and pilot (ICAO Doc 4444 12.2.7 / SERA.8015(ec)).
    */
   conditionalMisuse: -60,
+  /**
+   * FAA intersecting runways: a departure rolling (3-9-8 ¶2) or an arrival crossing the threshold
+   * (3-10-4 ¶1) while a preceding aircraft on the crossing runway has not yet met the conditions
+   * (passed the intersection, airborne and turning, clear of its runway, or landing roll completed
+   * with an exit before the intersection).
+   */
+  intersectingRunway: -80,
   /** Departure roll behind a departure that has not crossed the runway end (ICAO 7.9.2) or is not 6,000 ft ahead (FAA 3-9-6). */
   departureRunwaySep: -60,
   /** 3-9-4: more than 90 s in line up and wait with an arrival close in. */
@@ -1425,6 +1432,7 @@ export class Game {
       this.startGoAround(ac, 'windshear');
       return;
     }
+    if (before > 0 && d <= 0) this.checkIntersecting(ac, 'threshold');
     if (d <= -TOUCHDOWN) this.touchdown(ac);
   }
 
@@ -1587,6 +1595,52 @@ export class Game {
       if (o.phase === 'final' && o.runway === ac.runway && o.finalDist < ac.finalDist && ac.finalDist - o.finalDist < 2500) return true;
     }
     return false;
+  }
+
+  /** The node where two different runways cross, or null if they do not. */
+  private intersectionNode(a: string, b: string): string | null {
+    if (a === b) return null;
+    const rb = runwayById(this.airport, b);
+    return runwayById(this.airport, a).nodes.find((n) => rb.nodes.includes(n)) ?? null;
+  }
+
+  /**
+   * The aircraft on a crossing runway that keeps `ac` from rolling or crossing its threshold
+   * (FAA 7110.65 3-9-8 ¶2, 3-10-4 ¶1), or null when every preceding aircraft meets a condition.
+   */
+  intersectingConflict(ac: Aircraft): Aircraft | null {
+    if (this.icao) return null;
+    for (const o of this.aircraft) {
+      if (o === ac) continue;
+      const node = this.intersectionNode(ac.runwayId, o.runwayId);
+      if (!node) continue;
+      const x = this.airport.nodes.get(node)!.pos;
+      const passed = this.alongFrom(o.runway, o.pos) > this.alongFrom(o.runway, x) + 30;
+      if (o.kind === 'departure' && (o.phase === 'takeoff' || o.phase === 'climb')) {
+        // "Has departed and passed the intersection or is turning to avert any conflict."
+        const turning = o.phase === 'climb' && Math.abs(hdgDiff(o.hdg, o.runway.heading)) > 15;
+        if (!passed && !turning) return o;
+      } else if (o.kind === 'arrival' && (this.isLanding(o) || o.phase === 'stopped')) {
+        // Clear of the runway (taxi/holding is not checked), passed the intersection, or landing
+        // roll completed with its exit before the intersection.
+        const exitsBefore = !o.route.slice(o.seg + 1).includes(node);
+        const rollDone = o.phase === 'landing' && o.speed <= EXIT_SPEED + 0.5;
+        if (!passed && !(rollDone && exitsBefore)) return o;
+      }
+    }
+    return null;
+  }
+
+  private checkIntersecting(ac: Aircraft, moment: 'roll' | 'threshold'): void {
+    const o = this.intersectingConflict(ac);
+    if (!o) return;
+    const rule = moment === 'roll' ? '3-9-8' : '3-10-4';
+    const what = moment === 'roll' ? 'started its takeoff roll' : 'crossed the landing threshold';
+    this.penalize(
+      ac,
+      'intersectingRunway',
+      `${ac.callsign} ${what} while ${o.callsign} on the crossing runway ${this.activeName.get(o.runwayId)} had not passed the intersection (7110.65 ${rule})`,
+    );
   }
 
   private runwaysConflict(a: string, b: string): boolean {
@@ -2266,6 +2320,7 @@ export class Game {
     ac.pos = { ...this.airport.nodes.get(order[0])!.pos };
     ac.hdg = ac.runway.heading;
     ac.phase = 'takeoff';
+    this.checkIntersecting(ac, 'roll');
     const leader = this.departureAheadTooClose(ac);
     if (leader) {
       this.penalize(
