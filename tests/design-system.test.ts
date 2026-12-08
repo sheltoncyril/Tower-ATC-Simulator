@@ -1,0 +1,40 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+// Guards for the UI design system in src/styles: colours and sizes come from
+// tokens.css, every token used exists, and the UI uses icons rather than emoji.
+const STYLES = join(__dirname, '..', 'src', 'styles');
+const files = readdirSync(STYLES).filter((f) => f.endsWith('.css'));
+const read = (f: string) => readFileSync(f, 'utf8');
+const tokens = read(join(STYLES, 'tokens.css'));
+const defined = new Set([...tokens.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+const app = read(join(__dirname, '..', 'src', 'ui', 'app.ts'));
+
+describe('design system', () => {
+  it('style.css imports every stylesheet, tokens first', () => {
+    const entry = read(join(__dirname, '..', 'src', 'style.css'));
+    const imports = [...entry.matchAll(/@import '\.\/styles\/([\w-]+\.css)'/g)].map((m) => m[1]);
+    expect(imports[0]).toBe('tokens.css');
+    expect([...imports].sort()).toEqual([...files].sort());
+  });
+
+  it.each(files.filter((f) => f !== 'tokens.css'))('%s uses tokens, not raw hex colours', (f) => {
+    const hex = read(join(STYLES, f)).match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+    expect(hex).toEqual([]);
+  });
+
+  it('every custom property used is defined (no typos)', () => {
+    // Properties set locally on a component, e.g. a strip's --kind or a command's --intent.
+    const local = new Set<string>();
+    for (const f of files) for (const m of read(join(STYLES, f)).matchAll(/(--[\w-]+)\s*:/g)) local.add(m[1]);
+    const used = new Set<string>();
+    for (const src of [...files.map((f) => read(join(STYLES, f))), app]) for (const m of src.matchAll(/var\((--[\w-]+)/g)) used.add(m[1]);
+    const missing = [...used].filter((v) => !defined.has(v) && !local.has(v));
+    expect(missing).toEqual([]);
+  });
+
+  it('the UI uses SVG icons, not emoji', () => {
+    expect(app.match(/\p{Extended_Pictographic}/gu) ?? []).toEqual([]);
+  });
+});

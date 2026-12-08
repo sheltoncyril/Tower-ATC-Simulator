@@ -45,9 +45,9 @@ export class Camera {
 }
 
 const C = {
-  bg: '#14261c',
-  grass: '#1b3325',
-  water: '#10263d',
+  bg: '#131b18',
+  grass: '#17221e',
+  water: '#0f1f2e',
   waterLabel: '#3d6a94',
   apron: '#2b343d',
   terminal: '#46525e',

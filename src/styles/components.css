@@ -1,0 +1,93 @@
+/* Reusable components. Screens compose these; they should rarely need new colours. */
+
+/* ---------- Button ----------
+ * .btn            neutral control
+ * .btn.primary    the one main action on a surface (high-contrast neutral)
+ * .btn.ghost      low-emphasis, borderless
+ * .btn.danger     destructive / abort
+ * .btn.sm         compact (strips, popups)
+ * .btn.icon       square, for a single glyph or SVG
+ * .btn.on         toggled on (segmented controls, view toggles)
+ */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  height: var(--control-h); padding: 0 var(--s-3);
+  background: var(--surface-2); border: 1px solid var(--rule-strong); border-radius: var(--radius-2);
+  font-size: var(--fs-sm); font-weight: 500; line-height: 1; white-space: nowrap;
+  cursor: pointer; user-select: none;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.btn:hover { background: var(--surface-3); border-color: var(--rule-hover); }
+.btn:active { background: var(--surface-4); }
+.btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn.primary { background: var(--text-1); border-color: var(--text-1); color: var(--text-inverse); font-weight: 600; }
+.btn.primary:hover { background: var(--text-max); border-color: var(--text-max); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+.btn.ghost:hover { background: var(--surface-3); color: var(--text-1); }
+.btn.danger { border-color: rgb(255 93 85 / 0.55); color: var(--text-em); }
+.btn.danger:hover { background: var(--em-wash); }
+.btn.sm { height: var(--control-h-sm); padding: 0 var(--s-2); font-size: var(--fs-xs); gap: var(--s-1); }
+.btn.icon { width: var(--control-h); padding: 0; }
+.btn.on { background: var(--surface-4); border-color: var(--text-2); color: var(--text-1); }
+
+/* ---------- Segmented control ---------- */
+.seg { display: inline-flex; border: 1px solid var(--rule-strong); border-radius: var(--radius-2); overflow: hidden; background: var(--surface-2); }
+.seg .btn { border: 0; border-radius: 0; height: calc(var(--control-h) - 2px); min-width: 38px; padding: 0 var(--s-2); background: transparent; color: var(--text-2); font-family: var(--font-data); font-size: var(--fs-xs); }
+.seg .btn + .btn { border-left: 1px solid var(--rule); }
+.seg .btn:hover { background: var(--surface-3); color: var(--text-1); }
+.seg .btn.on { background: var(--text-1); color: var(--text-inverse); font-weight: 700; }
+
+/* ---------- Panel ---------- */
+.panel { background: var(--surface-1); border: 1px solid var(--rule); border-radius: var(--radius-2); }
+.panel > h2, .panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-2) var(--s-4); border-bottom: 1px solid var(--rule); font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-2); }
+.panel-body { padding: var(--s-3) var(--s-4) var(--s-4); font-size: var(--fs-sm); line-height: var(--lh-body); color: var(--text-2); }
+.panel-body b { color: var(--text-1); }
+.panel-body p + p, .panel-body p + ul, .panel-body ul + p { margin-top: var(--s-2); }
+
+/* ---------- Tag (small inline label) ---------- */
+.tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border: 1px solid var(--rule-strong); border-radius: var(--radius-1); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); white-space: nowrap; }
+.tag.em { color: var(--em); border-color: rgb(255 93 85 / 0.45); background: var(--em-wash); }
+.tag.info { color: var(--info); border-color: rgb(180 155 255 / 0.45); background: var(--info-wash); }
+.tag.warn { color: var(--warn); border-color: rgb(242 207 91 / 0.45); background: var(--warn-wash); }
+
+/* ---------- Readout (label over value, like a display window) ---------- */
+.ro { display: inline-flex; flex-direction: column; justify-content: center; gap: 1px; line-height: 1.1; }
+.ro small { font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-3); }
+.ro b { font-family: var(--font-data); font-size: var(--fs-md); font-weight: 600; color: var(--text-1); }
+.ro b.neg { color: var(--em); }
+.ro i { font-style: normal; font-family: var(--font-data); font-size: var(--fs-xs); color: var(--text-3); }
+
+/* ---------- Form fields ---------- */
+.field { display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-xs); color: var(--text-2); }
+select, input[type='text'], input[type='url'], textarea {
+  width: 100%; min-height: var(--control-h); padding: 0 var(--s-2);
+  background: var(--surface-0); color: var(--text-1);
+  border: 1px solid var(--rule-strong); border-radius: var(--radius-2); font-size: var(--fs-sm);
+}
+textarea { padding: var(--s-2); font-family: var(--font-data); font-size: var(--fs-xs); resize: vertical; word-break: break-all; }
+select:hover, input[type='text']:hover, input[type='url']:hover, textarea:hover { border-color: var(--rule-hover); }
+select:focus-visible, input:focus-visible, textarea:focus-visible { outline: none; border-color: var(--rule-focus); box-shadow: 0 0 0 1px var(--rule-focus); }
+
+/* Switch: a checkbox styled as a toggle. Markup: <label class="switch"><input type="checkbox"> Text</label> */
+.switch { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: var(--control-h); font-size: var(--fs-sm); color: var(--text-1); cursor: pointer; }
+.switch input { appearance: none; flex: none; order: 2; width: 32px; height: 18px; margin: 0; border-radius: 9px; background: var(--surface-4); border: 1px solid var(--rule-strong); position: relative; cursor: pointer; transition: background var(--dur) var(--ease); }
+.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-2); transition: transform var(--dur) var(--ease), background var(--dur) var(--ease); }
+.switch input:checked { background: var(--ok); border-color: var(--ok); }
+.switch input:checked::after { transform: translateX(14px); background: var(--text-inverse); }
+
+/* ---------- Overlay + dialog card ---------- */
+.overlay { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; z-index: 10; padding: var(--s-4); backdrop-filter: blur(2px); }
+.card { position: relative; background: var(--surface-1); border: 1px solid var(--rule-strong); border-radius: var(--radius-2); padding: var(--s-5); max-width: 640px; width: 100%; max-height: 92vh; overflow: auto; box-shadow: var(--shadow-float); }
+.card::before { content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: var(--text-3); }
+.card h2 { font-size: var(--fs-xl); line-height: var(--lh-tight); font-weight: 600; margin: 0 0 var(--s-2); }
+.card p { color: var(--text-2); font-size: var(--fs-md); }
+.card p + p { margin-top: var(--s-2); }
+.card .eyebrow { display: block; margin-bottom: var(--s-2); }
+
+/* ---------- Data table ---------- */
+.dtable { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.dtable td { padding: 5px 0; border-top: 1px solid var(--rule); vertical-align: top; color: var(--text-2); }
+.dtable tr:first-child td { border-top: 0; }
+.dtable td.num { text-align: right; font-family: var(--font-data); white-space: nowrap; padding-left: var(--s-3); color: var(--em); }
+.dtable td.key { width: 1%; padding-right: var(--s-3); }
