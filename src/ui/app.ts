@@ -59,6 +59,30 @@ async function copyText(text: string, status: HTMLElement): Promise<void> {
   }
 }
 
+/** Inline SVG icons (stroke-based, inherit currentColor). No emoji in the UI. */
+const svg = (d: string, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${d}</svg>`;
+const ICON = {
+  tower: svg('<path d="M9 21h6M10 21l1-11h2l1 11M7 10h10l-1.5-4h-7zM12 6V3"/>'),
+  chevron: svg('<path d="M9 6l6 6-6 6"/>'),
+  back: svg('<path d="M15 6l-6 6 6 6"/>'),
+  pause: svg('<path d="M8 5v14M16 5v14"/>', ' stroke-width="3"'),
+  play: svg('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'),
+  mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  minus: svg('<path d="M5 12h14"/>'),
+  recentre: svg('<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
+  replay: svg('<path d="M4 12a8 8 0 103-6.2M4 4v4h4"/>'),
+  check: svg('<path d="M5 12l5 5 9-10"/>'),
+  alert: svg('<path d="M12 3l10 18H2zM12 10v4M12 17.5v.5"/>'),
+  cube: svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
+  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
+};
+
+/** Difficulty as a 4-step meter rather than a colour, so colour stays reserved for traffic and safety. */
+const DIFF_STEPS: Record<LevelDef['difficulty'], number> = { Tutorial: 1, Easy: 1, Medium: 2, Hard: 3, Expert: 4 };
+const diffMeter = (d: LevelDef['difficulty']) =>
+  `<span class="diff-meter" aria-hidden="true">${[1, 2, 3, 4].map((i) => `<i${i <= DIFF_STEPS[d] ? ' class="on"' : ''}></i>`).join('')}</span>`;
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export class App {
@@ -160,56 +184,68 @@ export class App {
     this.root.innerHTML = '';
     const menu = el('div', 'menu');
     menu.innerHTML = `
-      <header class="menu-head">
-        <div class="logo">
-          <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true"><path fill="#4fd1ff" d="M30 4h4l2 10h8v6h-6l-2 34h6v6H22v-6h6l-2-34h-6v-6h8z"/><circle cx="32" cy="17" r="5" fill="#14261c"/></svg>
-        </div>
-        <div>
-          <h1>Tower ATC Simulator</h1>
-          <p class="sub">Work the tower at real airports. Clear aircraft to land and take off, taxi them safely, and handle emergencies. One serious incident ends your shift.</p>
-        </div>
+      <header class="menu-bar">
+        <div class="brand">${ICON.tower}<span>Tower ATC Simulator</span></div>
+        <span class="spacer"></span>
+        <span class="meta">LOCAL CONTROL</span>
       </header>
       <div class="menu-body">
-        <section>
-          <h2>Choose your shift</h2>
+        <main>
+          <div class="menu-intro">
+            <h1>Work the tower at real airports.</h1>
+            <p>Clear aircraft to land and take off, taxi them safely and handle emergencies. One serious incident ends your shift.</p>
+          </div>
+          <div class="section-head"><h2>Choose your shift</h2><span>${LEVELS.length} shifts</span></div>
           <div class="levels"></div>
-        </section>
-        <aside class="howto">
-          <h2>How to play</h2>
-          <ul>
-            <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
-            <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>.</li>
-            <li><b>Arrivals</b> (blue) need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear an arrival to land only once the runway is free.</li>
-            <li><b>Departures</b> (orange) need taxi, then line up and wait / cleared for takeoff.</li>
-            <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
-            <li><b>Emergencies</b> (red, MAYDAY / PAN) need priority: keep the runway clear for them.</li>
-          </ul>
-          <h3>Penalties</h3>
-          <ul class="pen">
-            <li>Go-around for no clearance <b>-150</b></li>
-            <li>Runway not clear when the arrival reaches the threshold <b>-200</b></li>
-            <li>Loss of separation <b>-250</b></li>
-            <li>Wake turbulence: rolling less than 2 min behind a heavy, 3 min behind an A380 (the strip shows a WAKE timer) <b>-100</b></li>
-            <li>Line up and wait over 90 s with an arrival close in <b>-60</b></li>
-            <li>Missing a wrong readback (pilots sometimes drop a hold short or read back the wrong runway: press <kbd>N</kbd> or say "negative" within 20 s) <b>-120</b></li>
-            <li>Long delays reduce each flight's <b>+100</b></li>
-          </ul>
-          <h3>Game over</h3>
-          <p>Two aircraft on a runway (or intersection) during a takeoff or landing, a collision, a near mid-air, or an emergency aircraft running out of fuel.</p>
-          <div class="settings">
-            <label><input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}> Sound effects</label>
-            <label><input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}> Pilot voices (text-to-speech)</label>
-            <label>Voice input <select id="opt-engine">
-              <option value="browser" ${this.voice.engine === 'browser' ? 'selected' : ''}>Browser speech recognition</option>
-              <option value="whisper" ${this.voice.engine === 'whisper' ? 'selected' : ''}>Local Whisper server (private, offline)</option>
-            </select></label>
-            <label class="whisper-url ${this.voice.engine === 'whisper' ? '' : 'hidden'}">Whisper endpoint <input id="opt-whisper" type="url" value="${esc(this.voice.url)}" spellcheck="false"></label>
-          </div>
-          <div class="mp">
-            <h3>Multiplayer <span class="exp">experimental</span></h3>
-            <p>Two controllers, one airport, as in a real tower: one works <b>Tower</b> (runways, landings, takeoffs, crossings), the other <b>Ground</b> (taxiing). Peer to peer: no account and no server, you swap two codes in any chat app.</p>
-            <div class="mp-btns"><button class="btn" data-mp="host">Host a shift</button><button class="btn" data-mp="join">Join a shift</button></div>
-          </div>
+        </main>
+        <aside class="side">
+          <section class="panel howto">
+            <h2>How to play</h2>
+            <div class="panel-body">
+              <ul>
+                <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
+                <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>.</li>
+                <li><span class="legend arr"></span><b>Arrivals</b> need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear an arrival to land only once the runway is free.</li>
+                <li><span class="legend dep"></span><b>Departures</b> need taxi, then line up and wait / cleared for takeoff.</li>
+                <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
+                <li><span class="legend em"></span><b>Emergencies</b> (MAYDAY / PAN) need priority: keep the runway clear for them.</li>
+              </ul>
+            </div>
+          </section>
+          <section class="panel pen">
+            <h2>Penalties</h2>
+            <div class="panel-body">
+              <table class="dtable">
+                <tr><td>Go-around for no clearance</td><td class="num">-150</td></tr>
+                <tr><td>Runway not clear when the arrival reaches the threshold</td><td class="num">-200</td></tr>
+                <tr><td>Loss of separation</td><td class="num">-250</td></tr>
+                <tr><td>Wake turbulence: rolling less than 2 min behind a heavy, 3 min behind an A380 (the strip shows a WAKE timer)</td><td class="num">-100</td></tr>
+                <tr><td>Line up and wait over 90 s with an arrival close in</td><td class="num">-60</td></tr>
+                <tr><td>Missing a wrong readback (pilots sometimes drop a hold short or read back the wrong runway: press <kbd>N</kbd> or say "negative" within 20 s)</td><td class="num">-120</td></tr>
+              </table>
+              <p>Long delays also eat into each flight's +100.</p>
+              <p><b>Game over:</b> two aircraft on a runway (or intersection) during a takeoff or landing, a collision, a near mid-air, or an emergency aircraft running out of fuel.</p>
+            </div>
+          </section>
+          <section class="panel settings">
+            <h2>Settings</h2>
+            <div class="panel-body">
+              <label class="switch">Sound effects <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
+              <label class="switch">Pilot voices (text-to-speech) <input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}></label>
+              <label class="field">Voice input <select id="opt-engine">
+                <option value="browser" ${this.voice.engine === 'browser' ? 'selected' : ''}>Browser speech recognition</option>
+                <option value="whisper" ${this.voice.engine === 'whisper' ? 'selected' : ''}>Local Whisper server (private, offline)</option>
+              </select></label>
+              <label class="field whisper-url ${this.voice.engine === 'whisper' ? '' : 'hidden'}">Whisper endpoint <input id="opt-whisper" type="url" value="${esc(this.voice.url)}" spellcheck="false"></label>
+            </div>
+          </section>
+          <section class="panel mp">
+            <h2>Multiplayer <span class="tag info exp">Experimental</span></h2>
+            <div class="panel-body">
+              <p>Two controllers, one airport, as in a real tower: one works <b>Tower</b> (runways, landings, takeoffs, crossings), the other <b>Ground</b> (taxiing). Peer to peer: no account and no server, you swap two codes in any chat app.</p>
+              <div class="mp-btns"><button class="btn" data-mp="host">Host a shift</button><button class="btn" data-mp="join">Join a shift</button></div>
+            </div>
+          </section>
         </aside>
       </div>
       <footer class="menu-foot">Airport layouts are simplified for gameplay and are not for real-world navigation.</footer>`;
@@ -219,17 +255,18 @@ export class App {
       const b = best[lv.id];
       const card = el('button', `level-card diff-${lv.difficulty.toLowerCase()}`);
       card.innerHTML = `
-        <div class="lc-top"><span class="icao">${lv.airport}</span><span class="diff">${lv.difficulty}</span></div>
-        <div class="lc-title">${esc(lv.title)}</div>
-        <div class="lc-ap">${esc(ap.name)} · ${esc(ap.city)}</div>
-        <div class="lc-blurb">${esc(lv.blurb)}</div>
-        <div class="lc-meta">
-          <span>Land ${lv.arrivalRunway} · Depart ${lv.departureRunway}</span>
-          <span>${lv.tutorial ? 'Guided' : `${lv.goal} flights`}</span>
-          <span>${esc(lv.weather.label)}</span>
-          ${lv.emergencies?.length ? '<span class="em">Emergencies</span>' : ''}
-        </div>
-        <div class="lc-best">${b ? `Best ${Math.round(b.score)} ${'★'.repeat(b.stars)}${'☆'.repeat(3 - b.stars)}` : 'Not played yet'}</div>`;
+        <span class="lc-id"><span class="icao">${lv.airport}</span><span class="diff">${diffMeter(lv.difficulty)}${lv.difficulty}</span></span>
+        <span class="lc-main">
+          <span class="lc-title">${esc(lv.title)}</span>
+          <span class="lc-ap">${esc(ap.name)} · ${esc(ap.city)}</span>
+          <span class="lc-blurb">${esc(lv.blurb)}</span>
+        </span>
+        <span class="lc-meta">
+          <span class="lc-rwy"><span><small>ARR</small>${lv.arrivalRunway}</span><span><small>DEP</small>${lv.departureRunway}</span></span>
+          <span class="lc-tags"><span class="tag">${lv.tutorial ? 'Guided' : `${lv.goal} flights`}</span><span class="tag">${esc(lv.weather.label)}</span>${lv.emergencies?.length ? '<span class="tag em">Emergencies</span>' : ''}</span>
+          <span class="lc-best${b ? ' played' : ''}">${b ? `Best ${Math.round(b.score)} <span class="rating" aria-label="${b.stars} of 3 stars">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></span>` : 'Not flown yet'}</span>
+        </span>
+        <span class="lc-go">${ICON.chevron}</span>`;
       card.onclick = () => this.start(lv);
       list.appendChild(card);
     }
@@ -435,14 +472,16 @@ export class App {
     const wrap = el('div', `game${this.net?.mode === 'guest' ? ' guest' : ''}`);
     wrap.innerHTML = `
       <header class="topbar">
-        <button class="btn ghost" data-act="menu" title="Back to menu">☰ Menu</button>
-        <div class="tb-title"><b>${g.airport.icao}</b> ${esc(g.level.title)}</div>
+        <button class="btn ghost" data-act="menu" title="Back to menu">${ICON.back}<span class="lbl">Menu</span></button>
+        <span class="tb-sep"></span>
+        <div class="tb-title"><b>${g.airport.icao}</b> <span>${esc(g.level.title)}</span></div>
         <div class="tb-stats"></div>
-        <div class="speed" role="group" aria-label="Simulation speed">
-          ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}">${s === 0 ? '❚❚' : `${s}x`}</button>`).join('')}
+        <span class="tb-sep"></span>
+        <div class="speed seg" role="group" aria-label="Simulation speed">
+          ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${s === 0 ? ICON.pause : `${s}×`}</button>`).join('')}
         </div>
-        <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">3D tower view</button>
-        <button class="btn ghost" data-act="help" title="Help">?</button>
+        <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
+        <button class="btn ghost icon" data-act="help" title="Help (?)" aria-label="Help">${ICON.help}</button>
       </header>
       <div class="main">
         <div class="map">
@@ -451,7 +490,7 @@ export class App {
           <div class="tutorial hidden"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
-          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in">+</button><button class="btn" data-act="zoomout" title="Zoom out">−</button><button class="btn" data-act="recentre" title="Re-centre on the airport">⌖</button></div>
+          <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Re-centre on the airport" aria-label="Re-centre on the airport">${ICON.recentre}</button></div>
         </div>
         <aside class="strips"></aside>
       </div>
@@ -459,8 +498,8 @@ export class App {
         <div class="log" aria-live="polite"></div>
         <form class="tx">
           <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
-          <input type="text" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
-          <button class="btn mic" type="button" title="Speak an instruction (browser speech recognition)">🎙</button>
+          <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
+          <button class="btn icon mic" type="button" title="Speak an instruction (V)" aria-label="Speak an instruction">${ICON.mic}</button>
           <button class="btn primary" type="submit">Transmit</button>
           <div class="feedback"></div>
         </form>
@@ -936,10 +975,10 @@ export class App {
     const hh = String(Math.floor(clock / 3600) % 24).padStart(2, '0');
     const mm = String(Math.floor(clock / 60) % 60).padStart(2, '0');
     const ss = String(Math.floor(clock) % 60).padStart(2, '0');
-    const html = `<span class="clock">${hh}:${mm}:${ss}</span>
-      <span>Score <b class="${g.score < 0 ? 'neg' : ''}">${Math.round(g.score)}</b></span>
-      <span>Flights <b>${g.completed}</b>/${g.level.tutorial ? '3' : g.level.goal}</span>
-      <span title="Go-arounds">GA <b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? '' : ' (offline)'}</span>` : ''}`;
+    const html = `<span class="ro clock"><small>Local</small><b>${hh}:${mm}:${ss}</b></span>
+      <span class="ro"><small>Score</small><b class="${g.score < 0 ? 'neg' : ''}">${Math.round(g.score)}</b></span>
+      <span class="ro"><small>Flights</small><b>${g.completed}<i>/${g.level.tutorial ? '3' : g.level.goal}</i></b></span>
+      <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? '' : ' (offline)'}</span>` : ''}`;
     if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
     this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === this.speedIdx));
   }
@@ -1045,7 +1084,7 @@ export class App {
     if (!step) return;
     box.dataset.text = step.text;
     box.classList.remove('hidden');
-    box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p>${step.manual ? '<button class="btn primary" data-act="next">Next ›</button>' : ''}`;
+    box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p>${step.manual ? `<button class="btn primary sm" data-act="next">Next${ICON.chevron}</button>` : ''}`;
   }
 
   private showEnd(): void {
@@ -1060,7 +1099,8 @@ export class App {
     this.dom.overlay.classList.remove('hidden');
     if (this.net?.mode === 'guest') {
       this.dom.overlay.innerHTML = `<div class="card end ${g.over ? 'bad' : 'good'}">
-          <h2>${g.over ? `Serious incident: ${esc(g.over.reason)}` : 'Shift complete!'}</h2>
+          <div class="end-status">${g.over ? ICON.alert : ICON.check}${g.over ? 'Serious incident' : 'Shift complete'}</div>
+          <h2>${g.over ? esc(g.over.reason) : 'Shift complete'}</h2>
           ${g.over ? `<p>${esc(g.over.detail)}</p>` : `<p>Team score <b>${Math.round(g.score)}</b> of ${g.maxScore} possible.</p>`}
           ${this.statsHtml(avgDelay)}
           <p class="muted">The host can start another shift; you will join it automatically.</p>
@@ -1070,19 +1110,19 @@ export class App {
     }
     this.dom.overlay.innerHTML = g.over
       ? `<div class="card end bad">
-          <div class="end-icon">⚠</div>
-          <h2>Serious incident: ${esc(g.over.reason)}</h2>
+          <div class="end-status">${ICON.alert}Serious incident · shift ended</div>
+          <h2>${esc(g.over.reason)}</h2>
           <p>${esc(g.over.detail)}</p>
           <p class="muted">Your shift has been ended and the incident is under investigation.</p>
           ${this.statsHtml(avgDelay)}
           <div class="end-actions"><button class="btn primary" data-act="retry">Try again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}<button class="btn ghost" data-act="close">Look at the map</button></div>
         </div>`
       : `<div class="card end good">
-          <div class="stars">${'★'.repeat(stars)}<span>${'★'.repeat(3 - stars)}</span></div>
-          <h2>${g.level.tutorial ? 'Tutorial complete!' : 'Shift complete!'}</h2>
-          <p>Score <b>${Math.round(g.score)}</b> of ${g.maxScore} possible.</p>
+          <div class="end-status">${ICON.check}${g.level.tutorial ? 'Tutorial complete' : 'Shift complete'}</div>
+          <h2>${esc(g.level.title)}</h2>
+          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars">${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>
           ${this.statsHtml(avgDelay)}
-          <div class="end-actions">${isLast ? '' : '<button class="btn primary" data-act="nextlevel">Next shift ›</button>'}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}</div>
+          <div class="end-actions">${isLast ? '' : `<button class="btn primary" data-act="nextlevel">Next shift${ICON.chevron}</button>`}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}</div>
         </div>`;
   }
 
@@ -1093,7 +1133,7 @@ export class App {
   private replayButton(): string {
     const secs = Math.round(this.rec.end - this.rec.start);
     if (this.rec.frames.length < 4 || secs < 5) return '';
-    return `<button class="btn" data-act="replay" title="Watch what happened in the last ${secs >= 90 ? 'two minutes' : `${secs} seconds`}">⟲ Replay last ${secs >= 90 ? '2 min' : `${secs} s`}</button>`;
+    return `<button class="btn" data-act="replay" title="Watch what happened in the last ${secs >= 90 ? 'two minutes' : `${secs} seconds`}">${ICON.replay}Replay last ${secs >= 90 ? '2 min' : `${secs} s`}</button>`;
   }
 
   private enterReplay(): void {
@@ -1114,7 +1154,7 @@ export class App {
       'div',
       'replay-bar',
       `<span class="rp-tag">REPLAY</span>
-       <button class="btn" data-act="replayplay" title="Play / pause (Space)">❚❚</button>
+       <button class="btn icon" data-act="replayplay" title="Play / pause (Space)" aria-label="Play or pause">${ICON.pause}</button>
        <input type="range" min="${player.start}" max="${player.end}" step="0.1" value="${player.start}" aria-label="Replay position" />
        <span class="rp-time"></span>
        <button class="btn primary" data-act="replayexit">Back to results</button>`,
@@ -1141,7 +1181,12 @@ export class App {
     if (!r.scrubbing) range.value = String(p.t);
     const left = Math.max(0, Math.round(p.end - p.t));
     (bar.querySelector('.rp-time') as HTMLElement).textContent = `${this.clockText(p.t)} · ${left ? `${left}s to the end` : 'end'}`;
-    (bar.querySelector('[data-act="replayplay"]') as HTMLElement).textContent = this.speedIdx === 0 ? '▶' : '❚❚';
+    const pp = bar.querySelector('[data-act="replayplay"]') as HTMLElement;
+    const icon = this.speedIdx === 0 ? 'play' : 'pause';
+    if (pp.dataset.icon !== icon) {
+      pp.dataset.icon = icon;
+      pp.innerHTML = ICON[icon];
+    }
   }
 
   private exitReplay(): void {
