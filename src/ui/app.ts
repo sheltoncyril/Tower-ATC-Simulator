@@ -14,6 +14,7 @@ import { Sound } from './audio';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
 import { pickRadius, pinchStep, type Pt } from './gestures';
+import { applyDisplayStyle, canvasRatio, DISPLAY_STYLES, type DisplayStyle, isDisplayStyle } from './theme';
 import { whisperPrompt } from './wav';
 import { WhisperServerSpeechInput } from './whisper';
 
@@ -102,6 +103,8 @@ export class App {
   /** Speech backend: the browser's recogniser, or a Whisper server on the player's machine. */
   private voice: { engine: 'browser' | 'whisper'; url: string } = { engine: 'browser', url: 'http://127.0.0.1:8080/inference' };
   private raf = 0;
+  /** Display style: the default modern look or the optional 8-bit one. */
+  private style: DisplayStyle = 'modern';
   private resizeObs: ResizeObserver | null = null;
   /** Radio messages that arrived while the phone layout showed the Strips tab. */
   private unread = 0;
@@ -137,17 +140,19 @@ export class App {
         const s = JSON.parse(saved);
         this.sound.muted = !!s.muted;
         this.sound.voices = !!s.voices;
+        if (isDisplayStyle(s.style)) this.style = s.style;
         if (s.voice?.engine === 'whisper' || s.voice?.engine === 'browser') this.voice = { engine: s.voice.engine, url: String(s.voice.url || this.voice.url) };
       } catch {
         /* ignore */
       }
     }
+    applyDisplayStyle(this.style);
     this.makeSpeech();
     this.showMenu();
   }
 
   private saveSettings(): void {
-    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices, voice: this.voice }));
+    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices, voice: this.voice, style: this.style }));
     this.makeSpeech();
   }
 
@@ -238,6 +243,9 @@ export class App {
             <div class="panel-body">
               <label class="switch">Sound effects <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
               <label class="switch">Pilot voices (text-to-speech) <input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}></label>
+              <label class="field">Display style <select id="opt-style">
+                ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}" ${this.style === k ? 'selected' : ''}>${DISPLAY_STYLES[k]}</option>`).join('')}
+              </select></label>
               <label class="field">Voice input <select id="opt-engine">
                 <option value="browser" ${this.voice.engine === 'browser' ? 'selected' : ''}>Browser speech recognition</option>
                 <option value="whisper" ${this.voice.engine === 'whisper' ? 'selected' : ''}>Local Whisper server (private, offline)</option>
@@ -283,6 +291,13 @@ export class App {
     };
     (menu.querySelector('#opt-voices') as HTMLInputElement).onchange = (e) => {
       this.sound.voices = (e.target as HTMLInputElement).checked;
+      this.saveSettings();
+    };
+    const style = menu.querySelector('#opt-style') as HTMLSelectElement;
+    style.onchange = () => {
+      if (!isDisplayStyle(style.value)) return;
+      this.style = style.value;
+      applyDisplayStyle(this.style);
       this.saveSettings();
     };
     const engine = menu.querySelector('#opt-engine') as HTMLSelectElement;
@@ -558,7 +573,7 @@ export class App {
     const r = this.dom.map.getBoundingClientRect();
     const keep = { ...this.renderer.cam.center };
     const oldScale = this.renderer.cam.scale;
-    this.renderer.resize(r.width, r.height, window.devicePixelRatio || 1);
+    this.renderer.resize(r.width, r.height, canvasRatio(this.style, window.devicePixelRatio));
     this.tower3d?.resize();
     this.renderer.cam.center = keep;
     this.renderer.cam.scale = oldScale;

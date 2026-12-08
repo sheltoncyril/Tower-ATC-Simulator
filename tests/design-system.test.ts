@@ -19,7 +19,8 @@ describe('design system', () => {
     expect([...imports].sort()).toEqual([...files].sort());
   });
 
-  it.each(files.filter((f) => f !== 'tokens.css'))('%s uses tokens, not raw hex colours', (f) => {
+  // Token files: the default tokens and the optional 8-bit style's token overrides.
+  it.each(files.filter((f) => !['tokens.css', 'pixel.css'].includes(f)))('%s uses tokens, not raw hex colours', (f) => {
     const hex = read(join(STYLES, f)).match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
     expect(hex).toEqual([]);
   });
