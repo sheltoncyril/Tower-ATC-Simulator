@@ -17,6 +17,7 @@ import type { DisruptionKind, EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
 import { type Role, roleCan, ROLE_NAMES } from './roles';
+import { type Expedite, type HoldShort, type TaxiSequence, type TaxiSuggestions, TaxiRules } from './taxi';
 import { type Cell, WeatherSim, type WeatherState } from './weather';
 
 // ---------------------------------------------------------------------------
@@ -95,6 +96,15 @@ export interface Aircraft {
   readbackAt?: number;
   /** An incorrect readback the controller has not corrected yet. */
   readbackError?: ReadbackError | null;
+  // Taxi instructions beyond the route (see taxi.ts)
+  /** Hold short of a taxiway inside the taxi clearance (FAA 3-7-2 / ICAO 1.4.8 d). */
+  holdShort?: HoldShort | null;
+  /** Follow / give way to / behind another aircraft (FAA 3-7-2, ICAO 1.4.7 t, x). */
+  sequence?: TaxiSequence | null;
+  /** Id of the aircraft met head-on: stopped and asking for instructions. */
+  headOn?: number | null;
+  /** Expedite taxi / crossing (FAA 3-7-2 ¶10, ICAO 1.4.7 aa, 1.4.9 c). */
+  expedite?: Expedite | null;
   flags: Set<string>;
 }
 
@@ -156,13 +166,24 @@ export type CommandKind =
   | 'lineUp'
   | 'clearTakeoff'
   | 'cancelTakeoff'
-  | 'correctReadback';
+  | 'correctReadback'
+  | 'holdShortOf'
+  | 'follow'
+  | 'giveWay'
+  | 'behind'
+  | 'expedite';
 
 export interface Command {
   callsign: string;
   kind: CommandKind;
   /** Runway the controller named, if any (validated against the aircraft's situation). */
   runway?: string;
+  /** Taxiway to hold short of (taxi, continue taxiing, hold short of). Default: the next one on the route. */
+  taxiway?: string;
+  /** Traffic callsign for follow / give way / behind. Default: the nearest conflicting aircraft. */
+  traffic?: string;
+  /** "Cross runway X without delay" / "expedite crossing". */
+  expedite?: boolean;
 }
 
 export interface CommandResult {
@@ -175,12 +196,17 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   goAround: 'Go around',
   taxi: 'Taxi',
   holdPosition: 'Hold position',
-  continueTaxi: 'Continue taxi',
+  continueTaxi: 'Continue taxiing',
   cross: 'Cross runway',
   lineUp: 'Line up and wait',
   clearTakeoff: 'Cleared for takeoff',
   cancelTakeoff: 'Cancel takeoff / stop',
   correctReadback: 'Negative (correct the readback)',
+  holdShortOf: 'Hold short of (taxiway)',
+  follow: 'Follow (traffic)',
+  giveWay: 'Give way to (traffic) (ICAO)',
+  behind: 'Behind (traffic) (FAA)',
+  expedite: 'Expedite / without delay',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -194,6 +220,11 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   clearTakeoff: 'K',
   cancelTakeoff: 'S',
   correctReadback: 'N',
+  holdShortOf: 'O',
+  follow: 'F',
+  giveWay: 'W',
+  behind: 'B',
+  expedite: 'E',
 };
 
 // ---------------------------------------------------------------------------
@@ -451,7 +482,10 @@ export class Game {
         break;
       case 'taxi':
         if (this.nextCrossing(ac)) res.push('cross');
-        res.push(ac.heldByAtc ? 'continueTaxi' : 'holdPosition');
+        // Resume: FAA "continue taxiing", ICAO re-issued taxi instruction (taxi.ts).
+        if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
+        if (!ac.heldByAtc) res.push('holdPosition');
+        res.push(...this.taxi.available(ac));
         break;
       case 'lineup':
       case 'lined':
@@ -465,11 +499,28 @@ export class Game {
     return res;
   }
 
+  /** Defaults for parameterised taxi commands: next taxiway to hold short of, nearest conflicting traffic. */
+  suggestions(ac: Aircraft): TaxiSuggestions {
+    return this.taxi.suggestions(ac);
+  }
+
+  /** A taxiing aircraft stopped for a taxi instruction (hold short reached, head-on) and waiting for you. */
+  needsTaxiInstruction(ac: Aircraft): boolean {
+    return this.taxi.needsInstruction(ac);
+  }
+
+  /** Short traffic description, e.g. "Southwest Boeing 737". */
+  describeTraffic(ac: Aircraft): string {
+    return this.taxi.describe(ac);
+  }
+
   issue(cmd: Command, role: Role = 'solo'): CommandResult {
     if (this.over || this.won) return { ok: false, message: 'The shift has ended.' };
     const ac = this.byCallsign(cmd.callsign);
     if (!ac) return { ok: false, message: `No aircraft ${cmd.callsign} on frequency.` };
-    if (!roleCan(role, cmd.kind)) {
+    cmd = this.taxi.normalize(ac, cmd);
+    const owner = cmd.kind === 'expedite' && role !== 'solo' ? this.taxi.expediteOwner(ac) : null;
+    if (!roleCan(role, cmd.kind) || (owner && owner !== role)) {
       const other = role === 'tower' ? 'Ground' : 'Tower';
       return { ok: false, message: `"${COMMAND_LABELS[cmd.kind]}" is ${other}'s job: you are working ${ROLE_NAMES[role]}.` };
     }
@@ -482,6 +533,13 @@ export class Game {
   }
 
   private issuer: Role | undefined;
+  private readonly taxi = new TaxiRules({
+    game: this,
+    atc: (ac, text) => this.atc(ac, text),
+    pilot: (ac, text, tone) => this.pilot(ac, text, tone),
+    call: (ac, text, tone) => this.call(ac, text, tone),
+    readback: (ac, text) => this.readback(ac, text),
+  });
   inspection: Inspection | null = null;
   private pendingDisruptions: { at: number; kind: DisruptionKind }[];
   /** A disruption that will happen to the next suitable aircraft. */
@@ -496,7 +554,7 @@ export class Game {
 
   private issueChecked(cmd: Command, ac: Aircraft): CommandResult {
     if (!this.available(ac).includes(cmd.kind)) {
-      this.atc(ac, this.phraseFor(ac, cmd.kind));
+      this.atc(ac, this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind));
       this.pilot(ac, `Unable, ${this.statusText(ac).toLowerCase()}.`, 'warn');
       return { ok: false, message: `${ac.callsign} cannot "${COMMAND_LABELS[cmd.kind]}" now.` };
     }
@@ -507,7 +565,7 @@ export class Game {
       this.pilot(ac, `Say again the runway? We are ${ac.kind === 'arrival' ? 'landing' : 'departing'} runway ${expected}.`, 'warn');
       return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
     }
-    let phrase = this.phraseFor(ac, cmd.kind);
+    let phrase = this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind);
     const routine = !ac.emergency && cmd.kind !== 'goAround' && cmd.kind !== 'cancelTakeoff' && cmd.kind !== 'correctReadback';
     if (routine && this.aircraft.length > 1 && this.rareRng.chance(this.chanceOf('blockedChance'))) {
       // Two stations keyed up at once: nobody copied the instruction.
@@ -553,23 +611,31 @@ export class Game {
         break;
       }
       case 'taxi': {
-        const p = this.commandTaxi(ac);
-        if (!p) return { ok: false, message: `${ac.callsign} could not find a taxi route.` };
-        phrase = p;
+        const p = this.commandTaxi(ac, cmd);
+        if ('error' in p) return { ok: false, message: p.error };
+        phrase = p.phrase;
         break;
       }
       case 'holdPosition':
         ac.heldByAtc = true;
-        this.pilot(ac, `Holding position, ${ac.spoken}.`);
+        // ICAO 1.4.8 e: "HOLDING" (ROGER / WILCO is not enough).
+        this.pilot(ac, `${this.icao ? 'Holding' : 'Holding position'}, ${ac.spoken}.`);
         break;
       case 'continueTaxi':
-        ac.heldByAtc = false;
-        this.pilot(ac, `Continuing, ${ac.spoken}.`);
+      case 'holdShortOf':
+      case 'follow':
+      case 'giveWay':
+      case 'behind':
+      case 'expedite': {
+        const err = this.taxi.issue(ac, cmd);
+        if (err) return { ok: false, message: err };
         break;
+      }
       case 'cross': {
         const r = this.nextCrossing(ac)!;
         ac.crossCleared.add(r);
-        this.pilot(ac, `Cross runway ${this.activeName.get(r)}, ${ac.spoken}.`);
+        if (cmd.expedite) ac.expedite = { mode: 'cross', moved: false };
+        this.pilot(ac, `Cross runway ${this.activeName.get(r)}${cmd.expedite ? (this.icao ? ', expediting' : ' without delay') : ''}, ${ac.spoken}.`);
         if (ac.waitingCross === r) ac.waitingCross = null;
         break;
       }
@@ -611,7 +677,7 @@ export class Game {
       case 'taxi':
         if (ac.heldByAtc) return 'Holding position';
         if (ac.waitingCross) return `Holding short of ${this.activeName.get(ac.waitingCross)}`;
-        return ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}`;
+        return this.taxi.status(ac) ?? (ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}`);
       case 'holding':
         switch (ac.waitReason) {
           case 'stand':
@@ -1508,6 +1574,8 @@ export class Game {
       if (cos < Math.cos((40 * Math.PI) / 180)) continue;
       // Mutual block: the aircraft that has waited less gives way.
       if (o.blockedBy === ac.id && o.id > ac.id) continue;
+      // Holding clear of our path for us (give way / follow / head-on hold).
+      if (this.taxi.yieldsTo(o, ac)) continue;
       best = o;
       bestD = d;
     }
@@ -1520,9 +1588,11 @@ export class Game {
     const ahead = this.trafficAhead(ac);
     ac.blockedBy = ahead ? ahead.id : null;
     if (ahead) dStop = Math.min(dStop, Math.max(0, dist(ac.pos, ahead.pos) - 70));
+    dStop = Math.min(dStop, this.taxi.stopDistance(ac));
     if (ac.heldByAtc) dStop = 0;
-    const vMax = Math.min(TAXI_SPEED * (this.wx.lvp ? 0.6 : 1), Math.sqrt(2 * 1.5 * Math.max(0, dStop)));
-    if (ac.speed < vMax) ac.speed = Math.min(vMax, ac.speed + 1.5 * dt);
+    const fast = this.taxi.speedFactor(ac);
+    const vMax = Math.min(TAXI_SPEED * (this.wx.lvp ? 0.6 : 1) * fast, Math.sqrt(2 * 1.5 * Math.max(0, dStop)));
+    if (ac.speed < vMax) ac.speed = Math.min(vMax, ac.speed + 1.5 * fast * dt);
     else ac.speed = Math.max(vMax, ac.speed - 3 * dt);
     let atEnd: boolean;
     if (dStop < 1 && ac.speed < 1) {
@@ -1549,6 +1619,7 @@ export class Game {
     } else if (ac.waitingCross && ac.speed > 0) {
       ac.waitingCross = null;
     }
+    this.taxi.afterMove(ac);
     if (atEnd) this.onTaxiComplete(ac);
   }
 
@@ -1556,6 +1627,7 @@ export class Game {
     this.airport.nodes.delete(`__here${ac.id}`);
     ac.speed = 0;
     ac.waitingCross = null;
+    this.taxi.reset(ac);
     if (ac.kind === 'arrival') {
       ac.phase = 'parked';
       ac.doneAt = this.t;
@@ -1572,7 +1644,9 @@ export class Game {
   }
 
   /** Issues the taxi clearance; returns the controller phrase used. */
-  private commandTaxi(ac: Aircraft): string | null {
+  private commandTaxi(ac: Aircraft, cmd: Command): { phrase: string } | { error: string } {
+    // Already taxiing: ICAO re-issues the taxi instruction to resume (Doc 4444 12.3.4.7).
+    if (ac.phase === 'taxi') return this.taxi.resume(ac, cmd);
     const ap = this.airport;
     let start = ac.route[ac.route.length - 1];
     let prefix: string[] = [];
@@ -1587,7 +1661,7 @@ export class Game {
       if (!prefix.length) {
         this.atc(ac, this.phraseFor(ac, 'taxi'));
         this.pilot(ac, `${ac.spoken}, unable to vacate, no exit available.`, 'warn');
-        return null;
+        return { error: `${ac.callsign} has no exit to vacate by.` };
       }
       start = prefix[prefix.length - 1];
       avoid = prefix[prefix.length - 2];
@@ -1603,9 +1677,17 @@ export class Game {
     if (!route) {
       this.atc(ac, this.phraseFor(ac, 'taxi'));
       this.pilot(ac, `${ac.spoken}, unable to find a route, holding.`, 'warn');
-      return null;
+      return { error: `${ac.callsign} could not find a taxi route.` };
     }
     const full = prefix.length ? [...prefix, ...route.slice(1)] : route;
+    // Optional hold short of a taxiway (FAA 3-7-2 "VIA (route), HOLD SHORT OF (location)"; ICAO 1.4.8 d).
+    const twyHs = cmd.taxiway ? this.taxi.holdShortInClearance(ac, full, cmd.taxiway) : null;
+    if (twyHs && 'error' in twyHs) {
+      this.atc(ac, this.phraseFor(ac, 'taxi').replace(/\.$/, `, hold short of ${cmd.taxiway!.toUpperCase()}.`));
+      this.pilot(ac, `${ac.spoken}, ${twyHs.error}.`, 'warn');
+      return { error: `${ac.callsign}: ${twyHs.error}.` };
+    }
+    const twyText = twyHs ? twyHs.text : '';
     const fromStand = ac.waitReason === 'stand';
     ac.route = full;
     ac.seg = 0;
@@ -1613,6 +1695,7 @@ export class Game {
     ac.waitReason = undefined;
     ac.heldByAtc = false;
     ac.waitingCross = null;
+    this.taxi.reset(ac);
     if (!fromStand && ac.kind === 'departure') ac.takeoffCleared = false;
     const via = routeTaxiways(ap, route).join(', ');
     const crossings = routeCrossings(ap, route).map((r) => this.activeName.get(r));
@@ -1620,11 +1703,11 @@ export class Game {
     const hs = crossings.length ? `, hold short of runway ${crossings[0]}` : '';
     const clearance = this.icao
       ? ac.kind === 'arrival'
-        ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}`
-        : `taxi to holding point runway ${ac.runway.name}${via ? ` via ${via}` : ''}${hs}, QNH ${this.qnh}`
+        ? `taxi to ${where}${via ? ` via ${via}` : ''}${twyText}${hs}`
+        : `taxi to holding point runway ${ac.runway.name}${via ? ` via ${via}` : ''}${twyText}${hs}, QNH ${this.qnh}`
       : ac.kind === 'arrival'
-        ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}`
-        : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${hs}`;
+        ? `taxi to ${where}${via ? ` via ${via}` : ''}${twyText}${hs}`
+        : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${twyText}${hs}`;
     const atcPhrase = `${ac.spoken}, ${clearance}.`;
     this.atc(ac, atcPhrase);
     // The classic hearback trap: the pilot reads back the route but drops the hold short.
@@ -1634,8 +1717,9 @@ export class Game {
       rb = clearance.replace(hs, '');
       ac.readbackError = { kind: 'holdShort', correct: crossings[0] ?? '', runwayId: firstCrossing, at: this.t };
     }
+    if (twyHs) this.taxi.armHoldShort(ac, twyHs);
     this.readback(ac, `${rb.charAt(0).toUpperCase()}${rb.slice(1)}, ${ac.spoken}.`);
-    return atcPhrase;
+    return { phrase: atcPhrase };
   }
 
   /**
@@ -2087,7 +2171,8 @@ export class Game {
       case 'holdPosition':
         return `${cs}, hold position.`;
       case 'continueTaxi':
-        return `${cs}, continue taxi.`;
+        // 7110.65 3-7-2 ¶1: "TAXI/CONTINUE TAXIING/PROCEED VIA (route)".
+        return `${cs}, continue taxiing.`;
       case 'cross': {
         const r = this.nextCrossing(ac);
         return `${cs}, cross runway ${runwayOverride ?? (r ? this.activeName.get(r) : '')}.`;
@@ -2105,6 +2190,12 @@ export class Game {
         if (err?.kind === 'wrongAircraft') return `${cs}, negative, that was for ${this.byCallsign(err.correct)?.spoken ?? err.correct}. Caution, similar callsign.`;
         return `${cs}, verify readback.`;
       }
+      case 'holdShortOf':
+      case 'follow':
+      case 'giveWay':
+      case 'behind':
+      case 'expedite':
+        return this.taxi.phrase(ac, { callsign: ac.callsign, kind }) ?? `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
     }
   }
 

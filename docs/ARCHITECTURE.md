@@ -14,6 +14,8 @@ src/
     levels.ts           level (shift) definitions: runways, traffic, weather, emergencies
     game.ts             the simulation: spawning, aircraft state machine, commands, safety, scoring
     phraseology.ts      text -> Command parser (typed input and speech transcripts)
+    taxi.ts             ground instructions: hold short of a taxiway, follow / give way / behind, expedite,
+                        head-on and converging conflicts between taxiing aircraft (FAA 3-7-2, ICAO 12.3.4.7)
     tutorial.ts         scripted tutorial steps
     wake.ts             wake turbulence tables (FAA CWT and ICAO) for departures and approach spacing
     weather.ts          live weather: wind drift, scripted changes, storm cells, METAR, ATIS, LVP
@@ -45,6 +47,9 @@ with `goaround` and `stopped` (rejected takeoff, disabled on runway) as side bra
 Ground movement follows routes on the airport graph. A route never runs along a runway; whenever
 the next node is on a runway the aircraft is not already on, it stops at the hold line until it has
 a crossing clearance for that runway.
+Taxiing aircraft also stop short of a taxiway they were told to hold short of, keep 70 m behind
+traffic on their route ahead (round corners too), give way at junctions to traffic on their right,
+and stop and call when they meet traffic head-on on a two-way taxiway (`taxi.ts`).
 
 Safety checks (`checkSafety`): any aircraft on the ground inside a runway strip while another
 aircraft is taking off or landing on that runway is a runway incursion (game over); ground
@@ -78,7 +83,8 @@ game code, because `PeerLink` is the only piece that knows about the transport.
   can reach every gate; `tests/levels.test.ts` has a bot play the level end to end.
 - **New level:** add a `LevelDef` to `LEVELS`. Emergencies are scheduled with `{ at, kind }`.
 - **New command:** add it to `CommandKind`, `COMMAND_LABELS`, `COMMAND_KEYS`, `available()`,
-  `issue()` and `phraseFor()`, and a pattern in `phraseology.ts`.
+  `issue()` and `phraseFor()`, and a pattern in `phraseology.ts`. Taxi commands with a parameter (taxiway,
+  traffic) live in `taxi.ts`; the buttons use the defaults from `Game.suggestions()`.
 - **New renderer** (e.g. a 3D tower view): implement `GameRenderer` from `src/ui/renderer.ts`.
 - **Voice input:** implement `SpeechInput` from `src/ui/voice.ts` (e.g. a local Whisper server) and
   pass the transcript to `parseCommand`, which already handles spoken digits and telephony callsigns.

@@ -40,6 +40,15 @@ right, taxiway names are approximations). Not for real-world navigation.
 - Arrivals (blue) need a landing clearance before 1 NM, then a taxi instruction once they vacate.
 - Departures (orange) taxi to the holding point, then line up and wait / cleared for takeoff.
 - Taxi routes stop at hold lines before every runway: give the crossing clearance when it is safe.
+- Ground instructions while taxiing: **hold short of** a taxiway (`DAL45 runway 27 taxi via B, hold short
+  of B3`, or `DAL45 hold short of B3` on the way, key **O**), **follow** traffic (**F**), **give way to**
+  traffic at ICAO airports (**W**) or **behind** traffic at US airports (**B**), and **expedite** (**E**:
+  "taxi without delay" / "expedite taxi", or "cross runway 22 without delay"). Resume with "continue
+  taxiing" (**C**) at US airports; ICAO phraseology has no "continue taxi", so there you re-issue the
+  taxi instruction (**T**).
+- Two aircraft meeting head-on on a taxiway both stop and ask for instructions: tell one to give way
+  (or pass behind / follow), or tell one to continue and the other waits. At junctions pilots give way
+  to traffic on their right (SERA.3210).
 - Emergencies (red) need priority.
 
 Keys: `]` / `[` next / previous aircraft, `Tab` moves between controls, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
