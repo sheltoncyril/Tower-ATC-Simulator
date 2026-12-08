@@ -149,6 +149,9 @@ export class TaxiRules {
 
   /** Distance from the aircraft to each route node ahead (index -> metres; 0 for nodes behind). */
   private cumulative(ac: Aircraft): number[] {
+    // Asked for many times per step (every pair of taxiing aircraft): compute once per step.
+    const c = this.cumCache.get(ac.id);
+    if (c && c.t === this.g.t && c.route === ac.route && c.seg === ac.seg && c.x === ac.pos.x && c.y === ac.pos.y) return c.d;
     const d: number[] = new Array(ac.route.length).fill(0);
     let p = ac.pos;
     let acc = 0;
@@ -159,8 +162,10 @@ export class TaxiRules {
       p = n.pos;
       d[i] = acc;
     }
+    this.cumCache.set(ac.id, { t: this.g.t, route: ac.route, seg: ac.seg, x: ac.pos.x, y: ac.pos.y, d });
     return d;
   }
+  private readonly cumCache = new Map<number, { t: number; route: string[]; seg: number; x: number; y: number; d: number[] }>();
 
   /** Nodes the aircraft still has to pass (including the node it is standing on). */
   private pathNodes(ac: Aircraft): Set<string> {
@@ -216,19 +221,19 @@ export class TaxiRules {
   headOnWith(a: Aircraft, o: Aircraft): HeadOn | null {
     if (a === o || a.phase !== 'taxi' || o.phase !== 'taxi') return null;
     const co = this.cumulative(o);
-    const oEdges = new Set<string>();
-    for (let i = o.seg; i < o.route.length - 1; i++) {
-      if (co[i] > HEAD_ON_LOOKAHEAD) break;
-      oEdges.add(`${o.route[i]}>${o.route[i + 1]}`);
-    }
-    if (!oEdges.size) return null;
+    // o's edges within the lookahead: route[j] -> route[j + 1] for j in [o.seg, oEnd).
+    let oEnd = o.seg;
+    while (oEnd < o.route.length - 1 && co[oEnd] <= HEAD_ON_LOOKAHEAD) oEnd++;
+    if (oEnd === o.seg) return null;
     const ca = this.cumulative(a);
     let k = -1;
-    for (let i = a.seg; i < a.route.length - 1; i++) {
+    search: for (let i = a.seg; i < a.route.length - 1; i++) {
       if (ca[i] > HEAD_ON_LOOKAHEAD) break;
-      if (oEdges.has(`${a.route[i + 1]}>${a.route[i]}`)) {
-        k = i;
-        break;
+      for (let j = o.seg; j < oEnd; j++) {
+        if (o.route[j] === a.route[i + 1] && o.route[j + 1] === a.route[i]) {
+          k = i;
+          break search;
+        }
       }
     }
     if (k < 0) return null;
