@@ -1,3 +1,12 @@
+/** The part of `speechSynthesis` that `Sound` uses (a fake in tests). */
+export interface SpeechSynthesisLike {
+  speak(u: SpeechSynthesisUtterance): void;
+  cancel(): void;
+}
+
+/** Most pilot calls queued for speech at once. */
+export const MAX_SPEECH_BACKLOG = 2;
+
 /** Tiny WebAudio sound effects and optional browser text-to-speech for pilot calls. */
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -57,11 +66,40 @@ export class Sound {
     this.tone(90, 0.1, 1.4, 'square', 0.05);
   }
 
-  say(text: string): void {
-    if (!this.voices || this.muted || !('speechSynthesis' in window)) return;
+  /** Utterances handed to the speech engine that have not finished yet. */
+  private speaking = 0;
+  /** Bumped on every cancel, so late end events from cancelled calls do not count. */
+  private generation = 0;
+
+  private cancelSpeech(synth: SpeechSynthesisLike | null): void {
+    this.generation++;
+    this.speaking = 0;
+    synth?.cancel();
+  }
+
+  /**
+   * Speaks a pilot call. The speech engine plays calls one after another, so at 2x to 8x, or after
+   * a long MAYDAY / PAN PAN call, an unbounded queue would leave the voices minutes behind the
+   * radio log. Keep at most `MAX_SPEECH_BACKLOG` calls queued: drop routine calls beyond that, and
+   * let an urgent call cut the backlog so it is heard now.
+   */
+  say(text: string, urgent = false, synth: SpeechSynthesisLike | null = 'speechSynthesis' in globalThis ? (globalThis.speechSynthesis as SpeechSynthesisLike) : null): void {
+    if (!this.voices || this.muted || !synth) return;
+    if (urgent && this.speaking > 0) this.cancelSpeech(synth);
+    else if (this.speaking >= MAX_SPEECH_BACKLOG) return;
     const u = new SpeechSynthesisUtterance(text);
     u.rate = 1.15;
     u.pitch = 0.9 + Math.random() * 0.3;
-    window.speechSynthesis.speak(u);
+    this.speaking++;
+    const gen = this.generation;
+    u.onend = u.onerror = () => {
+      if (gen === this.generation) this.speaking = Math.max(0, this.speaking - 1);
+    };
+    synth.speak(u);
+  }
+
+  /** Stops speech and forgets the queue (leaving a shift). */
+  hush(synth: SpeechSynthesisLike | null = 'speechSynthesis' in globalThis ? (globalThis.speechSynthesis as SpeechSynthesisLike) : null): void {
+    this.cancelSpeech(synth);
   }
 }
