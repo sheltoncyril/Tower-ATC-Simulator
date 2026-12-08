@@ -134,6 +134,7 @@ export class App {
     overlay: HTMLElement;
     mic: HTMLButtonElement;
     home: HTMLElement;
+    inbound: HTMLElement;
   };
 
   constructor(root: HTMLElement) {
@@ -540,6 +541,7 @@ export class App {
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
           <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Back to the airport (Home)" aria-label="Back to the airport">${ICON.recentre}</button></div>
+          <div class="inbound" role="group" aria-label="Inbound aircraft"></div>
           <button class="btn home-pill hidden" data-act="home" title="Back to the airport (Home)">${ICON.recentre}<span>Back to airport</span></button>
         </div>
         <aside class="strips" id="panel-strips" role="tabpanel" aria-labelledby="tab-strips" aria-label="Flight strips"></aside>
@@ -574,6 +576,7 @@ export class App {
       overlay: q('.overlay'),
       mic: q('.mic'),
       home: q('.home-pill'),
+      inbound: q('.inbound'),
     };
     this.metarSig = '';
     this.updateMetar();
@@ -714,8 +717,12 @@ export class App {
       this.command(t.dataset.cs!, t.dataset.cmd as CommandKind, t.dataset.arg);
     });
     wrap.addEventListener('click', (e) => {
-      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab]') as HTMLElement | null;
+      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab],[data-inbound]') as HTMLElement | null;
       if (!t) return;
+      if (t.dataset.inbound) {
+        this.focusAircraft(t.dataset.inbound);
+        return;
+      }
       if (t.dataset.cmd) {
         // Pointer presses already ran on pointerdown; detail 0 means Enter or Space on a focused button.
         if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind, t.dataset.arg);
@@ -1171,6 +1178,7 @@ export class App {
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
     this.renderer.cam.step(dtReal);
+    this.updateInbound();
     this.dom.home.classList.toggle('hidden', !this.awayFromAirport());
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
     this.updateTop();
@@ -1255,6 +1263,41 @@ export class App {
     return [...g.aircraft]
       .filter((a) => a.phase !== 'parked')
       .sort((a, b) => order(a) - order(b) || (a.phase === 'final' && b.phase === 'final' ? a.finalDist - b.finalDist : a.id - b.id));
+  }
+
+  private inboundSig = '';
+
+  /**
+   * Arrivals on final as a column of callsign buttons on the map's left edge: a dot a few pixels
+   * wide miles out on final is hard to hit, a labelled button is not. Pressing one selects the
+   * aircraft, opens its instructions and brings it into view.
+   */
+  private updateInbound(): void {
+    const g = this.game!;
+    const list = g.aircraft.filter((a) => a.kind === 'arrival' && (a.phase === 'final' || a.phase === 'goaround')).sort((a, b) => (a.phase === 'final' ? a.finalDist : 1e9) - (b.phase === 'final' ? b.finalDist : 1e9));
+    const bottom = this.renderer!.minimapSize();
+    const sig = `${bottom}|${this.selected}|${list.map((a) => `${a.callsign}:${a.phase === 'final' ? (a.finalDist / 1852).toFixed(1) : 'GA'}:${a.landingCleared}:${!!a.emergency}`).join(',')}`;
+    if (sig === this.inboundSig) return;
+    this.inboundSig = sig;
+    const el = this.dom.inbound;
+    el.style.bottom = bottom ? `calc(${bottom + 12}px + var(--s-2))` : '';
+    el.innerHTML = list
+      .slice(0, 8)
+      .map((a) => {
+        const where = a.phase === 'final' ? `${(a.finalDist / 1852).toFixed(1)}` : 'G/A';
+        const cls = ['btn', 'ib', a.landingCleared ? 'clr' : 'wait', a.emergency ? 'emerg' : '', this.selected === a.callsign ? 'sel' : ''].join(' ');
+        const state = a.landingCleared ? 'cleared to land' : 'no landing clearance yet';
+        return `<button type="button" class="${cls}" data-inbound="${a.callsign}" aria-label="${esc(a.spoken)}, ${where} miles, ${state}"><b>${a.callsign}</b><span>${where}</span></button>`;
+      })
+      .join('');
+  }
+
+  /** Select an aircraft with its instructions open, gliding to it if it is off-screen. */
+  private focusAircraft(cs: string): void {
+    const ac = this.game?.byCallsign(cs);
+    if (!ac || !this.renderer) return;
+    if (!this.renderer.cam.inView(ac.pos, 40)) this.renderer.cam.animateTo(ac.pos, this.renderer.cam.scale);
+    this.select(cs, true);
   }
 
   private updateStrips(): void {

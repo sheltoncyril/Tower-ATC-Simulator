@@ -705,11 +705,15 @@ export class Canvas2DRenderer implements GameRenderer {
     }
   }
 
+  /** Side of the area overview in px, 0 when hidden (phone-sized maps: it would cover a third of the airport). */
+  minimapSize(): number {
+    return this.cam.w < 520 || this.cam.h < 360 ? 0 : Math.min(180, this.cam.w * 0.22);
+  }
+
   private drawMinimap(game: Game, view: ViewState): void {
-    // On a phone-sized map the area overview would cover a third of the airport.
-    if (this.cam.w < 520 || this.cam.h < 360) return;
+    const size = this.minimapSize();
+    if (!size) return;
     const ctx = this.ctx;
-    const size = Math.min(180, this.cam.w * 0.22);
     const x0 = 12;
     const y0 = this.cam.h - size - 12;
     const range = 13000;

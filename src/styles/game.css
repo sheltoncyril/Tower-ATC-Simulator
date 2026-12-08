@@ -43,6 +43,17 @@
 .zoom .btn:hover { background: var(--surface-3); color: var(--text-1); }
 .zoom svg { width: 16px; height: 16px; }
 
+/* Inbound rail: arrivals on final as big, labelled targets on the map's left edge (nearest at the bottom). */
+.inbound { position: absolute; left: var(--s-2); bottom: var(--s-2); display: flex; flex-direction: column-reverse; gap: var(--s-1); z-index: 2; max-height: 50%; overflow: hidden; }
+.inbound .ib { justify-content: space-between; gap: var(--s-3); min-width: 128px; height: 28px; padding: 0 var(--s-2) 0 calc(var(--s-2) + 3px); border-left: 3px solid var(--arr); background: var(--surface-1); font-family: var(--font-data); font-size: var(--fs-xs); box-shadow: var(--shadow-float); }
+.inbound .ib b { color: var(--arr); font-weight: 700; }
+.inbound .ib span { color: var(--text-2); }
+.inbound .ib.wait span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--s-1); border-radius: 50%; background: var(--warn); vertical-align: 1px; }
+.inbound .ib.clr span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--s-1); border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+.inbound .ib.emerg { border-left-color: var(--em); }
+.inbound .ib.emerg b { color: var(--em); }
+.inbound .ib.sel { border-color: var(--text-1); border-left-color: var(--arr); }
+
 /* Shown when the airport has gone out of view: one press glides back (also the Home key). */
 .home-pill { position: absolute; right: var(--s-2); top: calc(var(--s-2) + 3 * 34px + var(--s-2)); display: inline-flex; align-items: center; gap: var(--s-2); box-shadow: var(--shadow-float); z-index: 2; }
 .home-pill svg { width: 14px; height: 14px; }
