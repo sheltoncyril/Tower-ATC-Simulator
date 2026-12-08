@@ -96,3 +96,20 @@ describe('aerodrome procedures', () => {
     expect(w.seconds).toBeGreaterThan(0);
   });
 });
+
+describe('debrief', () => {
+  it('groups penalties by rule, worst first, with a lesson for each', async () => {
+    const { debrief, LESSONS } = await import('../src/sim/debrief');
+    const ev = [
+      { t: 1, points: -100, reason: 'w', rule: 'wake' as const },
+      { t: 2, points: -150, reason: 'n', rule: 'noClearance' as const },
+      { t: 3, points: -100, reason: 'w', rule: 'wake' as const },
+      { t: 4, points: 100, reason: 'flight' },
+    ];
+    const d = debrief(ev);
+    expect(d.map((l) => l.rule)).toEqual(['wake', 'noClearance']);
+    expect(d[0].count).toBe(2);
+    expect(d[0].points).toBe(-200);
+    expect(Object.keys(LESSONS).sort()).toEqual(Object.keys(PENALTY).sort());
+  });
+});

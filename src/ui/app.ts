@@ -6,11 +6,14 @@ import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
 import { PeerLink } from '../net/peer';
 import type { NetMsg } from '../net/protocol';
+import { debrief } from '../sim/debrief';
 import { parseCommand } from '../sim/phraseology';
 import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
+import { whisperPrompt } from './wav';
+import { WhisperServerSpeechInput } from './whisper';
 
 const SPEEDS = [0, 1, 2, 4, 8];
 const BEST_KEY = 'tower-atc-best';
@@ -69,6 +72,8 @@ export class App {
   private stripSig = '';
   private sound = new Sound();
   private speech: SpeechInput = new BrowserSpeechInput();
+  /** Speech backend: the browser's recogniser, or a Whisper server on the player's machine. */
+  private voice: { engine: 'browser' | 'whisper'; url: string } = { engine: 'browser', url: 'http://127.0.0.1:8080/inference' };
   private raf = 0;
   private endShown = false;
   private tutorialShownIdx = -1;
@@ -98,15 +103,31 @@ export class App {
         const s = JSON.parse(saved);
         this.sound.muted = !!s.muted;
         this.sound.voices = !!s.voices;
+        if (s.voice?.engine === 'whisper' || s.voice?.engine === 'browser') this.voice = { engine: s.voice.engine, url: String(s.voice.url || this.voice.url) };
       } catch {
         /* ignore */
       }
     }
+    this.makeSpeech();
     this.showMenu();
   }
 
   private saveSettings(): void {
-    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices }));
+    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices, voice: this.voice }));
+    this.makeSpeech();
+  }
+
+  private makeSpeech(): void {
+    this.speech.stop();
+    this.speech =
+      this.voice.engine === 'whisper'
+        ? new WhisperServerSpeechInput(this.voice.url, () => {
+            const g = this.game;
+            if (!g) return '';
+            const taxiways = [...new Set(g.airport.edges.map((e) => e.name).filter((n) => n && !n.startsWith('_')))].slice(0, 20);
+            return whisperPrompt(g.aircraft.map((a) => a.spoken), [g.arrEnd.name, g.depEnd.name], taxiways);
+          })
+        : new BrowserSpeechInput();
   }
 
   // ---------------------------------------------------------------------------
@@ -173,6 +194,11 @@ export class App {
           <div class="settings">
             <label><input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}> Sound effects</label>
             <label><input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}> Pilot voices (text-to-speech)</label>
+            <label>Voice input <select id="opt-engine">
+              <option value="browser" ${this.voice.engine === 'browser' ? 'selected' : ''}>Browser speech recognition</option>
+              <option value="whisper" ${this.voice.engine === 'whisper' ? 'selected' : ''}>Local Whisper server (private, offline)</option>
+            </select></label>
+            <label class="whisper-url ${this.voice.engine === 'whisper' ? '' : 'hidden'}">Whisper endpoint <input id="opt-whisper" type="url" value="${esc(this.voice.url)}" spellcheck="false"></label>
           </div>
           <div class="mp">
             <h3>Multiplayer <span class="exp">experimental</span></h3>
@@ -209,6 +235,16 @@ export class App {
     };
     (menu.querySelector('#opt-voices') as HTMLInputElement).onchange = (e) => {
       this.sound.voices = (e.target as HTMLInputElement).checked;
+      this.saveSettings();
+    };
+    const engine = menu.querySelector('#opt-engine') as HTMLSelectElement;
+    engine.onchange = () => {
+      this.voice.engine = engine.value as 'browser' | 'whisper';
+      menu.querySelector('.whisper-url')!.classList.toggle('hidden', this.voice.engine !== 'whisper');
+      this.saveSettings();
+    };
+    (menu.querySelector('#opt-whisper') as HTMLInputElement).onchange = (e) => {
+      this.voice.url = (e.target as HTMLInputElement).value.trim();
       this.saveSettings();
     };
     (menu.querySelector('[data-mp=host]') as HTMLElement).onclick = () => this.showHostDialog();
@@ -592,7 +628,12 @@ export class App {
       return;
     }
     mic.classList.add('on');
-    this.feedback('Listening… say e.g. "Southwest one two three, runway two seven, cleared to land"', 'info');
+    this.feedback(
+      this.voice.engine === 'whisper'
+        ? 'Recording… press the mic (or V) again when you have finished speaking.'
+        : 'Listening… say e.g. "Southwest one two three, runway two seven, cleared to land"',
+      'info',
+    );
     this.speech.listen(
       (text) => {
         this.dom.input.value = text;
@@ -625,6 +666,11 @@ export class App {
     }
     if (e.key === '?') {
       this.showHelp();
+      return;
+    }
+    if ((e.key === 'v' || e.key === 'V') && this.speech.available()) {
+      e.preventDefault();
+      this.listen();
       return;
     }
     if (e.key === ' ') {
@@ -1010,9 +1056,15 @@ export class App {
         </div>`;
   }
 
+  private clockText(t: number): string {
+    const c = (this.game?.level.startHour ?? 14) * 3600 + t;
+    return `${String(Math.floor(c / 3600) % 24).padStart(2, '0')}:${String(Math.floor(c / 60) % 60).padStart(2, '0')}`;
+  }
+
   private statsHtml(avgDelay: number): string {
     const g = this.game!;
     const pens = g.scoreEvents.filter((e) => e.points < 0);
+    const lessons = debrief(g.scoreEvents);
     return `<div class="end-stats">
       <div><b>${g.stats.arrivals}</b><span>arrivals</span></div>
       <div><b>${g.stats.departures}</b><span>departures</span></div>
@@ -1020,7 +1072,8 @@ export class App {
       <div><b>${g.stats.separationLosses}</b><span>separation losses</span></div>
       <div><b>${avgDelay}s</b><span>avg wait</span></div>
     </div>
-    ${pens.length ? `<details><summary>${pens.length} penalt${pens.length === 1 ? 'y' : 'ies'}</summary><ul class="pens">${pens.map((p) => `<li><b>${Math.round(p.points)}</b> ${esc(p.reason)}</li>`).join('')}</ul></details>` : ''}`;
+    ${lessons.length ? `<div class="debrief"><h3>Debrief: what to work on</h3>${lessons.slice(0, 3).map((l) => `<div class="lesson"><b>${esc(l.title)}</b> <span class="neg">${Math.round(l.points)}</span>${l.count > 1 ? ` <span class="muted">×${l.count}</span>` : ''}<p>${esc(l.tip)}</p></div>`).join('')}</div>` : ''}
+    ${pens.length ? `<details><summary>${pens.length} penalt${pens.length === 1 ? 'y' : 'ies'}</summary><ul class="pens">${pens.map((p) => `<li><span class="muted">${this.clockText(p.t)}</span> <b>${Math.round(p.points)}</b> ${esc(p.reason)}</li>`).join('')}</ul></details>` : ''}`;
   }
 }
 

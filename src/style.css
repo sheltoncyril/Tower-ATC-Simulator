@@ -198,3 +198,14 @@ details { text-align: left; font-size: 13px; }
 .s-pos.tower { background: #4fd1ff33; color: #4fd1ff; }
 .s-pos.ground { background: #ffb74d33; color: #ffb74d; }
 .game.guest .speed { display: none; }
+
+.debrief { text-align: left; margin: 8px 0 12px; }
+.debrief h3 { font-size: 14px; margin: 0 0 6px; }
+.lesson { border-left: 3px solid var(--warn); padding: 2px 0 2px 10px; margin: 6px 0; }
+.lesson p { margin: 2px 0 0; font-size: 13px; color: #b9c8d4; }
+.lesson .neg { color: #ff6b6b; font-weight: 700; }
+
+.settings select, .settings input[type=url] { background: #0d1820; color: #e6eef4; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font-size: 12px; width: 100%; }
+.settings label { display: flex; flex-direction: column; gap: 3px; }
+.settings label:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 6px; }
+.whisper-url.hidden { display: none; }

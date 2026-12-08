@@ -1,0 +1,77 @@
+import type { PenaltyRule, ScoreEvent } from './game';
+
+/**
+ * After-shift debrief: groups penalties by the rule broken and explains the real-world procedure
+ * behind each, worst first, so a shift ends with something to learn.
+ */
+export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
+  noClearance: {
+    title: 'Landing clearances too late',
+    tip: 'Pilots need a landing clearance by about 1 NM (US) or decision altitude (elsewhere), or they must go around. Clear each arrival as soon as you know the runway will be free.',
+  },
+  occupiedGoAround: {
+    title: 'Runway not clear for landing traffic',
+    tip: 'An arrival may not cross the threshold until the preceding aircraft has vacated or the departure is airborne (FAA 7110.65 3-10-3). Hold the departure or crossing, or send the arrival around early, not at 50 ft.',
+  },
+  unnecessaryGoAround: {
+    title: 'Unnecessary go-arounds',
+    tip: 'Every go-around costs about ten minutes and fuel. Only send an arrival around when the runway will not be clear in time.',
+  },
+  separation: {
+    title: 'Airborne separation',
+    tip: 'Keep departures and go-arounds apart. Do not launch a departure while an arrival on short final might go around into it.',
+  },
+  wake: {
+    title: 'Wake turbulence',
+    tip: 'Departures wait 2 minutes behind a heavy and 3 behind an A380 (in the US, heavies wait behind heavies too). Watch the WAKE timer on the strip.',
+  },
+  emergencyGoAround: {
+    title: 'Emergency aircraft sent around',
+    tip: 'A MAYDAY aircraft gets the runway. Clear the way: hold departures and crossings and let it land first.',
+  },
+  emergencyDelayPerSec: {
+    title: 'Medical emergency delayed',
+    tip: 'A PAN PAN medical flight should taxi straight to its gate; give it priority over other ground traffic.',
+  },
+  clearedWithLuaw: {
+    title: 'Landing clearance with traffic in line up and wait',
+    tip: 'In the US, anticipated separation is not allowed while an aircraft is in line up and wait on the landing runway (7110.65 3-10-6). Launch or clear the departure first.',
+  },
+  clearedOccupied: {
+    title: 'Landing clearance with the runway occupied',
+    tip: 'Under ICAO procedures the landing clearance is given once the runway is free. Until then the arrival simply continues its approach.',
+  },
+  luawTooLong: {
+    title: 'Too long in line up and wait',
+    tip: 'No more than 90 seconds in line up and wait without further instructions, especially with an arrival on final (the 1991 Los Angeles collision).',
+  },
+  ilsSensitive: {
+    title: 'ILS sensitive area in low visibility',
+    tip: 'In low visibility procedures, an aircraft on the runway ahead of an arrival disturbs the ILS. No departure once the arrival is inside 2 NM.',
+  },
+  missedReadback: {
+    title: 'Wrong readbacks not caught',
+    tip: 'Listen to every readback. If a pilot drops a hold short or names the wrong runway, say "negative" (N) at once.',
+  },
+};
+
+export interface Lesson {
+  rule: PenaltyRule;
+  title: string;
+  tip: string;
+  count: number;
+  points: number;
+}
+
+/** Penalties grouped by rule, worst total first. */
+export function debrief(events: ScoreEvent[]): Lesson[] {
+  const by = new Map<PenaltyRule, Lesson>();
+  for (const e of events) {
+    if (e.points >= 0 || !e.rule) continue;
+    const l = by.get(e.rule) ?? { rule: e.rule, ...LESSONS[e.rule], count: 0, points: 0 };
+    l.count++;
+    l.points += e.points;
+    by.set(e.rule, l);
+  }
+  return [...by.values()].sort((a, b) => a.points - b.points);
+}
