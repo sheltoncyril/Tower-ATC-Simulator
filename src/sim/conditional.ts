@@ -24,7 +24,7 @@ const PASSED_MARGIN = 60;
 
 /** Where `dep` would line up: its runway threshold node (the point of intended holding is beside it). */
 function lineUpAlong(game: Game, dep: Aircraft): number {
-  return game.alongFrom(dep.runway, game.airport.nodes.get(dep.runway.thresholdNode)!.pos);
+  return game.alongFrom(dep.runway, game.airport.nodes.get(game.lineUpNode(dep))!.pos);
 }
 
 function onRunway(o: Aircraft, dep: Aircraft): boolean {

@@ -181,3 +181,20 @@ test('a shift in progress survives a reload: Continue picks it up, Discard and R
   await page.locator('#opt-reset').click();
   expect(await page.evaluate(() => localStorage.getItem('tower-atc-best'))).toBeNull();
 });
+
+test('Menu and the browser Back button keep the shift: Continue and Forward return to it', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(0).click(); // the tutorial is kept too
+  await page.waitForTimeout(500);
+  const t0 = await page.evaluate(() => (window as any).__atc.game.t);
+  await page.locator('[data-act="menu"]').click();
+  await expect(page.locator('.resume')).toBeVisible();
+  await page.locator('[data-rs="continue"]').click();
+  await expect(page.locator('.map canvas')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__atc.game.t)).toBeGreaterThanOrEqual(t0);
+  await page.goBack();
+  await expect(page.locator('.resume')).toBeVisible();
+  await page.goForward();
+  await expect(page.locator('.map canvas')).toBeVisible();
+  await expect(page.locator('.feedback')).toContainText('continued');
+});

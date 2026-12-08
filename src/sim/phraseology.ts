@@ -190,6 +190,26 @@ export function findExitOrdinal(words: string[]): { n: number | 'convenient'; si
   return null;
 }
 
+/**
+ * Intersection departure in a taxi clearance: FAA "runway 27 at B5, taxi via ..." (3-9-10 ¶2 form),
+ * ICAO "taxi to holding point runway 27 intersection B5" (SERA 1.4.10 m) or "holding point B5".
+ * "Full length" gives "FULL". Null when none is named.
+ */
+export function findIntersection(words: string[], game: Game): string | null {
+  const joined = words.join(' ');
+  if (/\bfull length\b/.test(joined)) return 'FULL';
+  const i = words.indexOf('intersection');
+  if (i >= 0) return taxiwayAt(words, i + 1, game);
+  for (let k = 0; k < words.length - 2; k++) {
+    if (words[k] !== 'runway' || !/^\d{1,2}[lrc]?$/.test(words[k + 1])) continue;
+    const j = k + 2 + (SIDE_WORDS[words[k + 2]] ? 1 : 0);
+    if (words[j] === 'at') return taxiwayAt(words, j + 1, game);
+  }
+  const h = words.findIndex((w, k) => w === 'holding' && words[k + 1] === 'point');
+  if (h >= 0 && words[h + 2] !== 'runway') return taxiwayAt(words, h + 2, game);
+  return null;
+}
+
 /** A taxiway name starting at word `j`, skipping filler words. */
 function taxiwayAt(words: string[], j: number, game: Game): string | null {
   while (['of', 'at', 'the', 'taxiway'].includes(words[j])) j++;
@@ -254,6 +274,10 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
       if (command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind' || command.kind === 'lineUpBehind') {
         const traffic = findCallsigns(words.slice(seqAt), game).find((h) => h.callsign !== callsign);
         if (traffic) command.traffic = traffic.callsign;
+      }
+      if (command.kind === 'taxi') {
+        const ix = findIntersection(words, game);
+        if (ix) command.intersection = ix;
       }
       // "Runway 13, taxi via B, follow the Delta 737": one taxi clearance with the sequence in it.
       if ((command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind') && words.slice(0, seqAt).includes('taxi')) {
