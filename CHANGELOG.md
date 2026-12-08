@@ -31,6 +31,8 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   The menu then offers Continue (it starts paused), Start over or Discard. A save from an older
   version of the game cannot be continued and says so. Settings has "Reset progress" (best scores and
   the saved shift; press twice).
+- The Menu button and the browser's Back button leave the shift running in the background: Continue
+  (or Forward) goes straight back to it. The tutorial is saved too.
 - The simulation now runs in fixed 1/60 s steps, so a shift is rebuilt exactly from its seed and the
   instructions given.
 - Faster taxi conflict checks (about 2x at LaGuardia).

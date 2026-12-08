@@ -161,6 +161,13 @@ export class App {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    // Browser Back from a shift goes to the menu (the shift is kept); Forward goes back to it.
+    window.addEventListener('popstate', (e) => {
+      const toGame = (e.state as { screen?: string } | null)?.screen === 'game';
+      if (!toGame && this.game) this.showMenu(true);
+      else if (toGame && !this.game && this.suspended) this.start(this.suspended.level, this.suspended);
+      else if (toGame && !this.game) history.back();
+    });
     // Save the shift when the tab is hidden or closed, not only every few seconds.
     const flush = () => this.autosave(true);
     window.addEventListener('pagehide', flush);
@@ -211,8 +218,19 @@ export class App {
     this.speech.stop();
   }
 
-  showMenu(): void {
+  /** The shift left for the menu: Continue goes straight back to it, no rebuild needed. */
+  private suspended: Game | null = null;
+
+  showMenu(fromHistory = false): void {
+    // The menu is one step back in the browser history from the game, so the browser's Back button
+    // and the Menu button do the same thing (and Forward returns to the shift).
+    if (!fromHistory && this.game && history.state?.screen === 'game') {
+      history.back();
+      return;
+    }
     this.autosave(true);
+    const g = this.game;
+    this.suspended = g && !this.net && !this.replay && !g.over && !g.won ? g : null;
     this.net?.link.close();
     this.net = null;
     this.role = 'solo';
@@ -374,8 +392,9 @@ export class App {
   /** "Continue your shift" card at the top of the menu when a shift was left unfinished. */
   private renderResume(menu: HTMLElement): void {
     const slot = menu.querySelector('.resume-slot') as HTMLElement;
-    const save = loadSave();
-    const level = save && LEVELS.find((l) => l.id === save.levelId);
+    const live = this.suspended;
+    const save: SaveData | null = live ? makeSave(live, SAVE_BUILD) : loadSave();
+    const level = live?.level ?? (save && LEVELS.find((l) => l.id === save.levelId));
     if (!save || !level) return;
     const ap = AIRPORTS[level.airport]();
     const stale = save.build !== SAVE_BUILD;
@@ -394,10 +413,11 @@ export class App {
         </div>
       </section>`;
     const cont = slot.querySelector('[data-rs=continue]') as HTMLButtonElement | null;
-    if (cont) cont.onclick = () => this.start(level, save);
+    if (cont) cont.onclick = () => this.start(level, live ?? save);
     (slot.querySelector('[data-rs=restart]') as HTMLElement).onclick = () => this.start(level);
     (slot.querySelector('[data-rs=discard]') as HTMLElement).onclick = () => {
       clearSave();
+      this.suspended = null;
       slot.innerHTML = '';
     };
   }
@@ -407,7 +427,7 @@ export class App {
   /** Keep the shift in progress (solo only) so it can be continued after a reload or a closed tab. */
   private autosave(force = false): void {
     const g = this.game;
-    if (!g || this.net || this.replay || g.level.tutorial) return;
+    if (!g || this.net || this.replay) return;
     if (g.over || g.won) return clearSave();
     const now = performance.now();
     if (!force && now - this.lastSave < 5000) return;
@@ -583,12 +603,15 @@ export class App {
   // Game screen
   // ---------------------------------------------------------------------------
 
-  start(level: LevelDef, resume?: SaveData): void {
+  start(level: LevelDef, resume?: SaveData | Game): void {
     this.stopAudio();
     this.tower3d?.dispose();
     this.tower3d = null;
+    this.suspended = null;
+    if (history.state?.screen !== 'game') history.pushState({ screen: 'game' }, '');
     let restored: { game: Game; ok: boolean } | null = null;
-    if (resume && !this.net) restored = restoreSave(level, resume);
+    if (resume instanceof Game) restored = { game: resume, ok: true };
+    else if (resume && !this.net) restored = restoreSave(level, resume);
     if (restored) {
       this.game = restored.game;
     } else {
