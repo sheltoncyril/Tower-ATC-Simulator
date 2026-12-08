@@ -553,7 +553,7 @@ export class Canvas2DRenderer implements GameRenderer {
     const bold = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
     const small = '10px ui-monospace, Menlo, Consolas, monospace';
     const line2 = air
-      ? `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''}`
+      ? `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''}${ac.phase === 'final' && ac.assignedExit ? ` X${ac.assignedExit}` : ''}`
       : `${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''} ${shortStatus(game, ac)}`;
     const lines: { text: string; color: string; font: string }[] = [
       { text: ac.callsign + (ac.emergency ? ` ${ac.emergency === 'medical' ? 'PAN' : 'MAYDAY'}` : ''), color, font: bold },
@@ -845,7 +845,7 @@ export function shortStatus(game: Game, ac: Aircraft): string {
     case 'takeoff':
       return `T/O ${Math.round(ac.speed * KT_PER_MS)}kt`;
     case 'landing':
-      return `ROLL ${Math.round(ac.speed * KT_PER_MS)}kt`;
+      return `ROLL ${Math.round(ac.speed * KT_PER_MS)}kt${ac.assignedExit ? ` X${ac.assignedExit}` : ''}`;
     case 'stopped':
       return 'STOPPED';
     case 'parked':

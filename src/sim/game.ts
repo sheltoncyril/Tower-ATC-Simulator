@@ -290,6 +290,8 @@ const TOUCHDOWN = 300; // metres past the threshold
 const TAXI_SPEED = 14;
 const LINEUP_SPEED = 6;
 const EXIT_SPEED = 13;
+/** Distance a landing aircraft stops short of traffic blocking its exit (centre to centre). */
+const EXIT_STOP_GAP = 50;
 /** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
 const MAX_EXIT_BRAKE = 1.5;
 /** A taxiing departure this close to its holding point (metres of route) may be cleared for take-off. */
@@ -532,7 +534,8 @@ export class Game {
    * instructions given (see save.ts); the browser uses 1/60 s so motion stays smooth.
    */
   stepDt = SIM_DT;
-  private acc = 0;
+  /** Real time advanced but not yet simulated (less than one step). Saved so a resumed shift steps in phase. */
+  acc = 0;
   /** Steps simulated so far. */
   stepCount = 0;
   /** Every instruction issued, with the step it was issued at: with the seed, enough to rebuild the shift. */
@@ -934,14 +937,16 @@ export class Game {
   /** Short state text for strips and labels. */
   statusText(ac: Aircraft): string {
     switch (ac.phase) {
-      case 'final':
+      case 'final': {
+        const exit = ac.assignedExit ? `, exit ${ac.assignedExit}` : '';
         return ac.landingCleared
-          ? `Cleared to land ${ac.runway.name}`
-          : `${ac.continuing ? 'Continuing, final' : 'Final'} ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM`;
+          ? `Cleared to land ${ac.runway.name}${exit}`
+          : `${ac.continuing ? 'Continuing, final' : 'Final'} ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM${exit}`;
+      }
       case 'goaround':
         return 'Going around';
       case 'landing':
-        return 'Landing rollout';
+        return ac.flags.has('exitBlocked') ? 'Stopped on runway, exit blocked' : `Landing rollout${ac.assignedExit ? `, exit ${ac.assignedExit}` : ''}`;
       case 'taxi':
         if (ac.heldByAtc) return 'Holding position';
         if (ac.waitingCross) return `Holding short of ${this.activeName.get(ac.waitingCross)}`;
@@ -1577,6 +1582,51 @@ export class Game {
     if (this.armedDisruption === 'fod') ac.flags.add('fodWitness');
   }
 
+  /**
+   * The nearest aircraft on the ground ahead on this arrival's exit (its leg off the runway, or at the
+   * hold node it ends at), with the distance to it along the remaining route.
+   */
+  private exitBlocker(ac: Aircraft, remain: number): { o: Aircraft; at: number } | null {
+    const n = ac.route.length;
+    const R = this.airport.nodes.get(ac.route[n - 2])!.pos;
+    const H = this.airport.nodes.get(ac.route[n - 1])!.pos;
+    const leg = dist(R, H);
+    const dir = scale(sub(H, R), 1 / Math.max(1, leg));
+    let best: { o: Aircraft; at: number } | null = null;
+    for (const o of this.aircraft) {
+      if (o === ac || o.phase === 'parked' || this.isAirborne(o)) continue;
+      const rel = sub(o.pos, R);
+      const t = rel.x * dir.x + rel.y * dir.y;
+      const lateral = Math.abs(rel.x * dir.y - rel.y * dir.x);
+      const onLeg = t > 0 && t < leg + 40 && lateral < 30;
+      if (!onLeg && dist(o.pos, H) > 45) continue;
+      const at = remain - (leg - Math.min(t, leg));
+      if (at > 0 && (!best || at < best.at)) best = { o, at };
+    }
+    return best;
+  }
+
+  /** The assigned (or planned) exit is blocked: take the next free one the crew can still slow down for. */
+  private swapBlockedExit(ac: Aircraft, traffic: Aircraft): boolean {
+    const r = runwayById(this.airport, ac.runwayId);
+    const n = ac.route.length;
+    const old = this.edgeName(ac.route[n - 2], ac.route[n - 1]);
+    const exits = this.validExits.get(`${r.id}|${ac.runway.name}`) ?? [];
+    for (const o of this.exitOptions(ac)) {
+      if (!o.valid || !o.reachable || o.name === old) continue;
+      const e = exits.find((x) => this.edgeName(x.runwayNode, x.hold) === o.name);
+      const hold = e && this.airport.nodes.get(e.hold)!.pos;
+      if (!hold || this.aircraft.some((x) => x !== ac && !this.isAirborne(x) && x.phase !== 'parked' && dist(x.pos, hold) < 60)) continue;
+      const before = ac.route;
+      this.rerouteToExit(ac, o.name);
+      if (ac.route === before) continue;
+      if (ac.assignedExit) ac.assignedExit = o.name;
+      this.pilot(ac, `${ac.spoken}, traffic ${traffic.callsign} on ${old}, we'll vacate at ${o.name}.`, 'warn');
+      return true;
+    }
+    return false;
+  }
+
   private decelFor(ac: Aircraft): number {
     return ac.type.decel * (this.wx.state.wet ? 0.8 : 1);
   }
@@ -1600,7 +1650,22 @@ export class Game {
     // Expedite vacating: a faster turn-off and a brisk taxi clear of the hold line.
     const quick = ac.expediteVacate ? 1.3 : 1;
     const target = (onExitLeg ? TAXI_SPEED : EXIT_SPEED) * quick;
-    const stopLimit = Math.sqrt(2 * 2.0 * Math.max(0, remain));
+    // Traffic on the exit (an earlier arrival still waiting at its end): the crew takes the next free exit if
+    // they can still make it, otherwise they stop short of the traffic on the runway and say so. Pilots
+    // never taxi into an aircraft they can see.
+    let blocked = this.exitBlocker(ac, remain);
+    if (blocked && !onExitLeg && this.swapBlockedExit(ac, blocked.o)) blocked = this.exitBlocker(ac, this.routeRemaining(ac));
+    const room = blocked ? Math.max(0, blocked.at - EXIT_STOP_GAP) : remain;
+    if (blocked && ac.speed < 0.5 && !ac.flags.has('exitBlocked')) {
+      ac.flags.add('exitBlocked');
+      const name = this.edgeName(ac.route[ac.route.length - 2], ac.route[ac.route.length - 1]);
+      this.pilot(ac, `${ac.spoken}, unable to vacate, traffic on ${name}, holding on the runway.`, 'warn');
+    }
+    if (!blocked && ac.flags.has('exitBlocked')) {
+      // The way is clear again: roll on and vacate.
+      ac.flags.delete('exitBlocked');
+    }
+    const stopLimit = Math.sqrt(2 * 2.0 * room);
     let brake = decel;
     if (!onExitLeg && ac.assignedExit) {
       // An early assigned exit needs firmer braking (up to MAX_EXIT_BRAKE x normal) to make the turn.
@@ -1609,7 +1674,9 @@ export class Game {
       const toTurn = Math.max(1, remain - leg);
       brake = Math.min(decel * MAX_EXIT_BRAKE, Math.max(decel, (ac.speed * ac.speed - target * target) / (2 * toTurn)));
     }
-    ac.speed = Math.min(Math.max(target, ac.speed - brake * dt), stopLimit, ac.speed);
+    // Never faster than now, except picking up taxi speed again after stopping for traffic.
+    const cap = ac.speed < target ? ac.speed + 1.5 * dt : ac.speed;
+    ac.speed = Math.min(Math.max(target, ac.speed - brake * dt), stopLimit, cap);
     const arrived = this.moveAlongRoute(ac, ac.speed * dt);
     if (arrived) {
       ac.speed = 0;
@@ -2065,9 +2132,69 @@ export class Game {
         if (o.phase === 'climb' && o.runwayId === runwayId && this.departureStillOverRunway(o, self)) return o;
         continue;
       }
-      if (inRunwayStrip(r, o.pos)) return o;
+      if (this.icao ? inRunwayStrip(r, o.pos) : !this.clearOfRunway(r, o)) return o;
     }
     return null;
+  }
+
+  /** Any part of a ground aircraft over the paved runway (centre position plus half its span). */
+  private overRunway(r: Runway, o: Aircraft): boolean {
+    const c = runwayCoords(r, o.pos);
+    const half = o.type.span / 2;
+    return c.along > -half && c.along < r.length + half && Math.abs(c.across) - half < r.width / 2;
+  }
+
+  /** Taxiing away from the runway centreline (vacating or finishing a crossing). */
+  private leavingRunway(r: Runway, o: Aircraft): boolean {
+    if (o.speed < 0.5) return false;
+    const c = runwayCoords(r, o.pos);
+    const d = dirFromHeading(r.ends[0].heading);
+    const h = dirFromHeading(o.hdg);
+    // Unit normal pointing away from the centreline on the aircraft's side.
+    const away = Math.sign(c.across) || 1;
+    return (h.x * d.y - h.y * d.x) * away > 0.2;
+  }
+
+  /**
+   * FAA P/CG "CLEAR OF THE RUNWAY": a taxiing aircraft approaching the runway is clear while held short of the
+   * holding position marking (outside the protected strip here); one exiting or crossing is clear once all
+   * parts are beyond the runway edge and nothing stops it moving on. At ICAO airports a runway counts as vacated only
+   * once the whole aircraft is past the runway-holding position (the "REPORT RUNWAY VACATED" report of Doc 4444
+   * chapter 12; Doc 9870 Runway Incursion Manual; UK CAP 413): that stricter test stays in runwayBlocker there.
+   * A serious incident (checkSafety) needs an aircraft physically in the way at both.
+   */
+  clearOfRunway(r: Runway, o: Aircraft): boolean {
+    if (!inRunwayStrip(r, o.pos)) return true;
+    return this.leavingRunway(r, o) && !this.overRunway(r, o);
+  }
+
+  /** Where something is, for the incident report: "on runway 27", "on taxiway B5". */
+  placeName(p: Vec): string {
+    for (const r of this.airport.runways) if (this.overRunwayAt(r, p)) return `on runway ${this.activeName.get(r.id) ?? r.id}`;
+    let best: { name: string; d: number } | null = null;
+    for (const e of this.airport.edges) {
+      if (e.runway || e.name.startsWith('_')) continue;
+      const a = this.airport.nodes.get(e.from)!.pos;
+      const b = this.airport.nodes.get(e.to)!.pos;
+      const ab = sub(b, a);
+      const len2 = Math.max(1, ab.x * ab.x + ab.y * ab.y);
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2));
+      const d = dist(p, add(a, scale(ab, t)));
+      if (!best || d < best.d) best = { name: e.name, d };
+    }
+    if (!best || best.d > 80) return 'on the airfield';
+    return /^[A-Z]{1,2}\d{0,2}$/.test(best.name) ? `on taxiway ${best.name}` : `on the ${best.name.toLowerCase()}`;
+  }
+
+  private overRunwayAt(r: Runway, p: Vec): boolean {
+    const c = runwayCoords(r, p);
+    return c.along > 0 && c.along < r.length && Math.abs(c.across) < r.width / 2;
+  }
+
+  /** "SWA123 (landing rollout)" for incident reports. */
+  private who(a: Aircraft): string {
+    const s = this.statusText(a);
+    return `${a.callsign} (${s.charAt(0).toLowerCase()}${s.slice(1)})`;
   }
 
   isAirborne(ac: Aircraft): boolean {
@@ -2670,14 +2797,16 @@ export class Game {
         if (gap < -80) continue;
         // FAA 3-10-3: landing behind a landed arrival far enough ahead in daylight.
         if (a.kind === 'arrival' && a.runwayId === ra.id && this.faaLandedAhead(a, b) && gap > 300) continue;
-        if (inRunwayStrip(ra, b.pos)) {
+        // In the way: any part over the runway, or inside the protected strip and not leaving it (an
+        // aircraft past the hold line on its way in is an incursion; one turning off beyond the edge is not).
+        if (this.overRunway(ra, b) || (inRunwayStrip(ra, b.pos) && !this.leavingRunway(ra, b))) {
           const what = a.phase === 'takeoff' ? 'taking off' : 'landing';
           const blind = a.flags.has('blindLanding')
             ? ` In ${Math.round(this.wx.state.visibilityM)} m visibility the crew of ${a.callsign} could not see ${b.callsign}: you had to send it around.`
             : '';
           this.gameOver(
             'Runway incursion',
-            `${b.callsign} was on runway ${this.activeName.get(ra.id)} while ${a.callsign} was ${what}. Only one aircraft may use a runway (including intersections) during a takeoff or landing.${blind}`,
+            `${this.who(b)} was ${this.overRunway(ra, b) ? 'on' : 'inside the protected area of'} runway ${this.activeName.get(ra.id)}, ${this.placeName(b.pos)}, ${Math.round(Math.max(0, gap))} m ahead of ${a.callsign}, which was ${what}. Only one aircraft may use a runway (including intersections) during a takeoff or landing.${blind}`,
             [a, b],
             b.pos,
           );
@@ -2711,7 +2840,8 @@ export class Game {
         } else if (!airA && !airB && h < COLLISION_DIST) {
           const onRunway = this.airport.runways.some((r) => inRunwayStrip(r, a.pos) || inRunwayStrip(r, b.pos));
           if (onRunway || a.speed > 15 || b.speed > 15) {
-            this.gameOver('Collision', `${a.callsign} and ${b.callsign} collided.`, [a, b], a.pos);
+            const mid = scale(add(a.pos, b.pos), 0.5);
+            this.gameOver('Collision', `${this.who(a)} and ${this.who(b)} collided ${this.placeName(mid)}.`, [a, b], mid);
             return;
           }
         }

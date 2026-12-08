@@ -1083,7 +1083,7 @@ export class App {
       if (ac && n) {
         e.preventDefault();
         const cur = Math.max(0, choices.findIndex((c) => c.name === this.pickedExit(ac)));
-        this.exitPick = (cur + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+        this.exitPick = choices[(cur + (e.key === 'ArrowRight' ? 1 : -1) + n) % n].name;
         this.dom.popup.dataset.sig = '';
       }
       return;
@@ -1111,7 +1111,7 @@ export class App {
 
   private select(cs: string, popup: boolean): void {
     if (this.selected !== cs) {
-      this.exitPick = -1;
+      this.exitPick = null;
       this.entryPick = '';
     }
     this.selected = cs;
@@ -1163,8 +1163,11 @@ export class App {
     this.dom.popup.style.top = `${y}px`;
   }
 
-  /** Which exit R assigns: an index into exitChoices, or -1 for the one closest to the gate. Left / Right move it. */
-  private exitPick = -1;
+  /**
+   * Which exit R assigns, by name (an index would point at another exit as early ones become unreachable).
+   * null: the exit already assigned, else the one closest to the gate. Left / Right move it.
+   */
+  private exitPick: string | null = null;
 
   /** Usable exits in the order the pilot meets them. */
   private exitChoices(ac: Aircraft): { name: string; side: 'left' | 'right'; firm: boolean }[] {
@@ -1175,8 +1178,8 @@ export class App {
   private pickedExit(ac: Aircraft): string | undefined {
     const choices = this.exitChoices(ac);
     if (!choices.length) return undefined;
-    if (this.exitPick < 0) return this.game!.suggestedExit(ac) ?? choices[0].name;
-    return choices[Math.min(this.exitPick, choices.length - 1)].name;
+    const usable = (n: string | null | undefined) => (n && choices.some((c) => c.name === n) ? n : undefined);
+    return usable(this.exitPick) ?? usable(ac.assignedExit) ?? usable(this.game!.suggestedExit(ac)) ?? choices[0].name;
   }
 
   /** Intersection choice for a departure at the stand: '' = full length. Left / Right move it, T taxis. */
@@ -1203,7 +1206,7 @@ export class App {
   private exitButtons(ac: Aircraft): string {
     const picked = this.pickedExit(ac);
     const btns = this.exitChoices(ac)
-      .map((e) => `<button class="btn sm cmd cmd-exitVia${e.name === picked ? ' picked' : ''}" data-cs="${ac.callsign}" data-cmd="exitVia" data-arg="${esc(e.name)}" title="${e.side === 'left' ? 'Left' : 'Right'} turn-off${e.firm ? ', needs firm braking (if able)' : ''}">${esc(e.name)}${e.name === picked ? `<kbd>${COMMAND_KEYS.exitVia}</kbd>` : ''}</button>`)
+      .map((e) => `<button class="btn sm cmd cmd-exitVia${e.name === picked ? ' picked' : ''}${e.name === ac.assignedExit ? ' assigned' : ''}" data-cs="${ac.callsign}" data-cmd="exitVia" data-arg="${esc(e.name)}" aria-pressed="${e.name === ac.assignedExit}" title="${e.side === 'left' ? 'Left' : 'Right'} turn-off${e.firm ? ', needs firm braking (if able)' : ''}${e.name === ac.assignedExit ? ' (assigned)' : ''}">${esc(e.name)}${e.name === picked ? `<kbd>${COMMAND_KEYS.exitVia}</kbd>` : ''}</button>`)
       .join('');
     return `<div class="pp-exits" role="group" aria-label="Assign a runway exit"><span>Exit <kbd>←→</kbd></span>${btns}</div>`;
   }
