@@ -209,3 +209,11 @@ details { text-align: left; font-size: 13px; }
 .settings label { display: flex; flex-direction: column; gap: 3px; }
 .settings label:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 6px; }
 .whisper-url.hidden { display: none; }
+/* After-shift replay */
+.replay-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: rgba(8, 14, 18, 0.92); border: 1px solid var(--warn); border-radius: 8px; padding: 6px 10px; z-index: 4; width: min(92%, 640px); }
+.replay-bar input[type='range'] { flex: 1; accent-color: var(--warn); }
+.replay-bar .rp-tag { color: var(--warn); font-weight: 700; letter-spacing: 0.08em; font-size: 12px; }
+.replay-bar .rp-time { font-family: ui-monospace, monospace; font-size: 12px; color: #cfe3f1; white-space: nowrap; }
+.game.replaying .map { box-shadow: inset 0 0 0 2px var(--warn); }
+.game.replaying .tx input { opacity: 0.5; }
+.game.replaying .strips button { pointer-events: none; opacity: 0.4; }

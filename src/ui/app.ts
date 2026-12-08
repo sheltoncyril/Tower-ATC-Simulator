@@ -1,3 +1,4 @@
+import { ReplayPlayer, ReplayRecorder } from '../sim/replay';
 import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
 import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type CommandKind, Game, type RadioMsg } from '../sim/game';
@@ -76,6 +77,10 @@ export class App {
   private voice: { engine: 'browser' | 'whisper'; url: string } = { engine: 'browser', url: 'http://127.0.0.1:8080/inference' };
   private raf = 0;
   private endShown = false;
+  /** The last two minutes, for the after-shift replay. */
+  private rec = new ReplayRecorder(0.5, 120);
+  /** While watching a replay: the real (finished) game and the end card to return to. */
+  private replay: { player: ReplayPlayer; orig: Game; endHtml: string; scrubbing: boolean } | null = null;
   private tutorialShownIdx = -1;
   /** Which controller position this player works (solo does both). */
   private role: Role = 'solo';
@@ -416,6 +421,8 @@ export class App {
     this.stripSig = '';
     this.endShown = false;
     this.tutorialShownIdx = -1;
+    this.rec = new ReplayRecorder(0.5, 120);
+    this.replay = null;
     this.buildGameDom();
     this.lastFrame = performance.now();
     cancelAnimationFrame(this.raf);
@@ -573,6 +580,13 @@ export class App {
         this.showHelp();
       } else if (t.dataset.act === 'retry') {
         this.start(this.game!.level);
+      } else if (t.dataset.act === 'replay') {
+        this.enterReplay();
+      } else if (t.dataset.act === 'replayexit') {
+        this.exitReplay();
+      } else if (t.dataset.act === 'replayplay') {
+        if (this.replay?.player.done) this.replay.player.seek(this.replay.player.start);
+        this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       } else if (t.dataset.act === 'close') {
         this.dom.overlay.classList.add('hidden');
       } else if (t.dataset.act === 'next') {
@@ -774,6 +788,7 @@ export class App {
   }
 
   private command(cs: string, kind: CommandKind): void {
+    if (this.replay) return this.replayRefuse();
     if (this.net?.mode === 'guest') {
       this.net.link.send({ t: 'cmd', cmd: { callsign: cs, kind } });
       this.sound.click();
@@ -788,6 +803,7 @@ export class App {
 
   private transmit(text: string): void {
     if (!this.game || !text.trim()) return;
+    if (this.replay) return this.replayRefuse();
     const p = parseCommand(text, this.game, this.selected ?? undefined);
     if (!p.ok) {
       this.feedback(p.error, 'bad');
@@ -863,7 +879,14 @@ export class App {
     const dtReal = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     const guest = this.net?.mode === 'guest';
-    if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
+    if (this.replay) {
+      if (!this.replay.scrubbing) this.replay.player.advance(dtReal * SPEEDS[this.speedIdx]);
+      if (this.replay.player.done && this.speedIdx !== 0) this.speedIdx = 0;
+      this.updateReplayBar();
+    } else {
+      if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
+      this.rec.record(g);
+    }
     if (this.net?.mode === 'host' && now - this.net.lastSnap > 150) {
       this.net.lastSnap = now;
       this.net.link.send({ t: 'snap', s: g.snapshot(this.net.sentLog) });
@@ -975,9 +998,16 @@ export class App {
   private updateLog(): void {
     const g = this.game!;
     const log = this.dom.log;
+    if (g.log.length < this.logCount) {
+      // A replay was scrubbed backwards: rebuild the recent log quietly.
+      log.innerHTML = '';
+      this.logCount = Math.max(0, g.log.length - 200);
+    }
+    const quiet = !!this.replay && (this.replay.scrubbing || g.log.length - this.logCount > 2 || this.speedIdx === 0);
     while (this.logCount < g.log.length) {
       const m = g.log[this.logCount++];
       log.appendChild(this.logLine(m));
+      if (quiet) continue;
       if (m.who === 'pilot') {
         if (m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text)) this.sound.emergency();
         else this.sound.call();
@@ -1034,7 +1064,7 @@ export class App {
           ${g.over ? `<p>${esc(g.over.detail)}</p>` : `<p>Team score <b>${Math.round(g.score)}</b> of ${g.maxScore} possible.</p>`}
           ${this.statsHtml(avgDelay)}
           <p class="muted">The host can start another shift; you will join it automatically.</p>
-          <div class="end-actions"><button class="btn" data-act="menu">Leave</button><button class="btn ghost" data-act="close">Look at the map</button></div>
+          <div class="end-actions"><button class="btn" data-act="menu">Leave</button>${this.replayButton()}<button class="btn ghost" data-act="close">Look at the map</button></div>
         </div>`;
       return;
     }
@@ -1045,15 +1075,94 @@ export class App {
           <p>${esc(g.over.detail)}</p>
           <p class="muted">Your shift has been ended and the incident is under investigation.</p>
           ${this.statsHtml(avgDelay)}
-          <div class="end-actions"><button class="btn primary" data-act="retry">Try again</button><button class="btn" data-act="menu">Menu</button><button class="btn ghost" data-act="close">Look at the map</button></div>
+          <div class="end-actions"><button class="btn primary" data-act="retry">Try again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}<button class="btn ghost" data-act="close">Look at the map</button></div>
         </div>`
       : `<div class="card end good">
           <div class="stars">${'★'.repeat(stars)}<span>${'★'.repeat(3 - stars)}</span></div>
           <h2>${g.level.tutorial ? 'Tutorial complete!' : 'Shift complete!'}</h2>
           <p>Score <b>${Math.round(g.score)}</b> of ${g.maxScore} possible.</p>
           ${this.statsHtml(avgDelay)}
-          <div class="end-actions">${isLast ? '' : '<button class="btn primary" data-act="nextlevel">Next shift ›</button>'}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button></div>
+          <div class="end-actions">${isLast ? '' : '<button class="btn primary" data-act="nextlevel">Next shift ›</button>'}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}</div>
         </div>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Replay of the last two minutes
+  // ---------------------------------------------------------------------------
+
+  private replayButton(): string {
+    const secs = Math.round(this.rec.end - this.rec.start);
+    if (this.rec.frames.length < 4 || secs < 5) return '';
+    return `<button class="btn" data-act="replay" title="Watch what happened in the last ${secs >= 90 ? 'two minutes' : `${secs} seconds`}">⟲ Replay last ${secs >= 90 ? '2 min' : `${secs} s`}</button>`;
+  }
+
+  private enterReplay(): void {
+    if (this.replay || !this.game || this.rec.frames.length < 2) return;
+    const orig = this.game;
+    const player = new ReplayPlayer(orig, this.rec.frames);
+    this.replay = { player, orig, endHtml: this.dom.overlay.innerHTML, scrubbing: false };
+    this.game = player.mirror;
+    this.dom.overlay.classList.add('hidden');
+    this.hidePopup();
+    this.selected = null;
+    this.speedIdx = 1;
+    this.dom.log.innerHTML = '';
+    this.logCount = Math.max(0, player.mirror.log.length - 40);
+    this.stripSig = '';
+    this.metarSig = '';
+    const bar = el(
+      'div',
+      'replay-bar',
+      `<span class="rp-tag">REPLAY</span>
+       <button class="btn" data-act="replayplay" title="Play / pause (Space)">❚❚</button>
+       <input type="range" min="${player.start}" max="${player.end}" step="0.1" value="${player.start}" aria-label="Replay position" />
+       <span class="rp-time"></span>
+       <button class="btn primary" data-act="replayexit">Back to results</button>`,
+    );
+    const range = bar.querySelector('input') as HTMLInputElement;
+    range.addEventListener('input', () => {
+      if (!this.replay) return;
+      this.replay.scrubbing = true;
+      this.replay.player.seek(+range.value);
+    });
+    range.addEventListener('change', () => {
+      if (this.replay) this.replay.scrubbing = false;
+    });
+    this.dom.map.appendChild(bar);
+    this.root.querySelector('.game')?.classList.add('replaying');
+  }
+
+  private updateReplayBar(): void {
+    const r = this.replay;
+    const bar = this.dom.map.querySelector('.replay-bar');
+    if (!r || !bar) return;
+    const p = r.player;
+    const range = bar.querySelector('input') as HTMLInputElement;
+    if (!r.scrubbing) range.value = String(p.t);
+    const left = Math.max(0, Math.round(p.end - p.t));
+    (bar.querySelector('.rp-time') as HTMLElement).textContent = `${this.clockText(p.t)} · ${left ? `${left}s to the end` : 'end'}`;
+    (bar.querySelector('[data-act="replayplay"]') as HTMLElement).textContent = this.speedIdx === 0 ? '▶' : '❚❚';
+  }
+
+  private exitReplay(): void {
+    const r = this.replay;
+    if (!r) return;
+    this.replay = null;
+    this.game = r.orig;
+    this.dom.map.querySelector('.replay-bar')?.remove();
+    this.root.querySelector('.game')?.classList.remove('replaying');
+    this.dom.log.innerHTML = '';
+    this.logCount = Math.max(0, r.orig.log.length - 60);
+    this.stripSig = '';
+    this.metarSig = '';
+    this.selected = null;
+    this.speedIdx = 1;
+    this.dom.overlay.innerHTML = r.endHtml;
+    this.dom.overlay.classList.remove('hidden');
+  }
+
+  private replayRefuse(): void {
+    this.feedback('This is a replay: instructions are off. Press "Back to results" to leave it.', 'bad');
   }
 
   private clockText(t: number): string {
