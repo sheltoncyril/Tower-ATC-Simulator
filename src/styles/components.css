@@ -49,7 +49,7 @@
 .tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border: 1px solid var(--rule-strong); border-radius: var(--radius-1); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); white-space: nowrap; }
 .tag.em { color: var(--text-2); }
 .tag.em::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--em); }
-.tag.info { color: var(--info); border-color: rgb(180 155 255 / 0.45); background: var(--info-wash); }
+.tag.info { color: var(--info); border-color: var(--info-rule); background: var(--info-wash); }
 .tag.warn { color: var(--warn); border-color: rgb(242 207 91 / 0.45); background: var(--warn-wash); }
 
 /* ---------- Readout (label over value, like a display window) ---------- */

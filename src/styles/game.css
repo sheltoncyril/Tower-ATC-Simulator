@@ -12,7 +12,7 @@
 .speed .btn { min-width: 34px; }
 .speed svg { width: 12px; height: 12px; }
 .btn.tv.on { background: var(--surface-4); border-color: var(--text-2); color: var(--text-1); }
-.role-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-1); background: var(--info-wash); border: 1px solid rgb(180 155 255 / 0.5); color: var(--info); font-size: var(--fs-2xs); font-weight: 700; text-transform: uppercase; letter-spacing: var(--tracking-label); }
+.role-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-1); background: var(--info-wash); border: 1px solid var(--info-rule); color: var(--info); font-size: var(--fs-2xs); font-weight: 700; text-transform: uppercase; letter-spacing: var(--tracking-label); }
 
 /* ---------- Map and floating instruments ---------- */
 .main { display: grid; grid-template-columns: minmax(0, 1fr) var(--strip-bay-w); min-height: 0; }
@@ -32,7 +32,7 @@
 .metar .rc b { margin-right: 2px; }
 .metar .rc.warn { color: var(--warn); }
 .metar .rc.bad { color: var(--em); }
-.metar .lvp { background: var(--info); color: var(--text-inverse); font-weight: 800; padding: 0 5px; border-radius: var(--radius-1); font-size: var(--fs-2xs); letter-spacing: 0.06em; }
+.metar .lvp { background: var(--warn); color: var(--text-inverse); font-weight: 800; padding: 0 5px; border-radius: var(--radius-1); font-size: var(--fs-2xs); letter-spacing: 0.06em; }
 .metar .wet { color: var(--warn); }
 .metar .m-cfg { color: var(--text-3); }
 
@@ -65,7 +65,7 @@
 .strip .cmd[class*='cmd-'] { box-shadow: inset 3px 0 0 var(--intent, transparent); padding-left: calc(var(--s-2) + 3px); }
 
 /* Bottom centre, between the area map and the scale bar, so it never covers the METAR or the runway labels. */
-.tutorial { position: absolute; bottom: var(--s-3); left: 50%; transform: translateX(-50%); width: min(540px, calc(100% - 420px)); padding: var(--s-3) var(--s-4); border-color: rgb(180 155 255 / 0.6); border-top: 3px solid var(--info); font-size: var(--fs-md); line-height: 1.5; z-index: 4; }
+.tutorial { position: absolute; bottom: var(--s-3); left: 50%; transform: translateX(-50%); width: min(540px, calc(100% - 420px)); padding: var(--s-3) var(--s-4); border-color: var(--info-rule); border-top: 3px solid var(--info); font-size: var(--fs-md); line-height: 1.5; z-index: 4; }
 .tutorial p { margin: var(--s-1) 0 var(--s-3); color: var(--text-1); }
 .tutorial p:last-child { margin-bottom: 0; }
 .tut-step { font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--info); }
@@ -134,6 +134,7 @@
 .freq::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
 .tx input { flex: 1; min-width: 200px; height: var(--control-h); font-family: var(--font-data); font-size: var(--fs-sm); }
 .tx input::placeholder { color: var(--text-3); }
+.send svg { width: 14px; height: 14px; }
 .mic.on { background: var(--em); border-color: var(--em); color: var(--text-inverse); animation: blink 1s steps(2) infinite; }
 .feedback { width: 100%; font-size: var(--fs-xs); min-height: 16px; color: var(--text-2); }
 .feedback.ok { color: var(--ok); }
@@ -149,29 +150,5 @@
 .game.replaying .strips button { pointer-events: none; opacity: 0.4; }
 .game.guest .speed { display: none; }
 
-/* ---------- Small screens ---------- */
-@media (max-width: 1100px) {
-  .tb-title span, .tb-stats .ro.ga { display: none; }
-}
-@media (max-width: 800px) {
-  :root { --radio-h: 150px; }
-  .main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(200px, 36vh); }
-  .tutorial { width: calc(100% - 16px); bottom: var(--s-2); }
-  /* The instruction menu becomes a sheet along the bottom of the map instead of covering the aircraft. */
-  .popup { left: var(--s-2) !important; right: var(--s-2); top: auto !important; bottom: var(--s-2); width: auto; }
-  .strips { border-left: 0; border-top: 1px solid var(--rule); }
-  .topbar { gap: var(--s-2); overflow-x: auto; }
-  .tb-title, .tb-sep, .tv-label, .topbar .lbl { display: none; }
-  .speed .btn { min-width: 28px; padding: 0 4px; }
-  .tb-stats { gap: var(--s-3); }
-  .metar { font-size: var(--fs-2xs); max-width: calc(100% - 60px); }
-  .metar .m-code { display: none; }
-  .tx input { min-width: 0; }
-  .msg { grid-template-columns: 38px 70px minmax(0, 1fr); font-size: var(--fs-xs); }
-}
-@media (max-width: 480px) {
-  /* Phones: the experimental 3D view and the seconds of the clock give way to the controls. */
-  .topbar .tv { display: none; }
-  .tb-stats { gap: var(--s-2); }
-  .clock b { font-size: var(--fs-md); }
-}
+/* Mobile tab bar: only shown by responsive.css on phones. */
+.mtabs { display: none; }

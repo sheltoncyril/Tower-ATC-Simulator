@@ -5,6 +5,8 @@
  * flight strip bays, EUROCONTROL HMI guidance): a quiet, low-glare neutral base so
  * that colour only ever means something. Cyan is an arrival, amber a departure,
  * red an emergency or a penalty, green a clearance or success, yellow a caution.
+ * Notes (tutorial, experimental) are neutral white. No purple, indigo or violet:
+ * real ATC displays don't use them and they read as generic (tests guard this).
  * Interactive "primary" actions are high-contrast neutral, not another hue, so they
  * never compete with traffic colours.
  */
@@ -40,13 +42,14 @@
   --em: #ff5d55;
   --ok: #62d48e;
   --warn: #f2cf5b;
-  --info: #b49bff; /* tutorial, experimental, LVP */
+  --info: #d3dbe2; /* notes: tutorial, experimental, your position (neutral, never a hue) */
+  --info-rule: rgb(211 219 226 / 0.4);
   --arr-wash: rgb(92 203 242 / 0.1);
   --dep-wash: rgb(242 179 90 / 0.1);
   --em-wash: rgb(255 93 85 / 0.12);
   --ok-wash: rgb(98 212 142 / 0.1);
   --warn-wash: rgb(242 207 91 / 0.12);
-  --info-wash: rgb(180 155 255 / 0.12);
+  --info-wash: rgb(211 219 226 / 0.07);
   --radio-lcd: #08140d; /* frequency display */
   --radio-lcd-rule: #1f4630;
   --sky: #8ec5ff; /* 3D view backdrop while it loads */
