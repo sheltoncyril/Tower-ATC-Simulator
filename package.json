@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:single": "npm run build && node scripts/inline.mjs"
+    "build:single": "tsc --noEmit && SINGLE=1 vite build && node scripts/inline.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
