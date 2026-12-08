@@ -1,0 +1,55 @@
+name: Release
+
+# Pushing a vX.Y.Z tag on master publishes a GitHub Release: notes from CHANGELOG.md, plus the
+# one-file build of the game as a download. See docs/RELEASING.md.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)publish, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Tag must match package.json
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          if [ "$v" != "$TAG" ]; then echo "::error::Tag $TAG does not match package.json version $v"; exit 1; fi
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build:single
+      - name: Package the one-file game
+        run: |
+          mkdir -p release
+          cp dist-single/index.html "release/tower-atc-simulator-$TAG.html"
+      - run: node scripts/release-notes.mjs "$TAG" > release/notes.md
+      - name: Publish the GitHub Release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release/notes.md
+            gh release upload "$TAG" "release/tower-atc-simulator-$TAG.html" --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release/notes.md "release/tower-atc-simulator-$TAG.html"
+          fi

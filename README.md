@@ -109,6 +109,13 @@ routers. The host's browser runs the simulation and streams it to the guest. Ver
 (both players behind symmetric NAT) would need a TURN relay, which is not included yet. The codes
 contain your network address, so only share them with the person you are playing with.
 
+## Versions and releases
+
+Each release is a `vX.Y.Z` tag with notes and a one-file download on the
+[releases page](https://github.com/sheltoncyril/Tower-ATC-Simulator/releases). The menu shows the
+version you are playing. Changes are listed in [CHANGELOG.md](CHANGELOG.md); how to cut a release is
+in [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Development
 
 ```bash

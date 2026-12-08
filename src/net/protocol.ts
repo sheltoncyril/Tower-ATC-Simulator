@@ -3,7 +3,8 @@ import type { Role } from '../sim/roles';
 
 /** Host to guest. */
 export type HostMsg =
-  | { t: 'welcome'; levelId: string; role: Role; hostRole: Role }
+  /** `version`: the host's game version, so a guest on another release is warned (src/version.ts). */
+  | { t: 'welcome'; levelId: string; role: Role; hostRole: Role; version?: string }
   | { t: 'snap'; s: GameSnapshot }
   | { t: 'result'; r: CommandResult; callsign?: string }
   | { t: 'speed'; idx: number };

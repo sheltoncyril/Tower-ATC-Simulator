@@ -17,6 +17,9 @@ import { pickRadius, pinchStep, type Pt } from './gestures';
 import { applyDisplayStyle, canvasRatio, DISPLAY_STYLES, type DisplayStyle, isDisplayStyle } from './theme';
 import { whisperPrompt } from './wav';
 import { WhisperServerSpeechInput } from './whisper';
+import { VERSION, compatibleVersions, versionLabel } from '../version';
+
+const RELEASES_URL = 'https://github.com/sheltoncyril/Tower-ATC-Simulator/releases';
 
 const SPEEDS = [0, 1, 2, 4, 8];
 const BEST_KEY = 'tower-atc-best';
@@ -262,7 +265,10 @@ export class App {
           </section>
         </aside>
       </div>
-      <footer class="menu-foot">Airport layouts are simplified for gameplay and are not for real-world navigation.</footer>`;
+      <footer class="menu-foot">
+        <span>Airport layouts are simplified for gameplay and are not for real-world navigation.</span>
+        <a class="version" href="${RELEASES_URL}" target="_blank" rel="noopener" title="Release notes">${versionLabel(true)}</a>
+      </footer>`;
     const list = menu.querySelector('.levels')!;
     for (const lv of LEVELS) {
       const ap = AIRPORTS[lv.airport]();
@@ -443,6 +449,9 @@ export class App {
         this.root.querySelector('.mp-dialog')?.remove();
         this.role = m.role;
         this.start(levelById(m.levelId));
+        if (m.version && !compatibleVersions(m.version, VERSION)) {
+          this.game?.sys(`The host runs game v${m.version} and you run ${versionLabel()}. Reload both pages to get the same version, or the game may not stay in step.`, 'warn');
+        }
       } else if (m.t === 'snap' && this.game) {
         this.game.applySnapshot(m.s);
       } else if (m.t === 'result' && this.game) {
@@ -484,7 +493,7 @@ export class App {
       const net = this.net;
       net.sentLog = 0;
       net.link.onMessage = (m) => this.onNetMessage(m);
-      if (net.mode === 'host') net.link.send({ t: 'welcome', levelId: level.id, role: net.guestRole, hostRole: this.role });
+      if (net.mode === 'host') net.link.send({ t: 'welcome', levelId: level.id, role: net.guestRole, hostRole: this.role, version: VERSION });
     } else {
       this.role = 'solo';
     }

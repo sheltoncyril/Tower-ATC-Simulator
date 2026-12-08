@@ -84,3 +84,6 @@
 .mp .exp { margin-left: auto; }
 
 .menu-foot { max-width: 1240px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 40px) var(--s-6); color: var(--text-3); font-size: var(--fs-xs); }
+.menu-foot { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); justify-content: space-between; align-items: baseline; }
+.menu-foot .version { color: var(--text-3); font-family: var(--font-data); text-decoration: none; }
+.menu-foot .version:hover, .menu-foot .version:focus-visible { color: var(--text-2); text-decoration: underline; }
