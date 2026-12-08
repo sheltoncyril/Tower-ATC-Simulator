@@ -191,6 +191,10 @@ HTML position, for example "3-9-4 ¶3.a.2".
   - FAA: the same, **or**, between sunrise and sunset only (game clock), the preceding lander has
     landed and is ≥ 6,000 ft (1,829 m) past the threshold, or the preceding departure is airborne and
     ≥ 6,000 ft past the threshold (3-10-3, all jets Cat III). Visibility of landmarks is assumed.
+- **A1a (all).** A departure that has lifted off but has not crossed the runway end or turned more
+  than 15 degrees still blocks the threshold (`departureStillOverRunway`); FAA daylight: not once it
+  is 6,000 ft (1,829 m) ahead. Found by the 2026-12-08 audit (previously airborne departures were
+  ignored).
 - **A1b (all).** A pilot-initiated go-around for traffic on the runway needs the crew to see it: the
   blocker must be within the visibility. Otherwise the aircraft lands and the runway incursion ends
   the shift. Sending the aircraft around in time is the controller's job (Doc 4444 7.10.1; FAA
@@ -670,3 +674,10 @@ in split mode (3-1-3). No "report vacated" yet.
 | 18 | 12.3.4.7 | ICAO | Remove "continue taxi" from ICAO phraseology (not in Doc 4444). Re-issue the taxi instead. **Done**; FAA now says "continue taxiing" (3-7-2 ¶1). | P3 |
 | 19 | CAP 493 S1 Ch4 §4, S2 Ch1 §§14, 15, 19 | UK | Verify the UK conditional, line-up, take-off and landing paragraphs and "land after" before implementing anything UK-specific. | P3 (research) |
 | 20 | 3-9-6 ¶f / 3-9-8 ¶4 | FAA | Wake intervals across crossing runways at LGA. | P3 |
+
+## 2026-12-08 audit additions
+
+- **LUAW, one at a time.** FAA 3-9-4 ¶8: *"Do not authorize aircraft to simultaneously line up and wait on the same runway, between sunrise and sunset,"* unless a local assist / monitor position is staffed (never, working alone); ¶6: at night *"Only one aircraft at a time"*. ICAO multiple line-up: SERA 1.4.10 q. Code: same point refused ("unable, traffic in position"); FAA second point `luawMultiple` (−60).
+- **Crossings.** FAA 3-7-2 ¶7.a: not *"until the controller visually observes the departure aircraft in a turn, or the departure aircraft has passed the point where the crossing aircraft/vehicle is located, regardless of altitude."* ¶7.b: not until an arriving aircraft *"has completed landing roll"* and will exit before the crossing point. Code: `checkCrossEntry`, `crossAhead` (−80), checked when the crossing aircraft enters the runway strip; the incursion game over still applies if they meet. ICAO equivalent not modelled (UNVERIFIED).
+- **Traffic wording.** FAA 3-9-4 ¶4 (closest arrival within 6 flying miles, added to LUAW) and 3-10-3 ¶2 (wake advisory for close parallels < 2,500 ft, added to the landing clearance). No penalty.
+- Tests: tests/edge-cases.test.ts.

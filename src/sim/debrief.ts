@@ -17,6 +17,14 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Crossing runway not yet clear',
     tip: 'US crossing runways (7110.65 3-9-8, 3-10-4): a departure may not start its roll, and an arrival may not cross the threshold, until traffic on the crossing runway has passed the intersection, is airborne and turning away, is clear of its runway, or has finished its landing roll and will turn off before the intersection.',
   },
+  luawMultiple: {
+    title: 'Two aircraft in line up and wait on one runway',
+    tip: 'US (7110.65 3-9-4 ¶8): only one aircraft in line up and wait on a runway unless a local assist position is staffed, and one at a time at night (¶6). Elsewhere multiple line-up at different intersections is allowed (SERA 1.4.10 q). Never two at the same point.',
+  },
+  crossAhead: {
+    title: 'Crossing ahead of runway traffic',
+    tip: 'US (7110.65 3-7-2 ¶7): a crossing waits until a departure has passed the crossing point or turned, and until a landing aircraft has finished its roll and will exit before the crossing point (assign the exit if needed).',
+  },
   luawIntersectionNight: {
     title: 'Line up and wait at an intersection at night',
     tip: 'US (7110.65 3-9-4 ¶6): between sunset and sunrise an aircraft may line up and wait at an intersection only where a facility directive allows it on a departure-only runway. Hold it short and clear it for takeoff when the runway is free, or use the full length.',
