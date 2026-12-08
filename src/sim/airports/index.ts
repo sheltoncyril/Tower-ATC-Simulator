@@ -287,8 +287,198 @@ export function buildKLAX(): Airport {
   return b.build({ center: [0, 150], radius: 1900 });
 }
 
+
+// ---------------------------------------------------------------------------
+// OMDB - Dubai International: close parallels 12L/30R (north) and 12R/30L (south).
+// West flow per local procedures: land 30L (vacate left/south onto K), depart 30R.
+// Departures from Terminal 3 (south) must cross 30L near its threshold; taxiway M lies
+// between the runways. Lengths from the AIP: 30L 4447 m, 30R 4351 m.
+// ---------------------------------------------------------------------------
+export function buildOMDB(): Airport {
+  // Design frame: +x is heading 120 (towards the 12 ends' far side, i.e. south-east).
+  const b = new AirportBuilder(
+    { icao: 'OMDB', name: 'Dubai International', city: 'Dubai, UAE', elevationFt: 62 },
+    30,
+  );
+  b.runway('12L/30R', [-2175, 0], [2175, 0], ['12L', '30R'], {
+    width: 60,
+    holding: ['H12L', 'H30R'],
+    nodes: [],
+  });
+  const S = -385; // 30L centreline
+  b.runway('12R/30L', [-2223, S], [2223, S], ['12R', '30L'], {
+    width: 60,
+    holding: ['H12R', 'H30L'],
+    nodes: [
+      { id: 'X_M19', at: 2223 + 2100 },
+      { id: 'E_K13', at: 2223 + 500 },
+      { id: 'E_K12', at: 2223 - 100 },
+      { id: 'E_K11', at: 2223 - 800 },
+      { id: 'E_K10', at: 2223 - 1500 },
+    ],
+  });
+  b.runwayNodes();
+  const K = S - 190;
+  const M = -190;
+  const lane = K - 150;
+  // Rapid exits from 30L to the south onto K, then straight down to the apron lane.
+  const exits: [string, number, string][] = [
+    ['E_K13', 500, 'K13'],
+    ['E_K12', -100, 'K12'],
+    ['E_K11', -800, 'K11'],
+    ['E_K10', -1500, 'K10'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, S - 75, '12R/30L');
+    b.node(`K_${name}`, x, K);
+    b.node(`L_${name}`, x, lane);
+    b.taxi(name, [rn, `HX_${name}`, `K_${name}`]);
+    b.taxi(name, [`K_${name}`, `L_${name}`], true);
+  }
+  b.hold('H12R', -2223, S - 75, '12R/30L').hold('H30L', 2223, S - 75, '12R/30L');
+  b.taxi('_end', ['12R/30L:12R', 'H12R']).taxi('_end', ['12R/30L:30L', 'H30L']);
+  // Crossing of 30L near its threshold (M19), into M, to the 30R holding point.
+  b.node('K_M19', 2100, K).hold('HS_M19', 2100, S - 75, '12R/30L').hold('HN_M19', 2100, S + 75, '12R/30L');
+  b.node('M_M19', 2100, M).node('M_E', 2175, M);
+  b.taxi('M19', ['K_M19', 'HS_M19', 'X_M19', 'HN_M19', 'M_M19'], true);
+  b.taxi('M', ['M_M19', 'M_E'], true);
+  b.hold('H30R', 2175, -75, '12L/30R').hold('H12L', -2175, -75, '12L/30R');
+  b.taxi('M1', ['M_E', 'H30R', '12L/30R:30R']);
+  b.taxi('_end', ['12L/30R:12L', 'H12L']);
+  // K: one-way eastbound south parallel. Apron lane: one-way westbound. They form a loop.
+  b.node('K_W', -1900, K).node('K_UP1', -1100, K).node('K_UP2', 300, K).node('K_UP3', 1200, K).node('K_E', 1800, K);
+  b.taxi('K', ['K_W', 'K_K10', 'K_UP1', 'K_K11', 'K_K12', 'K_UP2', 'K_K13', 'K_UP3', 'K_E', 'K_M19'], true);
+  const lx = [1800, 1500, 1200, 900, 500, 300, -100, -400, -800, -1100, -1500, -1900];
+  // Lane nodes (exit positions reuse the exit's lane node), sorted east to west.
+  const allLane = [...new Set([...lx, ...exits.map((e) => e[1])])].sort((p, q) => q - p);
+  const ids = allLane.map((x) => {
+    const ex = exits.find((e) => e[1] === x);
+    if (ex) return `L_${ex[2]}`;
+    b.node(`L${x}`, x, lane);
+    return `L${x}`;
+  });
+  b.taxi('K', ['K_E', 'L1800'], true);
+  b.taxi('L', ids, true);
+  b.taxi('K', ['L-1900', 'K_W'], true);
+  b.taxi('K', ['L-1100', 'K_UP1'], true).taxi('K', ['L300', 'K_UP2'], true).taxi('K', ['L1200', 'K_UP3'], true);
+  const gates = ['A1', 'A3', 'A5', 'B7', 'B9', 'B11', 'B13', 'B15', 'B17', 'B19'];
+  const standX = [1650, 1350, 1050, 750, 150, -250, -650, -950, -1300, -1700];
+  standX.forEach((x, i) => {
+    const near = ids.reduce((best, _id, j) => (Math.abs(allLane[j] - x) < Math.abs(allLane[best] - x) ? j : best), 0);
+    const sid = `G${gates[i]}`;
+    b.stand(sid, x, lane - 110, `Gate ${gates[i]}`);
+    b.taxi('_stand', [ids[near], sid]);
+  });
+  b.poly('apron', [
+    [-2000, lane + 60],
+    [1950, lane + 60],
+    [1950, lane - 180],
+    [-2000, lane - 180],
+  ]);
+  b.poly('terminal', [
+    [-1900, lane - 180],
+    [1900, lane - 180],
+    [1900, lane - 300],
+    [-1900, lane - 300],
+  ], 'Terminal 3 · Concourses A/B');
+  b.setTower(-2250, -700);
+  return b.build({ center: [0, -450], radius: 2300 });
+}
+
+// ---------------------------------------------------------------------------
+// VOBL - Bengaluru Kempegowda: widely spaced parallels 09L/27R (north) and 09R/27L
+// (south), both 4000 m, terminals between them. Configuration used here: land 27R,
+// depart 27L. Departures use the eastern cross-field taxiway to reach 27L.
+// Separation (~1.5 km) and taxiway names are approximate.
+// ---------------------------------------------------------------------------
+export function buildVOBL(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'VOBL', name: 'Bengaluru Kempegowda International', city: 'Bengaluru, India', elevationFt: 3002 },
+    0,
+  );
+  const SOUTH = -1500;
+  b.runway('09L/27R', [-2000, 0], [2000, 0], ['09L', '27R'], {
+    width: 45,
+    holding: ['H09L', 'H27R'],
+    nodes: [
+      { id: 'E_A5', at: 2000 + 600 },
+      { id: 'E_A4', at: 2000 },
+      { id: 'E_A3', at: 2000 - 600 },
+      { id: 'E_A2', at: 2000 - 1300 },
+    ],
+  });
+  b.runway('09R/27L', [-2000, SOUTH], [2000, SOUTH], ['09R', '27L'], {
+    width: 45,
+    holding: ['H09R', 'H27L'],
+    nodes: [],
+  });
+  b.runwayNodes();
+  const A = -190;
+  b.node('A_W', -2000, A);
+  const exits: [string, number, string][] = [
+    ['E_A5', 600, 'A5'],
+    ['E_A4', 0, 'A4'],
+    ['E_A3', -600, 'A3'],
+    ['E_A2', -1300, 'A2'],
+    ['09L/27R:09L', -2000, 'A1'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, -80, '09L/27R');
+    if (name !== 'A1') b.node(`A_${name}`, x, A);
+    b.taxi(name, [rn, `HX_${name}`, name === 'A1' ? 'A_W' : `A_${name}`]);
+  }
+  b.hold('H27R', 2000, -80, '09L/27R');
+  b.taxi('_end', ['09L/27R:27R', 'H27R']);
+  // Taxiway A (south of 27R) one-way westbound for arrivals, to the apron entrance at the west.
+  b.node('A_E', 1300, A);
+  b.taxi('A', ['A_E', 'A_A5', 'A_A4', 'A_A3', 'A_A2', 'A_W'], true);
+  // Apron lane (eastbound) along Terminals 1 and 2.
+  const ly = -420;
+  const lx = [-2000, -1500, -1100, -700, -300, 100, 500, 900, 1300];
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi('B', ['A_W', 'L0'], true);
+  b.taxi('B', lx.map((_, i) => `L${i}`), true);
+  // Eastern cross-field taxiway down to the 27L holding point.
+  b.node('E_N', 2300, ly).node('E_S', 2300, SOUTH + 190).node('C_E', 2000, SOUTH + 190);
+  b.taxi('E', [`L${lx.length - 1}`, 'E_N', 'E_S', 'C_E'], true);
+  b.hold('H27L', 2000, SOUTH + 80, '09R/27L');
+  b.taxi('C1', ['C_E', 'H27L', '09R/27L:27L']);
+  b.hold('H09R', -2000, SOUTH + 80, '09R/27L').hold('H09L', -2000, -80, '09L/27R');
+  b.taxi('_end', ['09R/27L:09R', 'H09R']);
+  const gates = ['1', '3', '5', '7', '9', '22', '24', '26', '28', '30', '32', '34'];
+  gates.forEach((g, i) => {
+    const li = 1 + Math.floor(i * (lx.length - 2) / gates.length);
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = lx[li] + side * 90;
+    b.stand(`G${g}`, x, ly - 110, `Gate ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  b.poly('apron', [
+    [-2100, ly + 70],
+    [1450, ly + 70],
+    [1450, ly - 170],
+    [-2100, ly - 170],
+  ]);
+  b.poly('terminal', [
+    [-1700, ly - 170],
+    [-300, ly - 170],
+    [-300, ly - 330],
+    [-1700, ly - 330],
+  ], 'Terminal 1');
+  b.poly('terminal', [
+    [-100, ly - 170],
+    [1300, ly - 170],
+    [1300, ly - 360],
+    [-100, ly - 360],
+  ], 'Terminal 2');
+  b.setTower(1700, -700);
+  return b.build({ center: [200, -750], radius: 2300 });
+}
+
 export const AIRPORTS: Record<string, () => Airport> = {
   KSAN: buildKSAN,
   KLGA: buildKLGA,
   KLAX: buildKLAX,
+  OMDB: buildOMDB,
+  VOBL: buildVOBL,
 };

@@ -18,6 +18,9 @@ shift.
 | Thunderstorms | KLGA | Hard | Windshear go-arounds, engine failure, rejected takeoff |
 | South complex | KLAX Los Angeles | Hard | Close parallels, every arrival crosses the departure runway, wake turbulence |
 | Evening rush | KLAX | Expert | Peak traffic plus three emergencies |
+| Morning bank | VOBL Bengaluru | Medium | Widely spaced parallels, long taxi routes, a medical emergency |
+| Midnight bank | OMDB Dubai | Hard | Mostly heavies, departures cross 30L right by its threshold |
+| Sandstorm | OMDB Dubai | Expert | Low visibility, gusts, fuel emergency, engine failure, rejected takeoff |
 
 Layouts are simplified versions of the real airports (runway headings and the overall shape are
 right, taxiway names are approximations). Not for real-world navigation.

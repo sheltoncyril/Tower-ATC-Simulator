@@ -66,8 +66,16 @@ export const AIRLINES: Record<string, Airline> = {
   BAW: { icao: 'BAW', tel: 'Speedbird', fleet: ['A388', 'B77W'], numbers: [200, 299] },
   KAL: { icao: 'KAL', tel: 'Korean Air', fleet: ['B77W', 'A388'], numbers: [11, 99] },
   CPA: { icao: 'CPA', tel: 'Cathay', fleet: ['B77W', 'A359'], numbers: [880, 889] },
-  UAE: { icao: 'UAE', tel: 'Emirates', fleet: ['A388', 'B77W'], numbers: [215, 229] },
+  UAE: { icao: 'UAE', tel: 'Emirates', fleet: ['A388', 'B77W', 'B789'], numbers: [1, 999] },
   DLH: { icao: 'DLH', tel: 'Lufthansa', fleet: ['A359', 'B744'], numbers: [450, 459] },
+  FDB: { icao: 'FDB', tel: 'Skydubai', fleet: ['B738', 'B737'], numbers: [1, 1999] },
+  AIC: { icao: 'AIC', tel: 'Air India', fleet: ['A320', 'A321', 'B789'], numbers: [100, 999] },
+  IGO: { icao: 'IGO', tel: 'Ifly', fleet: ['A320', 'A321'], numbers: [100, 6999] },
+  AKJ: { icao: 'AKJ', tel: 'Akasa Air', fleet: ['B738'], numbers: [1000, 1999] },
+  AXB: { icao: 'AXB', tel: 'Express India', fleet: ['B738', 'A320'], numbers: [1000, 2999] },
+  SVA: { icao: 'SVA', tel: 'Saudia', fleet: ['A320', 'B789'], numbers: [500, 599] },
+  ETD: { icao: 'ETD', tel: 'Etihad', fleet: ['B789', 'A320'], numbers: [1, 999] },
+  SIA: { icao: 'SIA', tel: 'Singapore', fleet: ['A359', 'B77W'], numbers: [500, 509] },
 };
 
 const DIGIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];

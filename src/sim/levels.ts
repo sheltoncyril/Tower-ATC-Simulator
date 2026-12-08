@@ -13,7 +13,7 @@ export interface Weather {
 export interface LevelDef {
   id: string;
   title: string;
-  airport: 'KSAN' | 'KLGA' | 'KLAX';
+  airport: 'KSAN' | 'KLGA' | 'KLAX' | 'OMDB' | 'VOBL';
   difficulty: 'Tutorial' | 'Easy' | 'Medium' | 'Hard' | 'Expert';
   blurb: string;
   arrivalRunway: string;
@@ -44,6 +44,10 @@ export interface LevelDef {
 const DOMESTIC_WEST = ['SWA', 'ASA', 'AAL', 'UAL', 'DAL', 'SKW', 'JBU'];
 const DOMESTIC_EAST = ['DAL', 'AAL', 'UAL', 'JBU', 'SWA', 'RPA', 'EDV'];
 const LONG_HAUL = ['QFA', 'BAW', 'KAL', 'CPA', 'UAE', 'DLH'];
+const INDIA = ['IGO', 'IGO', 'AIC', 'AKJ', 'AXB', 'SVA', 'ETD'];
+const INDIA_LONG = ['SIA', 'UAE', 'BAW', 'DLH', 'AIC'];
+const GULF = ['FDB', 'FDB', 'UAE', 'AIC', 'IGO', 'SVA', 'ETD'];
+const GULF_LONG = ['UAE', 'UAE', 'UAE', 'BAW', 'QFA', 'SIA', 'CPA', 'KAL'];
 
 export const LEVELS: LevelDef[] = [
   {
@@ -192,6 +196,70 @@ export const LEVELS: LevelDef[] = [
       { at: 820, kind: 'medical' },
     ],
     seed: 606,
+  },
+  {
+    id: 'blr-morning',
+    title: 'Bengaluru: morning bank',
+    airport: 'VOBL',
+    difficulty: 'Medium',
+    blurb: 'Widely spaced parallel runways with the terminals in between: land 27R, depart 27L. Long taxi routes and a steady stream of traffic.',
+    arrivalRunway: '27R',
+    departureRunway: '27L',
+    departureHeading: 250,
+    missedHeading: 290,
+    goal: 14,
+    arrivalEvery: [90, 125],
+    departureEvery: [80, 115],
+    heavyChance: 0.15,
+    airlines: INDIA,
+    heavyAirlines: INDIA_LONG,
+    weather: { windDir: 280, windKt: 12, visibilitySm: 5, wet: false, label: 'Haze, westerly breeze' },
+    emergencies: [{ at: 480, kind: 'medical' }],
+    seed: 707,
+  },
+  {
+    id: 'dxb-night',
+    title: 'Dubai: midnight bank',
+    airport: 'OMDB',
+    difficulty: 'Hard',
+    blurb: 'Close parallels, mostly heavies: land 30L, depart 30R. Every departure crosses 30L right by its threshold, so watch the final.',
+    arrivalRunway: '30L',
+    departureRunway: '30R',
+    departureHeading: 300,
+    missedHeading: 300,
+    goal: 16,
+    arrivalEvery: [85, 120],
+    departureEvery: [80, 115],
+    heavyChance: 0.55,
+    airlines: GULF,
+    heavyAirlines: GULF_LONG,
+    weather: { windDir: 310, windKt: 9, visibilitySm: 6, wet: false, label: 'Clear night, dust haze' },
+    seed: 808,
+  },
+  {
+    id: 'dxb-sandstorm',
+    title: 'Dubai: sandstorm',
+    airport: 'OMDB',
+    difficulty: 'Expert',
+    blurb: 'Low visibility and gusty shamal winds. A fuel emergency, an engine failure on departure and a rejected takeoff during the heavy bank.',
+    arrivalRunway: '30L',
+    departureRunway: '30R',
+    departureHeading: 300,
+    missedHeading: 300,
+    goal: 20,
+    arrivalEvery: [75, 105],
+    departureEvery: [70, 100],
+    heavyChance: 0.6,
+    airlines: GULF,
+    heavyAirlines: GULF_LONG,
+    weather: { windDir: 320, windKt: 22, gustKt: 34, visibilitySm: 1.5, ceilingFt: 1200, wet: false, label: 'Blowing sand' },
+    windshearChance: 0.08,
+    emergencies: [
+      { at: 300, kind: 'fuel' },
+      { at: 540, kind: 'departureEngine' },
+      { at: 800, kind: 'rejectedTakeoff' },
+    ],
+    seed: 909,
   },
 ];
 

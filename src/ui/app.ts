@@ -786,5 +786,5 @@ export class App {
 }
 
 function freqFor(icao: string): string {
-  return { KSAN: '118.300', KLGA: '118.700', KLAX: '120.950' }[icao] ?? '118.100';
+  return ({ KSAN: '118.300', KLGA: '118.700', KLAX: '120.950', OMDB: '118.750', VOBL: '124.450' } as Record<string, string>)[icao] ?? '118.100';
 }
