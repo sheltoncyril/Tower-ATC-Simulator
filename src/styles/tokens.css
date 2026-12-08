@@ -26,11 +26,12 @@
   --rule-strong: #333c45;
   --rule-focus: #e6ebef;
   --rule-hover: #45505b;
+  --rule-field: #5d6873; /* edges of inputs and selects: 3:1 against panels */
 
   /* Text */
   --text-1: #e6ebef;
   --text-2: #a5afb9;
-  --text-3: #6d7782;
+  --text-3: #8a949e; /* 4.5:1 or better on every surface */
   --text-inverse: #0a0d0f;
   --text-max: #ffffff; /* primary button hover only */
   --text-em: #ff8b85; /* red text on dark, e.g. a danger button label */
