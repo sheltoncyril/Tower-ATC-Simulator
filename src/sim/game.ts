@@ -341,8 +341,8 @@ export class Game {
       this.pilot(ac, `Say again the runway? We are ${ac.kind === 'arrival' ? 'landing' : 'departing'} runway ${expected}.`, 'warn');
       return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
     }
-    const phrase = this.phraseFor(ac, cmd.kind);
-    this.atc(ac, phrase);
+    let phrase = this.phraseFor(ac, cmd.kind);
+    if (cmd.kind !== 'taxi') this.atc(ac, phrase);
     switch (cmd.kind) {
       case 'clearLand':
         ac.landingCleared = true;
@@ -358,7 +358,7 @@ export class Game {
         break;
       }
       case 'taxi':
-        this.commandTaxi(ac);
+        phrase = this.commandTaxi(ac) ?? phrase;
         break;
       case 'holdPosition':
         ac.heldByAtc = true;
@@ -1041,7 +1041,8 @@ export class Game {
     }
   }
 
-  private commandTaxi(ac: Aircraft): void {
+  /** Issues the taxi clearance; returns the controller phrase used. */
+  private commandTaxi(ac: Aircraft): string | null {
     const ap = this.airport;
     let start = ac.route[ac.route.length - 1];
     let prefix: string[] = [];
@@ -1054,8 +1055,9 @@ export class Game {
       // Roll ahead to the next usable exit and vacate.
       prefix = this.vacatePrefix(ac, ac.kind === 'arrival' ? null : ac.runway.holdingPoint);
       if (!prefix.length) {
+        this.atc(ac, this.phraseFor(ac, 'taxi'));
         this.pilot(ac, `${ac.spoken}, unable to vacate, no exit available.`, 'warn');
-        return;
+        return null;
       }
       start = prefix[prefix.length - 1];
       avoid = prefix[prefix.length - 2];
@@ -1069,8 +1071,9 @@ export class Game {
     }
     const route = findTaxiRoute(ap, start, dest, avoid);
     if (!route) {
+      this.atc(ac, this.phraseFor(ac, 'taxi'));
       this.pilot(ac, `${ac.spoken}, unable to find a route, holding.`, 'warn');
-      return;
+      return null;
     }
     const full = prefix.length ? [...prefix, ...route.slice(1)] : route;
     const fromStand = ac.waitReason === 'stand';
@@ -1085,7 +1088,11 @@ export class Game {
     const crossings = routeCrossings(ap, route).map((r) => this.activeName.get(r));
     const where = ac.kind === 'arrival' ? ap.nodes.get(dest)!.stand : `runway ${ac.runway.name}`;
     const hs = crossings.length ? `, hold short of runway ${crossings[0]}` : '';
-    this.pilot(ac, `Taxi to ${where}${via ? ` via ${via}` : ''}${hs}, ${ac.spoken}.`);
+    const clearance = ac.kind === 'arrival' ? `taxi to ${where}${via ? ` via ${via}` : ''}${hs}` : `runway ${ac.runway.name}, taxi${via ? ` via ${via}` : ''}${hs}`;
+    const atcPhrase = `${ac.spoken}, ${clearance}.`;
+    this.atc(ac, atcPhrase);
+    this.pilot(ac, `${clearance.charAt(0).toUpperCase()}${clearance.slice(1)}, ${ac.spoken}.`);
+    return atcPhrase;
   }
 
   /**

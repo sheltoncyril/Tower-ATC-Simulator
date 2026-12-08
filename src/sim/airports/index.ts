@@ -76,10 +76,10 @@ export function buildKSAN(): Airport {
     [600, -560],
   ], 'Terminal 2');
   b.poly('water', [
-    [-2600, 900],
-    [2600, 900],
-    [2600, 1600],
-    [-2600, 1600],
+    [-2600, -760],
+    [2600, -760],
+    [2600, -1600],
+    [-2600, -1600],
   ], 'San Diego Bay');
   b.setTower(-150, 360);
   return b.build({ center: [0, -150], radius: 1700 });

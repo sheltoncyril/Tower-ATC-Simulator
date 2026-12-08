@@ -1,0 +1,668 @@
+import { Airport, Runway } from '../sim/airport';
+import { Aircraft, Game } from '../sim/game';
+import { FT_PER_M, KT_PER_MS, M_PER_NM, Vec, dirFromHeading, dist, headingOf, sub } from '../sim/geom';
+
+/**
+ * What the renderer needs from the UI besides the game state. Kept small so a different
+ * renderer (for example a 3D tower view) can implement the same interface later.
+ */
+export interface ViewState {
+  selected: string | null;
+  hover: string | null;
+  now: number; // real time in ms, for animation
+}
+
+export interface GameRenderer {
+  draw(game: Game, view: ViewState): void;
+  /** Aircraft under a screen point, if any. */
+  pick(game: Game, sx: number, sy: number): Aircraft | null;
+  resize(w: number, h: number, dpr: number): void;
+}
+
+export class Camera {
+  center: Vec = { x: 0, y: 0 };
+  scale = 0.3; // px per metre
+  w = 800;
+  h = 600;
+
+  toScreen(p: Vec): Vec {
+    return { x: this.w / 2 + (p.x - this.center.x) * this.scale, y: this.h / 2 - (p.y - this.center.y) * this.scale };
+  }
+  toWorld(s: Vec): Vec {
+    return { x: this.center.x + (s.x - this.w / 2) / this.scale, y: this.center.y - (s.y - this.h / 2) / this.scale };
+  }
+  fit(center: Vec, radius: number): void {
+    this.center = { ...center };
+    this.scale = Math.min(this.w, this.h * 1.5) / (radius * 2);
+  }
+  zoomAt(s: Vec, factor: number): void {
+    const before = this.toWorld(s);
+    this.scale = Math.max(0.02, Math.min(3, this.scale * factor));
+    const after = this.toWorld(s);
+    this.center.x += before.x - after.x;
+    this.center.y += before.y - after.y;
+  }
+}
+
+const C = {
+  bg: '#14261c',
+  grass: '#1b3325',
+  water: '#10263d',
+  waterLabel: '#3d6a94',
+  apron: '#2b343d',
+  terminal: '#46525e',
+  terminalLabel: '#c9d4de',
+  taxiway: '#39424c',
+  taxiLine: '#d8b23a',
+  runway: '#22262b',
+  runwayEdge: '#e9edf1',
+  hold: '#f1c40f',
+  label: '#9fb0bf',
+  arrival: '#4fd1ff',
+  departure: '#ffb547',
+  emergency: '#ff4d4d',
+  selected: '#ffffff',
+  final: 'rgba(79, 209, 255, 0.35)',
+};
+
+export class Canvas2DRenderer implements GameRenderer {
+  readonly cam = new Camera();
+  private ctx: CanvasRenderingContext2D;
+  private dpr = 1;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d')!;
+  }
+
+  resize(w: number, h: number, dpr: number): void {
+    this.dpr = dpr;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.cam.w = w;
+    this.cam.h = h;
+  }
+
+  pick(game: Game, sx: number, sy: number): Aircraft | null {
+    let best: Aircraft | null = null;
+    let bestD = 22;
+    for (const ac of game.aircraft) {
+      const s = this.cam.toScreen(ac.pos);
+      const d = Math.hypot(s.x - sx, s.y - sy);
+      if (d < bestD) {
+        bestD = d;
+        best = ac;
+      }
+      // Clicking the data tag also selects.
+      const tag = this.tagRect(s);
+      if (sx >= tag.x && sx <= tag.x + tag.w && sy >= tag.y && sy <= tag.y + tag.h && !best) best = ac;
+    }
+    return best;
+  }
+
+  private tagRect(s: Vec) {
+    return { x: s.x + 14, y: s.y - 30, w: 92, h: 32 };
+  }
+
+  draw(game: Game, view: ViewState): void {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, this.cam.w, this.cam.h);
+    this.drawAirport(game.airport, game);
+    this.drawFinal(game);
+    for (const ac of game.aircraft) if (!game.isAirborne(ac)) this.drawAircraft(game, ac, view);
+    for (const ac of game.aircraft) if (game.isAirborne(ac)) this.drawAircraft(game, ac, view);
+    this.drawOffscreen(game, view);
+    this.drawScorePopups(game);
+    if (game.over?.pos) this.drawIncident(game.over.pos, view.now);
+    this.drawMinimap(game, view);
+    this.drawScaleBar();
+  }
+
+  // ---- Airport -------------------------------------------------------------
+
+  private poly(pts: Vec[]): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const s = this.cam.toScreen(p);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    });
+    ctx.closePath();
+  }
+
+  private drawAirport(ap: Airport, game: Game): void {
+    const ctx = this.ctx;
+    const k = this.cam.scale;
+    for (const p of ap.polygons) {
+      this.poly(p.points);
+      ctx.fillStyle = p.kind === 'water' ? C.water : p.kind === 'apron' ? C.apron : p.kind === 'terminal' ? C.terminal : C.grass;
+      ctx.fill();
+      if (p.label) {
+        const c = centroid(p.points);
+        const s = this.cam.toScreen(c);
+        ctx.fillStyle = p.kind === 'water' ? C.waterLabel : C.terminalLabel;
+        ctx.font = `${p.kind === 'water' ? 'italic ' : ''}${Math.max(10, Math.min(14, 40 * k))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(p.label, s.x, s.y);
+      }
+    }
+    // Taxiways.
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = C.taxiway;
+    ctx.lineWidth = Math.max(3, 23 * k);
+    for (const e of ap.edges) {
+      if (e.runway) continue;
+      const a = this.cam.toScreen(ap.nodes.get(e.from)!.pos);
+      const b = this.cam.toScreen(ap.nodes.get(e.to)!.pos);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    // Runways.
+    for (const r of ap.runways) this.drawRunway(r, game);
+    // Taxiway centrelines + one-way arrows.
+    ctx.strokeStyle = C.taxiLine;
+    ctx.lineWidth = Math.max(0.6, 1.2 * k * 2);
+    ctx.globalAlpha = 0.7;
+    for (const e of ap.edges) {
+      if (e.runway) continue;
+      const a = this.cam.toScreen(ap.nodes.get(e.from)!.pos);
+      const b = this.cam.toScreen(ap.nodes.get(e.to)!.pos);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      if (e.oneway && k > 0.12) {
+        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-3, -4);
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-3, 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+    // Hold-short lines.
+    ctx.strokeStyle = C.hold;
+    for (const n of ap.nodes.values()) {
+      if (!n.holdShort) continue;
+      const r = ap.runways.find((x) => x.id === n.holdShort)!;
+      const along = dirFromHeading(r.ends[0].heading);
+      const s = this.cam.toScreen(n.pos);
+      const half = Math.max(5, 16 * k);
+      ctx.lineWidth = Math.max(1, 1.5 * k * 2);
+      for (const off of [-2, 2]) {
+        // Line parallel to the runway, offset slightly.
+        const nx = -along.y * off;
+        const ny = -along.x * off;
+        ctx.beginPath();
+        ctx.moveTo(s.x - along.x * half + nx, s.y + along.y * half + ny);
+        ctx.lineTo(s.x + along.x * half + nx, s.y - along.y * half + ny);
+        ctx.stroke();
+      }
+    }
+    // Taxiway labels (once per name, on the longest edge).
+    if (k > 0.1) {
+      const best = new Map<string, { len: number; a: Vec; b: Vec }>();
+      for (const e of ap.edges) {
+        if (e.runway || e.name.startsWith('_')) continue;
+        const cur = best.get(e.name);
+        if (!cur || e.length > cur.len) best.set(e.name, { len: e.length, a: ap.nodes.get(e.from)!.pos, b: ap.nodes.get(e.to)!.pos });
+      }
+      ctx.font = `bold ${Math.max(9, Math.min(12, 30 * k))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const [name, e] of best) {
+        const m = this.cam.toScreen({ x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 });
+        const w = ctx.measureText(name).width + 6;
+        ctx.fillStyle = '#111';
+        ctx.fillRect(m.x - w / 2, m.y - 7, w, 14);
+        ctx.fillStyle = '#f5d142';
+        ctx.fillText(name, m.x, m.y + 0.5);
+      }
+    }
+    // Gates.
+    if (k > 0.15) {
+      ctx.font = `${Math.max(8, Math.min(11, 26 * k))}px system-ui, sans-serif`;
+      ctx.fillStyle = C.label;
+      for (const id of ap.stands) {
+        const n = ap.nodes.get(id)!;
+        const s = this.cam.toScreen(n.pos);
+        ctx.strokeStyle = '#56616d';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(s.x - 18 * k, s.y - 18 * k, 36 * k, 36 * k);
+        ctx.fillText(n.stand!.replace('Gate ', ''), s.x, s.y + 30 * k + 6);
+      }
+    }
+    // Tower.
+    const t = this.cam.toScreen(ap.tower);
+    ctx.fillStyle = '#d0d8e0';
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.label;
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.fillText('TWR', t.x, t.y + 13);
+  }
+
+  private drawRunway(r: Runway, game: Game): void {
+    const ctx = this.ctx;
+    const k = this.cam.scale;
+    const a = r.ends[0].threshold;
+    const b = r.ends[1].threshold;
+    const d = dirFromHeading(r.ends[0].heading);
+    const n = { x: -d.y, y: d.x };
+    const hw = r.width / 2;
+    const corners = [
+      { x: a.x + n.x * hw, y: a.y + n.y * hw },
+      { x: b.x + n.x * hw, y: b.y + n.y * hw },
+      { x: b.x - n.x * hw, y: b.y - n.y * hw },
+      { x: a.x - n.x * hw, y: a.y - n.y * hw },
+    ];
+    this.poly(corners);
+    const blocked = game.runwayBlocker(r.id);
+    ctx.fillStyle = C.runway;
+    ctx.fill();
+    ctx.strokeStyle = blocked ? 'rgba(255,120,80,0.9)' : C.runwayEdge;
+    ctx.lineWidth = blocked ? 2 : 1;
+    ctx.stroke();
+    // Centreline dashes.
+    const sa = this.cam.toScreen(a);
+    const sb = this.cam.toScreen(b);
+    ctx.save();
+    ctx.setLineDash([Math.max(2, 36 * k), Math.max(2, 24 * k)]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(0.5, 1 * k * 2);
+    ctx.beginPath();
+    ctx.moveTo(sa.x, sa.y);
+    ctx.lineTo(sb.x, sb.y);
+    ctx.stroke();
+    ctx.restore();
+    // Threshold bars and designators.
+    for (const end of r.ends) {
+      const dir = dirFromHeading(end.heading);
+      const thr = end.threshold;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = Math.max(0.5, 2 * k);
+      for (let i = -3; i <= 3; i++) {
+        if (i === 0) continue;
+        const off = (i / 3.5) * hw;
+        const p1 = this.cam.toScreen({ x: thr.x + n.x * off + dir.x * 10, y: thr.y + n.y * off + dir.y * 10 });
+        const p2 = this.cam.toScreen({ x: thr.x + n.x * off + dir.x * 55, y: thr.y + n.y * off + dir.y * 55 });
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+      const lp = this.cam.toScreen({ x: thr.x + dir.x * 110, y: thr.y + dir.y * 110 });
+      ctx.save();
+      ctx.translate(lp.x, lp.y);
+      ctx.rotate((end.heading * Math.PI) / 180);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.max(10, Math.min(20, 45 * k))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(end.name, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  private drawFinal(game: Game): void {
+    const ctx = this.ctx;
+    const end = game.arrEnd;
+    const dir = dirFromHeading(end.heading);
+    const far = sub(end.threshold, { x: dir.x * 12 * M_PER_NM, y: dir.y * 12 * M_PER_NM });
+    const a = this.cam.toScreen(end.threshold);
+    const b = this.cam.toScreen(far);
+    ctx.save();
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = C.final;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(79,209,255,0.6)';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    for (let nm = 1; nm <= 10; nm++) {
+      const p = this.cam.toScreen(sub(end.threshold, { x: dir.x * nm * M_PER_NM, y: dir.y * nm * M_PER_NM }));
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, nm === 1 ? 3 : 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      if (nm === 1 || nm % 2 === 0) ctx.fillText(`${nm}`, p.x + 5, p.y - 5);
+    }
+    ctx.restore();
+  }
+
+  // ---- Aircraft --------------------------------------------------------------
+
+  colorFor(ac: Aircraft): string {
+    if (ac.emergency) return C.emergency;
+    return ac.kind === 'arrival' ? C.arrival : C.departure;
+  }
+
+  private drawAircraft(game: Game, ac: Aircraft, view: ViewState): void {
+    const ctx = this.ctx;
+    const s = this.cam.toScreen(ac.pos);
+    if (s.x < -60 || s.y < -60 || s.x > this.cam.w + 60 || s.y > this.cam.h + 60) return;
+    const color = this.colorFor(ac);
+    const flash = ac.emergency && Math.floor(view.now / 400) % 2 === 0;
+    const size = Math.max(9, ac.type.span * this.cam.scale * 0.55);
+    const air = game.isAirborne(ac);
+    ctx.save();
+    // Shadow for airborne aircraft.
+    if (air && ac.alt > 3) {
+      ctx.globalAlpha = 0.25;
+      this.planeShape(s.x + 3 + Math.min(10, ac.alt / 60), s.y + 3 + Math.min(10, ac.alt / 60), ac.hdg, size, '#000');
+      ctx.globalAlpha = 1;
+    }
+    this.planeShape(s.x, s.y, ac.hdg, size, flash ? '#fff' : color);
+    if (view.selected === ac.callsign || view.hover === ac.callsign) {
+      ctx.strokeStyle = view.selected === ac.callsign ? C.selected : 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, size + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Route preview for the selected aircraft.
+    if (view.selected === ac.callsign && (ac.phase === 'taxi' || ac.phase === 'lineup')) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      for (let i = ac.seg + 1; i < ac.route.length; i++) {
+        const p = this.cam.toScreen(game.airport.nodes.get(ac.route[i])!.pos);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // Data tag.
+    const tag = this.tagRect(s);
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(s.x + size * 0.6, s.y - size * 0.6);
+    ctx.lineTo(tag.x, tag.y + 12);
+    ctx.stroke();
+    ctx.font = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = color;
+    ctx.fillText(ac.callsign + (ac.emergency ? ' ' + (ac.emergency === 'medical' ? 'PAN' : 'MAYDAY') : ''), tag.x, tag.y + 10);
+    ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#d6dee6';
+    let line2: string;
+    if (air) {
+      line2 = `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake === 'H' ? '/H' : ''}`;
+    } else {
+      line2 = `${ac.type.icao}${ac.type.wake === 'H' ? '/H' : ''} ${shortStatus(game, ac)}`;
+    }
+    ctx.fillText(line2, tag.x, tag.y + 22);
+    if (ac.phase === 'final') {
+      ctx.fillStyle = ac.landingCleared ? '#6be38b' : '#ffcf5a';
+      ctx.fillText(ac.landingCleared ? `CLRD LAND ${ac.runway.name}` : `NO CLNC ${(ac.finalDist / M_PER_NM).toFixed(1)}NM`, tag.x, tag.y + 33);
+    }
+    if (ac.emergency === 'fuel' && ac.fuelLeft !== Infinity) {
+      ctx.fillStyle = C.emergency;
+      ctx.fillText(`FUEL ${Math.max(0, Math.round(ac.fuelLeft))}s`, tag.x, tag.y + (ac.phase === 'final' ? 44 : 33));
+    }
+    ctx.restore();
+  }
+
+  private planeShape(x: number, y: number, hdg: number, size: number, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((hdg * Math.PI) / 180);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    const s = size;
+    // Simple airliner silhouette pointing up (north) before rotation.
+    ctx.moveTo(0, -s);
+    ctx.lineTo(s * 0.12, -s * 0.75);
+    ctx.lineTo(s * 0.12, -s * 0.2);
+    ctx.lineTo(s * 0.95, s * 0.2);
+    ctx.lineTo(s * 0.95, s * 0.35);
+    ctx.lineTo(s * 0.12, s * 0.15);
+    ctx.lineTo(s * 0.1, s * 0.7);
+    ctx.lineTo(s * 0.38, s * 0.9);
+    ctx.lineTo(s * 0.38, s);
+    ctx.lineTo(0, s * 0.9);
+    ctx.lineTo(-s * 0.38, s);
+    ctx.lineTo(-s * 0.38, s * 0.9);
+    ctx.lineTo(-s * 0.1, s * 0.7);
+    ctx.lineTo(-s * 0.12, s * 0.15);
+    ctx.lineTo(-s * 0.95, s * 0.35);
+    ctx.lineTo(-s * 0.95, s * 0.2);
+    ctx.lineTo(-s * 0.12, -s * 0.2);
+    ctx.lineTo(-s * 0.12, -s * 0.75);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawOffscreen(game: Game, view: ViewState): void {
+    const ctx = this.ctx;
+    const m = 18;
+    for (const ac of game.aircraft) {
+      const s = this.cam.toScreen(ac.pos);
+      if (s.x >= 0 && s.y >= 0 && s.x <= this.cam.w && s.y <= this.cam.h) continue;
+      const cx = this.cam.w / 2;
+      const cy = this.cam.h / 2;
+      const dx = s.x - cx;
+      const dy = s.y - cy;
+      const t = Math.min((cx - m) / Math.abs(dx || 1e-6), (cy - m) / Math.abs(dy || 1e-6));
+      const ex = cx + dx * t;
+      const ey = cy + dy * t;
+      const ang = Math.atan2(dy, dx);
+      const color = this.colorFor(ac);
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(ang);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(-6, -7);
+      ctx.lineTo(-6, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      const label = `${ac.callsign} ${(dist(ac.pos, this.cam.center) / M_PER_NM).toFixed(1)}NM`;
+      ctx.font = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
+      ctx.fillStyle = color;
+      ctx.textAlign = ex > cx ? 'right' : 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, ex + (ex > cx ? -14 : 14), ey + (ey > cy ? -12 : 12));
+      if (view.selected === ac.callsign) {
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 13, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private drawScorePopups(game: Game): void {
+    const ctx = this.ctx;
+    for (const e of game.scoreEvents) {
+      const age = game.t - e.t;
+      if (age > 4 || !e.pos) continue;
+      const s = this.cam.toScreen(e.pos);
+      ctx.globalAlpha = 1 - age / 4;
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = e.points >= 0 ? '#6be38b' : '#ff6b6b';
+      ctx.fillText(`${e.points > 0 ? '+' : ''}${Math.round(e.points)}`, s.x, s.y - 20 - age * 12);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawIncident(p: Vec, now: number): void {
+    const ctx = this.ctx;
+    const s = this.cam.toScreen(p);
+    const r = 20 + ((now / 20) % 30);
+    ctx.strokeStyle = 'rgba(255,60,60,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  private drawMinimap(game: Game, view: ViewState): void {
+    const ctx = this.ctx;
+    const size = Math.min(180, this.cam.w * 0.22);
+    const x0 = 12;
+    const y0 = this.cam.h - size - 12;
+    const range = 13000;
+    const c = game.airport.view.center;
+    const k = size / (2 * range);
+    const tp = (p: Vec) => ({ x: x0 + size / 2 + (p.x - c.x) * k, y: y0 + size / 2 - (p.y - c.y) * k });
+    ctx.save();
+    ctx.fillStyle = 'rgba(5,12,8,0.82)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.rect(x0, y0, size, size);
+    ctx.fill();
+    ctx.stroke();
+    ctx.clip();
+    // Range rings.
+    ctx.strokeStyle = 'rgba(120,200,140,0.18)';
+    for (const nm of [2, 4, 6]) {
+      ctx.beginPath();
+      ctx.arc(x0 + size / 2, y0 + size / 2, nm * M_PER_NM * k, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Runways and final.
+    ctx.strokeStyle = '#cfd6dc';
+    ctx.lineWidth = 2;
+    for (const r of game.airport.runways) {
+      const a = tp(r.ends[0].threshold);
+      const b = tp(r.ends[1].threshold);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    const end = game.arrEnd;
+    const dir = dirFromHeading(end.heading);
+    const fa = tp(end.threshold);
+    const fb = tp(sub(end.threshold, { x: dir.x * 12 * M_PER_NM, y: dir.y * 12 * M_PER_NM }));
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = C.final;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(fa.x, fa.y);
+    ctx.lineTo(fb.x, fb.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Camera view box.
+    const tl = this.cam.toWorld({ x: 0, y: 0 });
+    const br = this.cam.toWorld({ x: this.cam.w, y: this.cam.h });
+    const a = tp(tl);
+    const b = tp(br);
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    for (const ac of game.aircraft) {
+      const p = tp(ac.pos);
+      ctx.fillStyle = this.colorFor(ac);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, view.selected === ac.callsign ? 3.5 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (game.isAirborne(ac)) {
+        const d = dirFromHeading(ac.hdg);
+        ctx.strokeStyle = this.colorFor(ac);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + d.x * 7, p.y - d.y * 7);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Area · 7 NM', x0 + 5, y0 + 12);
+  }
+
+  private drawScaleBar(): void {
+    const ctx = this.ctx;
+    const metres = niceLength(120 / this.cam.scale);
+    const px = metres * this.cam.scale;
+    const x = this.cam.w - px - 20;
+    const y = this.cam.h - 18;
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x + px, y);
+    ctx.lineTo(x + px, y - 4);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const ft = metres * FT_PER_M;
+    ctx.fillText(ft >= 6000 ? `${(metres / M_PER_NM).toFixed(1)} NM` : `${Math.round(ft)} ft`, x + px / 2, y - 6);
+  }
+}
+
+function centroid(pts: Vec[]): Vec {
+  let x = 0;
+  let y = 0;
+  for (const p of pts) {
+    x += p.x;
+    y += p.y;
+  }
+  return { x: x / pts.length, y: y / pts.length };
+}
+
+function niceLength(m: number): number {
+  const p = Math.pow(10, Math.floor(Math.log10(m)));
+  for (const f of [1, 2, 5, 10]) if (f * p >= m) return f * p;
+  return 10 * p;
+}
+
+export function shortStatus(game: Game, ac: Aircraft): string {
+  switch (ac.phase) {
+    case 'taxi':
+      if (ac.heldByAtc) return 'HOLD';
+      if (ac.waitingCross) return `HS ${game.activeName.get(ac.waitingCross)}`;
+      return 'TAXI';
+    case 'holding':
+      return ac.waitReason === 'holdingPoint' ? `RDY ${ac.runway.name}` : ac.waitReason === 'vacated' ? 'CLR RWY' : ac.waitReason === 'runway' ? 'ON RWY' : 'GATE';
+    case 'lineup':
+      return 'LINE UP';
+    case 'lined':
+      return ac.takeoffCleared ? 'CLRD T/O' : `LUAW ${ac.runway.name}`;
+    case 'takeoff':
+      return `T/O ${Math.round(ac.speed * KT_PER_MS)}kt`;
+    case 'landing':
+      return `ROLL ${Math.round(ac.speed * KT_PER_MS)}kt`;
+    case 'stopped':
+      return 'STOPPED';
+    case 'parked':
+      return 'PARKED';
+    default:
+      return '';
+  }
+}
+
+export { headingOf };
