@@ -31,9 +31,21 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   The menu then offers Continue (it starts paused), Start over or Discard. A save from an older
   version of the game cannot be continued and says so. Settings has "Reset progress" (best scores and
   the saved shift; press twice).
+- The Menu button and the browser's Back button leave the shift running in the background: Continue
+  (or Forward) goes straight back to it. The tutorial is saved too.
 - The simulation now runs in fixed 1/60 s steps, so a shift is rebuilt exactly from its seed and the
   instructions given.
 - Faster taxi conflict checks (about 2x at LaGuardia).
+
+### Intersection departures
+- Departures can taxi to an intersection instead of the full length: FAA "runway 27 at B2, taxi via
+  …" (3-9-10 ¶2), ICAO "taxi to holding point runway 27L intersection K" with the TORA in metres (SERA
+  1.4.10 m, p). The aircraft menu lists the usable intersections with the distance available; Left /
+  Right and T do it from the keyboard. A type that needs more runway says "unable, we need full
+  length".
+- Line-up and take-off clearances name the intersection; the wake interval behind a heavy or super is
+  one minute longer from an intersection (FAA 3-9-7, ICAO 5.8.3.2). In the US, line up and wait at an
+  intersection at night is penalised (3-9-4 ¶6).
 
 ### Go-arounds
 - In low visibility a crew can only see traffic on the runway as far as the visibility. If the runway

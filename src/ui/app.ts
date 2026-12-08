@@ -161,6 +161,13 @@ export class App {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    // Browser Back from a shift goes to the menu (the shift is kept); Forward goes back to it.
+    window.addEventListener('popstate', (e) => {
+      const toGame = (e.state as { screen?: string } | null)?.screen === 'game';
+      if (!toGame && this.game) this.showMenu(true);
+      else if (toGame && !this.game && this.suspended) this.start(this.suspended.level, this.suspended);
+      else if (toGame && !this.game) history.back();
+    });
     // Save the shift when the tab is hidden or closed, not only every few seconds.
     const flush = () => this.autosave(true);
     window.addEventListener('pagehide', flush);
@@ -211,8 +218,19 @@ export class App {
     this.speech.stop();
   }
 
-  showMenu(): void {
+  /** The shift left for the menu: Continue goes straight back to it, no rebuild needed. */
+  private suspended: Game | null = null;
+
+  showMenu(fromHistory = false): void {
+    // The menu is one step back in the browser history from the game, so the browser's Back button
+    // and the Menu button do the same thing (and Forward returns to the shift).
+    if (!fromHistory && this.game && history.state?.screen === 'game') {
+      history.back();
+      return;
+    }
     this.autosave(true);
+    const g = this.game;
+    this.suspended = g && !this.net && !this.replay && !g.over && !g.won ? g : null;
     this.net?.link.close();
     this.net = null;
     this.role = 'solo';
@@ -374,8 +392,9 @@ export class App {
   /** "Continue your shift" card at the top of the menu when a shift was left unfinished. */
   private renderResume(menu: HTMLElement): void {
     const slot = menu.querySelector('.resume-slot') as HTMLElement;
-    const save = loadSave();
-    const level = save && LEVELS.find((l) => l.id === save.levelId);
+    const live = this.suspended;
+    const save: SaveData | null = live ? makeSave(live, SAVE_BUILD) : loadSave();
+    const level = live?.level ?? (save && LEVELS.find((l) => l.id === save.levelId));
     if (!save || !level) return;
     const ap = AIRPORTS[level.airport]();
     const stale = save.build !== SAVE_BUILD;
@@ -394,10 +413,11 @@ export class App {
         </div>
       </section>`;
     const cont = slot.querySelector('[data-rs=continue]') as HTMLButtonElement | null;
-    if (cont) cont.onclick = () => this.start(level, save);
+    if (cont) cont.onclick = () => this.start(level, live ?? save);
     (slot.querySelector('[data-rs=restart]') as HTMLElement).onclick = () => this.start(level);
     (slot.querySelector('[data-rs=discard]') as HTMLElement).onclick = () => {
       clearSave();
+      this.suspended = null;
       slot.innerHTML = '';
     };
   }
@@ -407,7 +427,7 @@ export class App {
   /** Keep the shift in progress (solo only) so it can be continued after a reload or a closed tab. */
   private autosave(force = false): void {
     const g = this.game;
-    if (!g || this.net || this.replay || g.level.tutorial) return;
+    if (!g || this.net || this.replay) return;
     if (g.over || g.won) return clearSave();
     const now = performance.now();
     if (!force && now - this.lastSave < 5000) return;
@@ -583,12 +603,15 @@ export class App {
   // Game screen
   // ---------------------------------------------------------------------------
 
-  start(level: LevelDef, resume?: SaveData): void {
+  start(level: LevelDef, resume?: SaveData | Game): void {
     this.stopAudio();
     this.tower3d?.dispose();
     this.tower3d = null;
+    this.suspended = null;
+    if (history.state?.screen !== 'game') history.pushState({ screen: 'game' }, '');
     let restored: { game: Game; ok: boolean } | null = null;
-    if (resume && !this.net) restored = restoreSave(level, resume);
+    if (resume instanceof Game) restored = { game: resume, ok: true };
+    else if (resume && !this.net) restored = restoreSave(level, resume);
     if (restored) {
       this.game = restored.game;
     } else {
@@ -1026,9 +1049,18 @@ export class App {
       this.focusAircraft(next.callsign);
       return;
     }
-    // Left / Right choose which runway exit R assigns.
+    // Left / Right choose which runway exit R assigns, or the intersection T taxis a departure to.
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !arrowsBusy && this.selected) {
       const ac = this.game.byCallsign(this.selected);
+      const entries = ac ? this.entryChoices(ac) : [];
+      if (entries.length) {
+        e.preventDefault();
+        const names = ['', ...entries.map((x) => x.name)];
+        const cur = Math.max(0, names.indexOf(this.entryPick));
+        this.entryPick = names[(cur + (e.key === 'ArrowRight' ? 1 : -1) + names.length) % names.length];
+        this.dom.popup.dataset.sig = '';
+        return;
+      }
       const choices = ac ? this.exitChoices(ac) : [];
       const n = choices.length;
       if (ac && n) {
@@ -1054,14 +1086,17 @@ export class App {
       const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
       if (kind && this.game.available(ac).includes(kind) && roleCan(this.role, kind)) {
         e.preventDefault();
-        const exit = kind === 'exitVia' ? this.pickedExit(ac) : undefined;
-        this.command(ac.callsign, kind, exit);
+        const arg = kind === 'exitVia' ? this.pickedExit(ac) : kind === 'taxi' && this.entryPick && this.entryChoices(ac).some((x) => x.name === this.entryPick) ? this.entryPick : undefined;
+        this.command(ac.callsign, kind, arg);
       }
     }
   }
 
   private select(cs: string, popup: boolean): void {
-    if (this.selected !== cs) this.exitPick = -1;
+    if (this.selected !== cs) {
+      this.exitPick = -1;
+      this.entryPick = '';
+    }
     this.selected = cs;
     this.sound.click();
     if (popup) this.showPopup(cs);
@@ -1101,7 +1136,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => (k === 'exitVia' ? this.exitButtons(ac) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'exitVia' ? this.exitButtons(ac) : k === 'taxi' && this.entryChoices(ac).length ? this.entryButtons(ac) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
@@ -1127,6 +1162,26 @@ export class App {
     return choices[Math.min(this.exitPick, choices.length - 1)].name;
   }
 
+  /** Intersection choice for a departure at the stand: '' = full length. Left / Right move it, T taxis. */
+  private entryPick = '';
+
+  /** Intersections this departure can use (enough runway, reachable); empty when not at its stand. */
+  private entryChoices(ac: Aircraft): { name: string; tora: number }[] {
+    if (ac.kind !== 'departure' || ac.phase !== 'holding' || ac.waitReason !== 'stand') return [];
+    return this.game!.entryOptions(ac).filter((e) => e.ok);
+  }
+
+  /** Taxi buttons: full length, or from an intersection (FAA 3-9-10 ¶2, ICAO / SERA 1.4.10 m, p). */
+  private entryButtons(ac: Aircraft): string {
+    const g = this.game!;
+    const ft = (m: number) => (g.icao ? `${Math.floor(m / 10) * 10} m` : `${Math.floor((m * 3.28084) / 50) * 50} ft`);
+    const opts = [{ name: '', label: 'Full length', title: 'Full length' }, ...this.entryChoices(ac).map((e) => ({ name: e.name, label: e.name, title: `Intersection ${e.name}: ${ft(e.tora)} available` }))];
+    const btns = opts
+      .map((o) => `<button class="btn sm cmd cmd-taxi${o.name === this.entryPick ? ' picked' : ''}" data-cs="${ac.callsign}" data-cmd="taxi" data-arg="${esc(o.name || 'FULL')}" title="${esc(o.title)}">${esc(o.label)}${o.name === this.entryPick ? `<kbd>${COMMAND_KEYS.taxi}</kbd>` : ''}</button>`)
+      .join('');
+    return `<div class="pp-exits pp-entry" role="group" aria-label="Taxi to runway ${ac.runway.name}, full length or from an intersection"><span>Taxi to ${ac.runway.name} <kbd>←→</kbd></span>${btns}</div>`;
+  }
+
   /** One small button per usable runway exit (FAA 3-10-9 a / ICAO 1.4.20 e). The picked one carries the R key. */
   private exitButtons(ac: Aircraft): string {
     const picked = this.pickedExit(ac);
@@ -1147,6 +1202,7 @@ export class App {
       }
       case 'taxi':
         if (ac.kind === 'arrival') return 'Taxi to gate';
+        if (ac.entry && ac.waitReason !== 'stand') return `Taxi to ${ac.runway.name} at ${ac.entry.name}`;
         if (ac.waitReason === 'runway') return `Vacate, taxi to ${ac.runway.name}`;
         return `Taxi to runway ${ac.runway.name}`;
       case 'lineUp':
@@ -1182,7 +1238,7 @@ export class App {
 
   private command(cs: string, kind: CommandKind, taxiway?: string): void {
     if (this.replay) return this.replayRefuse();
-    const cmd: Command = taxiway ? { callsign: cs, kind, taxiway } : { callsign: cs, kind };
+    const cmd: Command = !taxiway ? { callsign: cs, kind } : kind === 'taxi' ? { callsign: cs, kind, intersection: taxiway } : { callsign: cs, kind, taxiway };
     if (this.net?.mode === 'guest') {
       this.net.link.send({ t: 'cmd', cmd });
       this.sound.click();
@@ -1278,7 +1334,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures) · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>

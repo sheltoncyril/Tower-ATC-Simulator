@@ -18,16 +18,22 @@ export type Region = 'FAA' | 'ICAO';
 
 const NM = 1852;
 
-/** Minimum time (seconds) a `follower` must wait to start its takeoff roll after `leader` lifted off from the same runway. */
-export function departureWakeSeconds(region: Region, leader: Wake, follower: Wake): number {
+/**
+ * Minimum time (seconds) a `follower` must wait to start its takeoff roll after `leader` lifted off from
+ * the same runway. `intersection`: the follower departs from an intermediate part of the runway, one
+ * minute more (FAA 7110.65 3-9-7: 4 min behind Cat A, 3 min behind B/D; ICAO Doc 4444 5.8.3.2: 3 min
+ * behind HEAVY). The ICAO value behind an A380 (J) from an intersection is UNVERIFIED (+1 min assumed).
+ */
+export function departureWakeSeconds(region: Region, leader: Wake, follower: Wake, intersection = false): number {
+  const extra = intersection ? 60 : 0;
   if (region === 'FAA') {
     if (follower === 'J') return 0;
-    if (leader === 'J') return 180;
-    if (leader === 'H') return 120;
+    if (leader === 'J') return 180 + extra;
+    if (leader === 'H') return 120 + extra;
     return 0;
   }
-  if (leader === 'J') return follower === 'H' ? 120 : follower === 'M' ? 180 : 0;
-  if (leader === 'H') return follower === 'M' ? 120 : 0;
+  if (leader === 'J') return follower === 'H' ? 120 + extra : follower === 'M' ? 180 + extra : 0;
+  if (leader === 'H') return follower === 'M' ? 120 + extra : 0;
   return 0;
 }
 

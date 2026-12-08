@@ -500,7 +500,22 @@ in split mode (3-1-3). No "report vacated" yet.
 - **I2.** An ICAO intersection departure must state TORA when offered by ATC. FAA states the distance
   only on request.
 
-### (e) Code today: **No** (full-length departures only).
+- FAA 3-9-4 ¶6 (f): LUAW at an intersection between sunset and sunrise only under a facility directive on a departure-only runway (plus approval, one aircraft at a time, Form 7230-4). ¶13 (m): "When authorizing an aircraft to line up and wait at an intersection, state the runway intersection."
+- FAA 3-9-7 a.3 (checked 2026-12-08): from an intersection, Cat B–I behind Cat A **4 min**; B–I behind B or D **3 min**; E–I behind C **3 min**.
+
+### (e) Code today: **Yes**
+
+- `entryOptions` lists the intersections ahead of the full-length holding point with the distance to
+  the runway end; `toraNeeded` (game model: ground roll to rotation x 1.15) decides whether the type
+  can use one, else "unable, we need full length". Rapid-exit taxiways that only lead off the runway
+  are not offered (no route to them).
+- Phrases: FAA "RUNWAY 27 AT B2, TAXI VIA …", "RUNWAY 27 AT B2, LINE UP AND WAIT",
+  "RUNWAY 27 AT B2 … CLEARED FOR TAKEOFF"; ICAO "TAXI TO HOLDING POINT RUNWAY 27L INTERSECTION K …"
+  then "TORA RUNWAY 27L, FROM INTERSECTION K, (n) METRES", "LINE UP AND WAIT RUNWAY 27L, INTERSECTION K".
+- Wake: +60 s from an intersection (`departureWakeSeconds(…, intersection)`), matching 3-9-7 a.3 and
+  5.8.3.2 for H/J leaders in the sim's simplified wake classes.
+- FAA night LUAW at an intersection: `luawIntersectionNight` (−60), no facility directive assumed.
+- Tests: tests/intersection-departures.test.ts.
 
 ---
 
