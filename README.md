@@ -70,6 +70,10 @@ seven right, cleared to land". The transcript goes through the same parser as ty
 
 When a shift ends, **⟲ Replay** plays back the last two minutes: positions, radio calls and score as they were. Drag the slider to scrub, Space to pause, and **Back to results** to return. It is a good way to see exactly how an incident built up. Instructions are off while watching.
 
+## Radio realism
+
+On busier shifts the frequency behaves like a real one, rarely: now and then a call is **blocked** by another station and the pilot asks you to say again, and once in a long while two **similar callsigns** (say SWA2231 and SWA2213) share the frequency and the wrong one answers. Catch it with "negative" (N).
+
 ## Weather
 
 Each shift has live weather. The wind drifts and gusts, fronts and fog come and go on a script, and

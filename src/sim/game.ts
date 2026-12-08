@@ -259,8 +259,9 @@ const READBACK_WINDOW = 20;
  * skill. Uncorrected hold-short readback errors are a classic cause of runway incursions.
  */
 export interface ReadbackError {
-  kind: 'holdShort' | 'runway';
-  /** Runway the pilot should have read back (active name). */
+  /** wrongAircraft: this pilot took a clearance meant for a similar callsign. */
+  kind: 'holdShort' | 'runway' | 'wrongAircraft';
+  /** Runway the pilot should have read back (active name), or for wrongAircraft the callsign the instruction was for. */
   correct: string;
   /** Runway id for hold-short errors. */
   runwayId?: string;
@@ -308,7 +309,7 @@ export class Game {
   spawned = 0;
   over: GameOver | null = null;
   won = false;
-  stats = { goArounds: 0, separationLosses: 0, arrivals: 0, departures: 0, emergencies: 0, totalDelay: 0 };
+  stats = { goArounds: 0, separationLosses: 0, arrivals: 0, departures: 0, emergencies: 0, totalDelay: 0, blocked: 0 };
   tutorial: TutorialStep[] = [];
   tutorialIndex = 0;
 
@@ -331,6 +332,9 @@ export class Game {
   constructor(readonly level: LevelDef, seed = level.seed) {
     this.airport = AIRPORTS[level.airport]();
     this.rng = new Rng(seed);
+    // Rare radio events draw from their own stream so they never reshuffle the traffic.
+    this.rareRng = new Rng((seed * 2654435761) >>> 0 || 1);
+    this.similarAt = this.rareRng.chance(this.chanceOf('similarCallsignChance')) ? this.rareRng.int(3, Math.max(4, Math.floor(level.goal * 0.6))) : -1;
     const a = findRunwayEnd(this.airport, level.arrivalRunway);
     const d = findRunwayEnd(this.airport, level.departureRunway);
     this.arrEnd = a.end;
@@ -442,6 +446,11 @@ export class Game {
   }
 
   private issuer: Role | undefined;
+  private readonly rareRng: Rng;
+  /** Spawn number at which a similar callsign joins (-1: not this shift). */
+  private readonly similarAt: number;
+  similarPair: [string, string] | null = null;
+  private similarConfused = false;
 
   private issueChecked(cmd: Command, ac: Aircraft): CommandResult {
     if (!this.available(ac).includes(cmd.kind)) {
@@ -457,6 +466,23 @@ export class Game {
       return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
     }
     let phrase = this.phraseFor(ac, cmd.kind);
+    const routine = !ac.emergency && cmd.kind !== 'goAround' && cmd.kind !== 'cancelTakeoff' && cmd.kind !== 'correctReadback';
+    if (routine && this.aircraft.length > 1 && this.rareRng.chance(this.chanceOf('blockedChance'))) {
+      // Two stations keyed up at once: nobody copied the instruction.
+      this.atc(ac, cmd.kind === 'taxi' ? `${ac.spoken}, taxi to runway ${ac.runway.name}…` : phrase);
+      this.sys('Transmission blocked: another station transmitted at the same time.', 'warn');
+      this.pilot(ac, this.icao ? `Blocked, say again for ${ac.spoken}.` : `${ac.spoken}, you were blocked, say again.`, 'warn');
+      this.stats.blocked++;
+      return { ok: false, message: `Blocked transmission: ${ac.callsign} did not copy. Say it again.` };
+    }
+    const twin = routine ? this.confusedTwin(ac) : null;
+    if (twin) {
+      if (cmd.kind !== 'taxi') this.atc(ac, phrase);
+      else this.atc(ac, `${ac.spoken}, taxi to runway ${ac.runway.name}.`);
+      twin.readbackError = { kind: 'wrongAircraft', correct: ac.callsign, at: this.t };
+      this.readback(twin, `${this.readbackSummary(ac, cmd.kind)}, ${twin.spoken}.`);
+      return { ok: true, message: phrase };
+    }
     if (cmd.kind !== 'taxi') this.atc(ac, phrase);
     if (cmd.kind === 'clearTakeoff' && this.weatherOnDeparture(ac)) {
       this.pilot(ac, `Unable, ${ac.spoken}, there's a cell on the departure path. We'll wait for it to pass.`, 'warn');
@@ -576,6 +602,10 @@ export class Game {
   // -------------------------------------------------------------------------
 
   private newCallsign(heavy: boolean): { callsign: string; spoken: string; type: AircraftType } {
+    if (this.spawned + 1 === this.similarAt) {
+      const s = this.similarCallsign();
+      if (s) return s;
+    }
     const pool = heavy && this.level.heavyAirlines.length ? this.level.heavyAirlines : this.level.airlines;
     for (let i = 0; i < 50; i++) {
       const al = AIRLINES[this.rng.pick(pool)];
@@ -588,6 +618,44 @@ export class Game {
       return { callsign, spoken: `${al.tel} ${n}${wakeSuffix(type.wake)}`, type };
     }
     throw new Error('ran out of callsigns');
+  }
+
+  /**
+   * A callsign that sounds like one already on frequency: same airline, digits swapped
+   * (SWA2231 / SWA2213). Real controllers warn both crews ("caution, similar callsign").
+   */
+  private similarCallsign(): { callsign: string; spoken: string; type: AircraftType } | null {
+    const k = this.aircraft.length ? this.rareRng.int(0, this.aircraft.length - 1) : 0;
+    for (const other of [...this.aircraft.slice(k), ...this.aircraft.slice(0, k)]) {
+      const m = /^([A-Z]+?)(\d{3,4})$/.exec(other.callsign);
+      const al = Object.values(AIRLINES).find((a) => a.icao === m?.[1]);
+      if (!m || !al || other.emergency) continue;
+      const d = m[2];
+      const i = d.length - 2;
+      if (d[i] === d[i + 1]) continue;
+      const n = d.slice(0, i) + d[i + 1] + d[i];
+      const callsign = `${al.icao}${n}`;
+      if (n.startsWith('0') || this.usedCallsigns.has(callsign)) continue;
+      this.usedCallsigns.add(callsign);
+      const type = TYPES[this.rareRng.pick(al.fleet)];
+      this.similarPair = [other.callsign, callsign];
+      return { callsign, spoken: `${al.tel} ${+n}${wakeSuffix(type.wake)}`, type };
+    }
+    return null;
+  }
+
+  /** Per-level chance of a rare radio event, defaulting by difficulty. */
+  private chanceOf(key: 'blockedChance' | 'similarCallsignChance'): number {
+    const L = this.level;
+    if (L[key] !== undefined) return L[key]!;
+    if (L.tutorial) return 0;
+    const table = {
+      // Per instruction. Busy frequencies see a blocked call every so often; a shift is short.
+      blockedChance: { Tutorial: 0, Easy: 0, Medium: 0.004, Hard: 0.007, Expert: 0.009 },
+      // Per shift: two near-identical callsigns on one frequency at once.
+      similarCallsignChance: { Tutorial: 0, Easy: 0, Medium: 0, Hard: 0.06, Expert: 0.1 },
+    };
+    return table[key][L.difficulty];
   }
 
   private baseAircraft(kind: 'arrival' | 'departure', heavy: boolean): Aircraft {
@@ -1086,6 +1154,38 @@ export class Game {
     return opp?.name ?? null;
   }
 
+  /** The similar-callsign aircraft that grabs this instruction, at most once per shift. */
+  private confusedTwin(ac: Aircraft): Aircraft | null {
+    const pair = this.similarPair;
+    if (!pair || this.similarConfused || !pair.includes(ac.callsign)) return null;
+    const twin = this.byCallsign(pair[0] === ac.callsign ? pair[1] : pair[0]);
+    if (!twin || twin.emergency || twin.readbackError || twin.phase === 'parked') return null;
+    if (!this.rareRng.chance(0.4)) return null;
+    this.similarConfused = true;
+    return twin;
+  }
+
+  /** What a pilot would read back of an instruction. */
+  private readbackSummary(ac: Aircraft, kind: CommandKind): string {
+    const rw = ac.runway.name;
+    switch (kind) {
+      case 'clearLand':
+        return `Cleared to land runway ${rw}`;
+      case 'clearTakeoff':
+        return `Cleared for ${this.icao ? 'take-off' : 'takeoff'} runway ${rw}`;
+      case 'lineUp':
+        return `Line up and wait runway ${rw}`;
+      case 'taxi':
+        return `Taxi to runway ${rw}`;
+      case 'cross':
+        return `Cross runway ${this.activeName.get(this.nextCrossing(ac) ?? '') ?? rw}`;
+      case 'holdPosition':
+        return 'Holding position';
+      default:
+        return 'Continuing';
+    }
+  }
+
   /** A pilot readback; opens the window in which the controller can say "negative". */
   private readback(ac: Aircraft, text: string): void {
     this.pilot(ac, text);
@@ -1100,6 +1200,13 @@ export class Game {
     }
     ac.readbackError = null;
     ac.readbackAt = undefined;
+    if (err.kind === 'wrongAircraft') {
+      const other = this.byCallsign(err.correct);
+      this.pilot(ac, `Sorry, ${ac.spoken}, disregarding.`);
+      if (other) this.pilot(other, `${other.spoken}, was that for us?`);
+      this.reward(ac, REWARD.hearback, `Good hearback: ${ac.callsign} took a call meant for ${err.correct}`);
+      return;
+    }
     if (err.kind === 'holdShort') this.pilot(ac, `Hold short of runway ${err.correct}, ${ac.spoken}, sorry about that.`);
     else this.pilot(ac, `Runway ${err.correct}, cleared to land, ${ac.spoken}, correction.`);
     this.reward(ac, REWARD.hearback, 'Good hearback: wrong readback corrected');
@@ -1108,6 +1215,13 @@ export class Game {
   /** A wrong landing-runway readback that is still uncorrected when the window closes costs points. */
   private checkReadbackDeadline(ac: Aircraft): void {
     const err = ac.readbackError;
+    if (err?.kind === 'wrongAircraft' && this.t - err.at >= READBACK_WINDOW) {
+      ac.readbackError = null;
+      const other = this.byCallsign(err.correct);
+      if (other) this.pilot(other, `${other.spoken}, was that last call for us? We heard ${ac.callsign.replace(/\d+$/, '')} answer it.`, 'warn');
+      this.penalize(ac, 'missedReadback', `${ac.callsign} answered a call meant for ${err.correct} (similar callsigns) and it was not caught`);
+      return;
+    }
     if (err?.kind !== 'runway' || this.t - err.at < READBACK_WINDOW) return;
     ac.readbackError = null;
     this.pilot(ac, `${ac.spoken}, confirm we're cleared to land runway ${err.correct}? We have the wrong runway set up.`, 'warn');
@@ -1819,6 +1933,7 @@ export class Game {
         const err = ac.readbackError;
         if (err?.kind === 'holdShort') return `${cs}, negative, hold short of runway ${err.correct}.`;
         if (err?.kind === 'runway') return `${cs}, negative, runway ${err.correct}, cleared to land.`;
+        if (err?.kind === 'wrongAircraft') return `${cs}, negative, that was for ${this.byCallsign(err.correct)?.spoken ?? err.correct}. Caution, similar callsign.`;
         return `${cs}, verify readback.`;
       }
     }
