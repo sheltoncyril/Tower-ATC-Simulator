@@ -1081,7 +1081,7 @@ export class App {
               <li><code>DAL45 runway ${g.depEnd.name} cleared for takeoff</code></li>
               <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>${g.icao ? 'UAL9 taxi to holding point (resume)' : 'UAL9 continue taxiing'}</code></li>
               <li><code>DAL45 ${g.icao ? `taxi to holding point runway ${g.depEnd.name} via K, hold short of Z` : `runway ${g.depEnd.name} taxi via B, hold short of B3`}</code> · <code>DAL45 hold short of B3</code></li>
-              <li><code>DAL45 follow UAL9</code> · <code>${g.icao ? 'DAL45 give way to UAL9' : 'DAL45 behind UAL9'}</code> · <code>${g.icao ? 'DAL45 expedite taxi' : 'DAL45 taxi without delay'}</code></li>
+              <li><code>DAL45 follow UAL9</code> · <code>${g.icao ? `DAL45 taxi to holding point runway ${g.depEnd.name} give way to UAL9` : `DAL45 runway ${g.depEnd.name} taxi via B follow UAL9`}</code> · <code>${g.icao ? 'DAL45 give way to UAL9' : 'DAL45 behind UAL9'}</code> · <code>${g.icao ? 'DAL45 expedite taxi' : 'DAL45 taxi without delay'}</code></li>
             </ul>
             <h3>Safety</h3>
             <p>Only one aircraft may use a runway (or a runway intersection) during a takeoff or landing. Wait until a departure is airborne or an arrival has turned off before using the runway again. Keep 2 minutes behind a departing heavy and 3 minutes behind an A380 ("super"); the strip shows a WAKE timer. Don't leave a departure in line up and wait for more than 90 seconds while an arrival is on short final.</p>

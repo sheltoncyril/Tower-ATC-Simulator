@@ -198,6 +198,13 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
         const traffic = findCallsigns(words.slice(seqAt), game).find((h) => h.callsign !== callsign);
         if (traffic) command.traffic = traffic.callsign;
       }
+      // "Runway 13, taxi via B, follow the Delta 737": one taxi clearance with the sequence in it.
+      if ((command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind') && words.slice(0, seqAt).includes('taxi')) {
+        command.sequence = command.kind;
+        command.kind = 'taxi';
+        command.runway = findRunway(words.slice(0, seqAt), true);
+        if (twy) command.taxiway = twy;
+      }
       // "Cross runway 22 without delay" / "expedite crossing runway 22" (FAA 3-7-2 ¶10, ICAO 1.4.9 c).
       if ((command.kind === 'cross' || command.kind === 'expedite') && /\bcross/.test(phrase) && /\bexpedite\b|\bwithout delay\b/.test(phrase)) {
         const ac = game.byCallsign(callsign);

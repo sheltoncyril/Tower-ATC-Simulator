@@ -8,15 +8,6 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-### Added
-- Runway change on a wind shift (FAA 7110.65 3-5-1): new San Diego "Santa Ana wind shift" shift. A
-  tailwind above 5 kt on runway 27 plans the change to runway 9; approach stops feeding 27, its
-  traffic finishes, new departures taxi to 9 and wait until the change completes. Shown as a NOTAM
-  tag, announced by the supervisor, and the ATIS letter changes.
-- US crossing runways (FAA 7110.65 3-9-8, 3-10-4): a departure may not start its roll, and an
-  arrival may not cross the threshold, until traffic on the crossing runway has passed the
-  intersection, is airborne and turning, or has finished its landing roll with an exit before it.
-
 ## [0.1.0] - 2026-12-08
 
 First tagged release.
@@ -31,7 +22,8 @@ First tagged release.
 - Click menus, keyboard shortcuts and typed phraseology (FAA or ICAO by airport); optional local
   Whisper voice input.
 - Taxi instructions: hold short of a taxiway, follow, give way (ICAO) / behind (FAA), expedite,
-  head-on and converging traffic rules (SERA.3210).
+  head-on and converging traffic rules (SERA.3210). The sequence can be part of the taxi clearance
+  ("runway 13, taxi via B, follow the Delta 737").
 - ICAO conditional line-up: "behind the landing A320, line up and wait behind", only with the
   traffic in sight and first to pass (Doc 4444 12.2.7). Not available in the US (7110.65 3-9-4).
 - Readback errors to catch with "negative", very rare blocked transmissions and similar callsigns.
@@ -43,6 +35,15 @@ First tagged release.
 - Anticipated ICAO landing clearances (Doc 4444 7.10.2); FAA daylight 6,000 ft landing rule (3-10-3).
 - Departure behind departure: runway end (ICAO 7.9.2) or airborne 6,000 ft ahead (FAA 3-9-6).
 - Wake turbulence intervals, threshold go-around rule, line up and wait limits, handoffs.
+
+### Runway use
+- Runway change on a wind shift (FAA 7110.65 3-5-1): new San Diego "Santa Ana wind shift" shift. A
+  tailwind above 5 kt on runway 27 plans the change to runway 9; approach stops feeding 27, its
+  traffic finishes, new departures taxi to 9 and wait until the change completes. Shown as a NOTAM
+  tag, announced by the supervisor, and the ATIS letter changes.
+- US crossing runways (FAA 7110.65 3-9-8, 3-10-4): a departure may not start its roll, and an
+  arrival may not cross the threshold, until traffic on the crossing runway has passed the
+  intersection, is airborne and turning, or has finished its landing roll with an exit before it.
 
 ### Interface
 - Map, flight strips, radio log, debrief lessons, replay of the last two minutes.
@@ -58,5 +59,6 @@ First tagged release.
   penalised (3-9-4 ¶3.a.1), not only once it has stopped.
 - ICAO: "heavy" / "super" only in the initial call (SERA.14090); FAA keeps it in every transmission (2-4-14).
 - "Line up and wait, caution wake turbulence behind ..." is no longer read as a conditional line-up.
+- Readback errors no longer change the traffic that follows (their own random stream).
 - A departure taxi clearance naming the wrong runway gets "say again the runway".
 - Multiplayer guests and replays no longer keep stale aircraft state.

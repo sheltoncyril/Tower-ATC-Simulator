@@ -535,6 +535,8 @@ export class TaxiRules {
 
   /** Map an instruction to the region's phrase: no "continue taxi" at ICAO airports (12.3.4.7). */
   normalize(ac: Aircraft, cmd: Command): Command {
+    if (cmd.sequence === 'behind' && this.g.icao) cmd = { ...cmd, sequence: 'giveWay' };
+    if (cmd.sequence === 'giveWay' && !this.g.icao) cmd = { ...cmd, sequence: 'behind' };
     // 7110.65 has no "give way"; Doc 4444 has no taxi "behind (traffic)": use the region's own wording.
     if (this.g.icao && cmd.kind === 'behind') return { ...cmd, kind: 'giveWay' };
     if (!this.g.icao && cmd.kind === 'giveWay') return { ...cmd, kind: 'behind' };
@@ -542,6 +544,21 @@ export class TaxiRules {
     if (this.g.icao && cmd.kind === 'continueTaxi') return { ...cmd, kind: 'taxi' };
     if (!this.g.icao && cmd.kind === 'taxi') return { ...cmd, kind: 'continueTaxi' };
     return cmd;
+  }
+
+  /**
+   * Sequencing given inside a taxi clearance (FAA 3-7-2 "FOLLOW (traffic)" / "BEHIND (traffic)";
+   * ICAO 1.4.7 t, x "FOLLOW" / "GIVE WAY TO"). Returns the clearance text and the sequence to set.
+   */
+  sequenceInClearance(ac: Aircraft, cmd: Command): { text: string; set: () => void } | { error: string } | null {
+    if (!cmd.sequence) return null;
+    const x = cmd.traffic ? this.g.byCallsign(cmd.traffic) : undefined;
+    if (!x || x === ac) return { error: 'say again the traffic' };
+    if (x.phase !== 'taxi') return { error: `we don't see ${x.spoken} taxiing` };
+    const d = this.describe(x);
+    const kind = cmd.sequence;
+    const text = kind === 'follow' ? `, follow the ${d}` : kind === 'giveWay' ? `, give way to the ${d}` : `, behind the ${d}`;
+    return { text, set: () => (ac.sequence = { kind, cs: x.callsign }) };
   }
 
   /** Which position owns an expedite: Tower for a runway crossing (3-1-3), Ground otherwise. */

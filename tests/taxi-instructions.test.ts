@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Aircraft, Game } from '../src/sim/game';
+import type { Aircraft, Command, Game } from '../src/sim/game';
 import { parseCommand } from '../src/sim/phraseology';
 import { positionFor, roleCan } from '../src/sim/roles';
 import { quietGame, runUntil } from './helpers';
@@ -479,5 +479,38 @@ describe('roles and positions', () => {
     g.step(0.1);
     expect(g.issue({ callsign: d.callsign, kind: 'expedite' }, 'ground').message).toMatch(/Tower's job/);
     expect(g.issue({ callsign: d.callsign, kind: 'expedite' }, 'tower').ok).toBe(true);
+  });
+});
+
+describe('sequence inside a taxi clearance (FAA 3-7-2 FOLLOW / BEHIND, ICAO 1.4.7 t, x)', () => {
+  it('"runway 27, taxi via B, follow (traffic)" is one clearance: the route plus the sequence, read back together', () => {
+    const g = quietGame('san-day');
+    const lead = g.spawnDeparture()!;
+    g.issue({ callsign: lead.callsign, kind: 'taxi' });
+    runUntil(g, () => lead.phase === 'taxi', 5);
+    const d = g.spawnDeparture()!;
+    const r = parseCommand(`${d.callsign} runway 27 taxi via B follow ${lead.callsign}`, g);
+    expect(r.ok && r.command).toMatchObject({ kind: 'taxi', sequence: 'follow', traffic: lead.callsign, runway: '27' });
+    const res = g.issue((r as { command: Command }).command);
+    expect(res.ok).toBe(true);
+    expect(d.phase).toBe('taxi');
+    expect(d.sequence).toMatchObject({ kind: 'follow', cs: lead.callsign });
+    expect(atcSaid(g, d).at(-1)).toMatch(/taxi via .*, follow the /);
+    expect(pilotSaid(g, d).at(-1)).toMatch(/follow the /i);
+  });
+
+  it('ICAO: "give way" wording; traffic not taxiing is queried and nothing is cleared', () => {
+    const g = quietGame('lgw-summer');
+    const parked = g.spawnDeparture()!;
+    const d = g.spawnDeparture()!;
+    const r = g.issue({ callsign: d.callsign, kind: 'taxi', sequence: 'behind', traffic: parked.callsign });
+    expect(r.ok).toBe(false);
+    expect(d.phase).toBe('holding');
+    g.issue({ callsign: parked.callsign, kind: 'taxi' });
+    runUntil(g, () => parked.phase === 'taxi', 5);
+    const ok = g.issue({ callsign: d.callsign, kind: 'taxi', sequence: 'behind', traffic: parked.callsign });
+    expect(ok.ok).toBe(true);
+    expect(d.sequence?.kind).toBe('giveWay');
+    expect(atcSaid(g, d).at(-1)).toMatch(/give way to the /);
   });
 });

@@ -75,3 +75,20 @@ describe('review fixes', () => {
     expect(crossing.ok && crossing.command.runway).toBe(d.runway.name);
   });
 });
+
+describe('determinism', () => {
+  it('readback errors draw from their own random stream: the controller’s calls never change the traffic that follows', () => {
+    const make = () => quietGame('san-day', { readbackErrorChance: 0.5 });
+    const a = make();
+    const b = make();
+    const arrA = a.spawnArrival({ dist: 9000, force: true })!;
+    b.spawnArrival({ dist: 9000, force: true });
+    // Only game A talks to its arrival (each landing clearance may roll a readback error).
+    for (let i = 0; i < 5; i++) {
+      a.issue({ callsign: arrA.callsign, kind: 'clearLand' });
+      arrA.landingCleared = false;
+      arrA.readbackError = null;
+    }
+    expect(a.spawnDeparture()!.callsign).toBe(b.spawnDeparture()!.callsign);
+  });
+});

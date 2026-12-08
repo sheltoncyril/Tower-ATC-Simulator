@@ -1,6 +1,7 @@
 import type { Airport, Runway } from '../sim/airport';
 import type { Aircraft, Game } from '../sim/game';
 import { FT_PER_M, KT_PER_MS, M_PER_NM, type Vec, dirFromHeading, dist, headingOf, sub } from '../sim/geom';
+import { type TagInput, type TagRect, layoutTags } from './labels';
 
 /**
  * What the renderer needs from the UI besides the game state. Kept small so a different
@@ -97,15 +98,35 @@ export class Canvas2DRenderer implements GameRenderer {
         best = ac;
       }
       // Clicking the data tag also selects.
-      const tag = this.tagRect(s);
+      const tag = this.tagRect(ac, s);
       if (sx >= tag.x && sx <= tag.x + tag.w && sy >= tag.y && sy <= tag.y + tag.h && !best) best = ac;
     }
     return best;
   }
 
-  private tagRect(s: Vec) {
-    return { x: s.x + 14, y: s.y - 30, w: 92, h: 32 };
+  /** Tag placement from the last layout (see labels.ts); the default slot if not laid out yet. */
+  private tagRect(ac: Aircraft, s: Vec): TagRect {
+    return this.tags.get(ac.callsign)?.rect ?? { x: s.x + 14, y: s.y - 30, w: 92, h: 32 };
   }
+
+  private tags = new Map<string, { rect: TagRect; slot: number }>();
+
+  /** Place every visible data tag so they do not overlap (busy holding points stay readable). */
+  private layoutDataTags(game: Game, view: ViewState): void {
+    const prio = (ac: Aircraft) => (view.selected === ac.callsign ? 0 : ac.emergency ? 1 : game.isAirborne(ac) ? 2 : 3);
+    const items: TagInput[] = [];
+    for (const ac of [...game.aircraft].sort((a, b) => prio(a) - prio(b) || a.id - b.id)) {
+      const s = this.cam.toScreen(ac.pos);
+      if (s.x < -60 || s.y < -60 || s.x > this.cam.w + 60 || s.y > this.cam.h + 60) continue;
+      const lines = 2 + (ac.phase === 'final' ? 1 : 0) + (ac.emergency === 'fuel' && ac.fuelLeft !== Infinity ? 1 : 0);
+      items.push({ id: ac.callsign, x: s.x, y: s.y, w: this.tagWidth.get(ac.callsign) ?? 92, h: lines * 11.5 + 3 });
+    }
+    const prev = new Map([...this.tags].map(([k, v]) => [k, v.slot]));
+    this.tags = layoutTags(items, prev);
+  }
+
+  /** Measured width of each tag last frame. */
+  private tagWidth = new Map<string, number>();
 
   draw(game: Game, view: ViewState): void {
     const ctx = this.ctx;
@@ -122,6 +143,7 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.fillRect(0, 0, this.cam.w, this.cam.h);
     }
     this.drawInspection(game, view.now);
+    this.layoutDataTags(game, view);
     for (const ac of game.aircraft) if (!game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     for (const ac of game.aircraft) if (game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     this.drawOffscreen(game, view);
@@ -476,12 +498,16 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.setLineDash([]);
     }
     // Data tag.
-    const tag = this.tagRect(s);
+    const tag = this.tagRect(ac, s);
+    // Leader line from the symbol to the nearest side of the tag.
+    const right = tag.x >= s.x;
+    const lx = right ? tag.x - 3 : tag.x + tag.w + 3;
+    const ly = Math.max(tag.y + 4, Math.min(tag.y + tag.h - 4, s.y));
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(s.x + size * 0.6, s.y - size * 0.6);
-    ctx.lineTo(tag.x, tag.y + 12);
+    ctx.moveTo(s.x + (right ? size : -size) * 0.6, s.y + (ly < s.y ? -size : size) * 0.6);
+    ctx.lineTo(lx, ly);
     ctx.stroke();
     // Lines of the data block, drawn on a dark backing so they stay legible over taxiway labels.
     const bold = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
@@ -508,6 +534,7 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.font = l.font;
       w = Math.max(w, ctx.measureText(l.text).width);
     }
+    this.tagWidth.set(ac.callsign, Math.ceil(w) + 6);
     ctx.fillStyle = 'rgba(10, 13, 15, 0.72)';
     ctx.fillRect(tag.x - 3, tag.y - 1, w + 6, lines.length * 11 + 3);
     lines.forEach((l, i) => {
