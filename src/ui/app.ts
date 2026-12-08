@@ -9,6 +9,7 @@ import { PeerLink } from '../net/peer';
 import type { NetMsg } from '../net/protocol';
 import { debrief } from '../sim/debrief';
 import { parseCommand } from '../sim/phraseology';
+import { type Suggestion, suggest } from '../sim/suggest';
 import { type SaveData, isSave, makeSave, restoreSave } from '../sim/save';
 import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
@@ -268,7 +269,7 @@ export class App {
             <div class="panel-body">
               <ul>
                 <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
-                <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>.</li>
+                <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>. It suggests as you type: start a callsign, then pick an instruction (<kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Tab</kbd> fills in, <kbd>Enter</kbd> sends). Short forms work too: <code>ctl</code>, <code>cto</code>, <code>luaw</code>, <code>ga</code>.</li>
                 <li><span class="legend arr"></span><b>Arrivals</b> need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear the next arrival only once the one ahead has crossed the threshold, and send it around if the runway won't be clear in time.</li>
                 <li><span class="legend dep"></span><b>Departures</b> need taxi, then line up and wait / cleared for takeoff.</li>
                 <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
@@ -691,7 +692,8 @@ export class App {
         <div class="log" id="panel-radio" role="log" aria-label="Radio" aria-live="polite"></div>
         <form class="tx">
           <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
-          <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
+          <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="tx-suggest" />
+          <ul class="suggest hidden" id="tx-suggest" role="listbox" aria-label="Suggested instructions"></ul>
           <button class="btn icon mic" type="button" title="Speak an instruction (V)" aria-label="Speak an instruction">${ICON.mic}</button>
           <button class="btn primary send" type="submit" aria-label="Transmit">${ICON.send}<span class="lbl">Transmit</span></button>
           <div class="feedback" role="status" aria-live="polite"></div>
@@ -914,7 +916,22 @@ export class App {
     const form = wrap.querySelector('form')!;
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      this.transmit(this.dom.input.value);
+      this.submitRadio();
+    });
+    const input = this.dom.input;
+    input.addEventListener('input', () => {
+      this.suggIdx = -1;
+      this.refreshSuggest();
+    });
+    input.addEventListener('focus', () => this.refreshSuggest());
+    input.addEventListener('blur', () => this.hideSuggest());
+    input.addEventListener('keydown', (e) => this.onSuggestKey(e));
+    const list = wrap.querySelector('.suggest') as HTMLElement;
+    // Keep focus in the field while picking with the mouse or a finger.
+    list.addEventListener('mousedown', (e) => e.preventDefault());
+    list.addEventListener('click', (e) => {
+      const li = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null;
+      if (li) this.pickSuggestion(Number(li.dataset.i), true);
     });
     this.dom.mic.onclick = () => this.listen();
     window.onkeydown = (e) => this.onKey(e);
@@ -1251,6 +1268,94 @@ export class App {
     this.dom.popup.dataset.sig = '';
   }
 
+  /** Radio box autocomplete (src/sim/suggest.ts): what is listed, and the row picked with the arrows (-1: none). */
+  private sugg: Suggestion[] = [];
+
+  private suggIdx = -1;
+
+  private suggAt = 0;
+
+  private suggOpen(): boolean {
+    return this.sugg.length > 0 && document.activeElement === this.dom.input;
+  }
+
+  private refreshSuggest(): void {
+    const list = this.root.querySelector('.suggest') as HTMLElement | null;
+    if (!list || !this.game) return;
+    const focused = document.activeElement === this.dom.input;
+    const prev = this.suggIdx >= 0 ? this.sugg[this.suggIdx]?.text : undefined;
+    this.sugg = focused && !this.replay ? suggest(this.dom.input.value, this.game, { selected: this.selected ?? undefined, role: this.role }) : [];
+    // Traffic moves on: keep the arrow pick on the same row if it is still offered.
+    this.suggIdx = prev ? this.sugg.findIndex((s) => s.text === prev) : -1;
+    const sig = this.sugg.map((s) => s.text).join('|') + this.suggIdx;
+    if (list.dataset.sig === sig) return;
+    list.dataset.sig = sig;
+    list.classList.toggle('hidden', !this.sugg.length);
+    this.dom.input.setAttribute('aria-expanded', String(this.sugg.length > 0));
+    const active = Math.max(this.suggIdx, 0);
+    list.innerHTML = this.sugg
+      .map((s, i) => `<li role="option" id="sg-${i}" data-i="${i}" class="${i === active ? 'active' : ''}${s.complete ? '' : ' cs'}" aria-selected="${i === active}"><b>${esc(s.callsign)}</b><span>${s.complete ? esc(s.label) : ''}</span><em>${esc(s.hint)}</em></li>`)
+      .join('');
+    if (this.sugg.length) this.dom.input.setAttribute('aria-activedescendant', `sg-${active}`);
+    else this.dom.input.removeAttribute('aria-activedescendant');
+  }
+
+  private hideSuggest(): void {
+    this.sugg = [];
+    this.suggIdx = -1;
+    const list = this.root.querySelector('.suggest') as HTMLElement | null;
+    if (!list) return;
+    list.classList.add('hidden');
+    list.dataset.sig = '';
+    this.dom.input.setAttribute('aria-expanded', 'false');
+    this.dom.input.removeAttribute('aria-activedescendant');
+  }
+
+  /** Put a suggestion in the box; a complete one is transmitted when `send` is set. */
+  private pickSuggestion(i: number, send: boolean): void {
+    const s = this.sugg[i];
+    if (!s) return;
+    this.dom.input.value = s.text;
+    if (send && s.complete) this.transmit(s.text);
+    this.suggIdx = -1;
+    this.refreshSuggest();
+  }
+
+  /** Up / Down move through the list, Tab fills the box with the highlighted row, Esc closes the list. */
+  private onSuggestKey(e: KeyboardEvent): void {
+    if (!this.suggOpen()) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const n = this.sugg.length;
+      const cur = this.suggIdx < 0 ? (e.key === 'ArrowDown' ? -1 : 0) : this.suggIdx;
+      this.suggIdx = (cur + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      this.refreshSuggest();
+    } else if (e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.pickSuggestion(Math.max(this.suggIdx, 0), false);
+    } else if (e.key === 'Escape' && this.dom.input.value) {
+      // First Esc closes the list; the next one leaves the field (onKey).
+      e.preventDefault();
+      e.stopPropagation();
+      this.hideSuggest();
+    }
+  }
+
+  /**
+   * Enter: a row picked with the arrows is sent (or, for a callsign, filled in). Otherwise the typed text is
+   * sent as it is when it makes sense; when it does not (an abbreviation such as "ctl"), the top
+   * suggestion is sent, so short forms expand into full phraseology.
+   */
+  private submitRadio(): void {
+    const text = this.dom.input.value;
+    if (this.suggOpen() && this.suggIdx >= 0) return this.pickSuggestion(this.suggIdx, true);
+    if (this.game && text.trim() && this.suggOpen() && !parseCommand(text, this.game, this.selected ?? undefined).ok) return this.pickSuggestion(0, true);
+    this.transmit(text);
+    this.refreshSuggest();
+  }
+
   private transmit(text: string): void {
     if (!this.game || !text.trim()) return;
     if (this.replay) return this.replayRefuse();
@@ -1334,7 +1439,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures) · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures) · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -1386,6 +1491,11 @@ export class App {
     this.renderer.cam.step(dtReal);
     this.autosave();
     this.updateInbound();
+    // Traffic changes what makes sense: refresh the open list a few times a second.
+    if (document.activeElement === this.dom.input && now - this.suggAt > 300) {
+      this.suggAt = now;
+      this.refreshSuggest();
+    }
     this.dom.home.classList.toggle('hidden', !this.awayFromAirport());
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
     this.updateTop();
