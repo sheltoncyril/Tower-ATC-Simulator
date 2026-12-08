@@ -1463,7 +1463,11 @@ export class Game {
     }
     if (ac.landingCleared && before > RUNWAY_CHECK && d <= RUNWAY_CHECK) {
       const blocker = this.runwayBlocker(ac.runwayId, ac);
-      if (blocker && !this.faaLandedAhead(ac, blocker)) {
+      if (blocker && !this.faaLandedAhead(ac, blocker) && !this.pilotCanSee(ac, blocker)) {
+        // Low visibility: the crew cannot see traffic further down the runway and land. Only the
+        // controller's go-around (ICAO 7.10.1, FAA 3-10-3 / 3-10-5) would have saved it.
+        ac.flags.add('blindLanding');
+      } else if (blocker && !this.faaLandedAhead(ac, blocker)) {
         this.pilot(ac, `${ac.spoken}, going around, traffic on the runway!`, 'bad');
         this.penalize(ac, 'occupiedGoAround', `Runway not clear at the threshold (${blocker.callsign})`);
         this.startGoAround(ac, 'occupied');
@@ -1906,6 +1910,11 @@ export class Game {
       return o;
     }
     return null;
+  }
+
+  /** Can the crew of `ac` see `o` (for a pilot-initiated go-around)? Limited by the actual visibility. */
+  private pilotCanSee(ac: Aircraft, o: Aircraft): boolean {
+    return dist(ac.pos, o.pos) <= this.wx.state.visibilityM;
   }
 
   runwayBlocker(runwayId: string, self?: Aircraft): Aircraft | null {
@@ -2508,9 +2517,12 @@ export class Game {
         if (a.kind === 'arrival' && a.runwayId === ra.id && this.faaLandedAhead(a, b) && gap > 300) continue;
         if (inRunwayStrip(ra, b.pos)) {
           const what = a.phase === 'takeoff' ? 'taking off' : 'landing';
+          const blind = a.flags.has('blindLanding')
+            ? ` In ${Math.round(this.wx.state.visibilityM)} m visibility the crew of ${a.callsign} could not see ${b.callsign}: you had to send it around.`
+            : '';
           this.gameOver(
             'Runway incursion',
-            `${b.callsign} was on runway ${this.activeName.get(ra.id)} while ${a.callsign} was ${what}. Only one aircraft may use a runway (including intersections) during a takeoff or landing.`,
+            `${b.callsign} was on runway ${this.activeName.get(ra.id)} while ${a.callsign} was ${what}. Only one aircraft may use a runway (including intersections) during a takeoff or landing.${blind}`,
             [a, b],
             b.pos,
           );

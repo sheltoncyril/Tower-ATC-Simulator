@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Aircraft, Game } from '../src/sim/game';
 import { parseCommand } from '../src/sim/phraseology';
-import { quietGame, runUntil } from './helpers';
+import { LEVELS, quietGame, runUntil } from './helpers';
 
 const pilotSaid = (g: Game, ac: Aircraft) => g.log.filter((m) => m.who === 'pilot' && m.callsign === ac.callsign).map((m) => m.text);
 const atcSaid = (g: Game, ac: Aircraft) => g.log.filter((m) => m.who === 'atc' && m.callsign === ac.callsign).map((m) => m.text);
@@ -162,5 +162,41 @@ describe('runway exits (FAA 3-10-9 a, ICAO 1.4.20 c, e)', () => {
     runUntil(g, () => a.phase === 'landing', 120);
     expect(g.issue({ callsign: a.callsign, kind: 'expedite' }, 'ground').ok).toBe(false);
     expect(g.issue({ callsign: a.callsign, kind: 'expedite' }, 'tower').ok).toBe(true);
+  });
+});
+
+describe('a go-around only the controller can give (low visibility)', () => {
+  const setup = (vis: number) => {
+    const base = LEVELS.find((l) => l.id === 'lgw-summer')!.weather;
+    const g = quietGame('lgw-summer', { weather: { ...base, visibilitySm: vis / 1609.34, ceilingFt: vis < 1000 ? 200 : undefined } });
+    const a = g.spawnArrival({ dist: 300, force: true })!;
+    const b = g.spawnArrival({ dist: 1700, force: true })!;
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    g.issue({ callsign: b.callsign, kind: 'clearLand' });
+    return { g, a, b };
+  };
+
+  it('in good visibility the crew sees the traffic on the runway and goes around itself (penalised)', () => {
+    const { g, b } = setup(10000);
+    runUntil(g, () => b.phase !== 'final' || !!g.over, 120);
+    expect(b.phase).toBe('goaround');
+    expect(g.scoreEvents.some((e) => e.rule === 'occupiedGoAround')).toBe(true);
+    expect(g.over).toBeNull();
+  });
+
+  it('in fog the crew cannot see it and lands: a runway incursion unless the controller sends it around', () => {
+    const { g, b } = setup(300);
+    runUntil(g, () => b.phase === 'goaround' || b.waitReason === 'vacated' || !!g.over, 180);
+    expect(g.over?.reason).toBe('Runway incursion');
+    expect(g.over?.detail).toMatch(/could not see .*you had to send it around/);
+  });
+
+  it('in fog, a go-around from the controller in time is a good call', () => {
+    const { g, b } = setup(300);
+    runUntil(g, () => b.finalDist < 600, 120);
+    g.issue({ callsign: b.callsign, kind: 'goAround' });
+    runUntil(g, () => !!g.over, 60);
+    expect(g.over).toBeNull();
+    expect(g.scoreEvents.some((e) => /Good call/.test(e.reason))).toBe(true);
   });
 });

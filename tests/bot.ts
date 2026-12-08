@@ -28,6 +28,11 @@ export function botTick(g: Game): void {
     const closed = g.runwayClosed(ac.runwayId);
     if (closed && ac.phase === 'final' && !ac.landingCleared && ac.finalDist < 3000 && cmds.includes('goAround')) g.issue({ callsign: cs, kind: 'goAround' });
     if (!closed && cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
+    // Runway still occupied on short final: send it around (in low visibility the crew would not see it).
+    if (ac.phase === 'final' && ac.landingCleared && ac.finalDist < 300 && ac.finalDist > 120) {
+      const b = g.runwayBlocker(ac.runwayId, ac);
+      if (b && !(g as any).faaLandedAhead(ac, b)) g.issue({ callsign: cs, kind: 'goAround' });
+    }
     // Head-on on a taxiway (taxi.ts): tell this one to give way (ICAO) / pass behind (FAA). If it
     // cannot (already on the taxiway), the other aircraft gets the instruction on its own turn.
     if (ac.phase === 'taxi' && ac.headOn != null) {

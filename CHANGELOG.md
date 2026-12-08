@@ -26,6 +26,11 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - "Expedite vacating" (ICAO 1.4.20 c) / "exit the runway without delay" (FAA 3-7-2 ¶10) during the
   landing roll: a faster turn-off.
 
+### Go-arounds
+- In low visibility a crew can only see traffic on the runway as far as the visibility. If the runway
+  is not clear and you don't send the arrival around, it lands and the shift ends with a runway
+  incursion. In good visibility the pilot still goes around on their own, and you are penalised.
+
 ### Map
 - Deselecting an aircraft (Esc or a click on empty map) glides the view back to the airport when it
   had wandered off. A "Back to airport" button appears whenever the airport is out of view; the Home

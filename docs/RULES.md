@@ -191,6 +191,10 @@ HTML position, for example "3-9-4 ¶3.a.2".
   - FAA: the same, **or**, between sunrise and sunset only (game clock), the preceding lander has
     landed and is ≥ 6,000 ft (1,829 m) past the threshold, or the preceding departure is airborne and
     ≥ 6,000 ft past the threshold (3-10-3, all jets Cat III). Visibility of landmarks is assumed.
+- **A1b (all).** A pilot-initiated go-around for traffic on the runway needs the crew to see it: the
+  blocker must be within the visibility. Otherwise the aircraft lands and the runway incursion ends
+  the shift. Sending the aircraft around in time is the controller's job (Doc 4444 7.10.1; FAA
+  3-10-3, 3-10-5).
 - **A2 (FAA).** A landing clearance may be issued at any time (anticipating, 3-10-6 ¶1). It is an
   **error** only in the LUAW cases of L3. If the runway will not be clear in time, A1 produces the
   go-around penalty.
