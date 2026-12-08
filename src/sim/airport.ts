@@ -55,6 +55,8 @@ export interface Airport {
   name: string;
   city: string;
   elevationFt: number;
+  /** Phraseology style: FAA (US) or ICAO (Europe, Middle East, Asia). */
+  region?: 'FAA' | 'ICAO';
   /** Magnetic variation note only used for display flavour. */
   nodes: Map<string, GNode>;
   edges: Edge[];
@@ -97,7 +99,7 @@ export class AirportBuilder {
   }[] = [];
 
   constructor(
-    private info: { icao: string; name: string; city: string; elevationFt: number },
+    private info: { icao: string; name: string; city: string; elevationFt: number; region?: 'FAA' | 'ICAO' },
     /** Degrees to rotate the whole design frame (clockwise). */
     private rotation = 0,
   ) {}

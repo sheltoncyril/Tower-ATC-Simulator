@@ -1,4 +1,5 @@
 import { AIRPORTS } from '../sim/airports';
+import { AIRLINES } from '../sim/fleet';
 import { Aircraft, COMMAND_KEYS, COMMAND_LABELS, CommandKind, Game, RadioMsg } from '../sim/game';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, LevelDef } from '../sim/levels';
@@ -238,7 +239,7 @@ export class App {
         <div class="log" aria-live="polite"></div>
         <form class="tx">
           <span class="freq">TWR ${freqFor(g.airport.icao)}</span>
-          <input type="text" placeholder="Type an instruction, e.g. ${g.arrEnd ? `SWA123 runway ${g.arrEnd.name} cleared to land` : ''}  (Enter to focus)" autocomplete="off" spellcheck="false" />
+          <input type="text" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
           <button class="btn mic" type="button" title="Speak an instruction (browser speech recognition)">🎙</button>
           <button class="btn primary" type="submit">Transmit</button>
           <div class="feedback"></div>
@@ -597,7 +598,7 @@ export class App {
             <h3>Radio phraseology</h3>
             <p>Start with the callsign (code like <code>SWA123</code> or spoken like <code>Southwest 123</code>), then the instruction. Numbers can be digits or words ("two seven").</p>
             <ul>
-              <li><code>SWA123 runway ${g.arrEnd.name} cleared to land</code></li>
+              <li><code>${g.icao ? `${g.arrEnd.name.length ? 'BAW123' : ''} wind 250 degrees 10 knots runway ${g.arrEnd.name} cleared to land` : `SWA123 runway ${g.arrEnd.name} cleared to land`}</code></li>
               <li><code>SWA123 taxi to the gate</code></li>
               <li><code>DAL45 runway ${g.depEnd.name} taxi</code></li>
               <li><code>DAL45 cross runway …</code></li>
@@ -786,5 +787,5 @@ export class App {
 }
 
 function freqFor(icao: string): string {
-  return ({ KSAN: '118.300', KLGA: '118.700', KLAX: '120.950', OMDB: '118.750', VOBL: '124.450' } as Record<string, string>)[icao] ?? '118.100';
+  return ({ KSAN: '118.300', KLGA: '118.700', KLAX: '120.950', OMDB: '118.750', VOBL: '124.450', EGLL: '118.505', EIDW: '118.605', EGKK: '124.230' } as Record<string, string>)[icao] ?? '118.100';
 }

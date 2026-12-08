@@ -297,7 +297,7 @@ export function buildKLAX(): Airport {
 export function buildOMDB(): Airport {
   // Design frame: +x is heading 120 (towards the 12 ends' far side, i.e. south-east).
   const b = new AirportBuilder(
-    { icao: 'OMDB', name: 'Dubai International', city: 'Dubai, UAE', elevationFt: 62 },
+    { icao: 'OMDB', name: 'Dubai International', city: 'Dubai, UAE', elevationFt: 62, region: 'ICAO' },
     30,
   );
   b.runway('12L/30R', [-2175, 0], [2175, 0], ['12L', '30R'], {
@@ -393,7 +393,7 @@ export function buildOMDB(): Airport {
 // ---------------------------------------------------------------------------
 export function buildVOBL(): Airport {
   const b = new AirportBuilder(
-    { icao: 'VOBL', name: 'Bengaluru Kempegowda International', city: 'Bengaluru, India', elevationFt: 3002 },
+    { icao: 'VOBL', name: 'Bengaluru Kempegowda International', city: 'Bengaluru, India', elevationFt: 3002, region: 'ICAO' },
     0,
   );
   const SOUTH = -1500;
@@ -475,10 +475,232 @@ export function buildVOBL(): Airport {
   return b.build({ center: [200, -750], radius: 2300 });
 }
 
+// ---------------------------------------------------------------------------
+// EGLL - London Heathrow: parallels 09L/27R (north, 3902 m) and 09R/27L (south, 3660 m),
+// ~1.4 km apart, Terminals 2, 3 and 5 between them and Terminal 4 south of 27L.
+// Westerly segregated mode used here: land 27R, depart 27L. Arrivals for T4 and T4
+// departures must cross 27L. Taxiway names simplified (A/B around the central area).
+// ---------------------------------------------------------------------------
+export function buildEGLL(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'EGLL', name: 'London Heathrow', city: 'London, UK', elevationFt: 83, region: 'ICAO' },
+    0,
+  );
+  const S = -1415;
+  b.runway('09L/27R', [-1951, 0], [1951, 0], ['09L', '27R'], {
+    width: 50,
+    holding: ['H09L', 'H27R'],
+    nodes: [
+      { id: 'E_B9', at: 1951 + 900 },
+      { id: 'E_B7', at: 1951 + 300 },
+      { id: 'E_B5', at: 1951 - 400 },
+      { id: 'E_B3', at: 1951 - 1100 },
+    ],
+  });
+  b.runway('09R/27L', [-1830, S], [1830, S], ['09R', '27L'], {
+    width: 50,
+    holding: ['H09R', 'H27L'],
+    nodes: [
+      { id: 'X_T4IN', at: 1830 + 600 },
+      { id: 'X_T4OUT', at: 1830 + 1300 },
+    ],
+  });
+  b.runwayNodes();
+  const B = -190;
+  const exits: [string, number, string][] = [
+    ['E_B9', 900, 'B9'],
+    ['E_B7', 300, 'B7'],
+    ['E_B5', -400, 'B5'],
+    ['E_B3', -1100, 'B3'],
+    ['09L/27R:09L', -1951, 'B1'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, -80, '09L/27R');
+    b.node(`B_${name}`, x, B);
+    b.taxi(name, [rn, `HX_${name}`, `B_${name}`]);
+  }
+  b.hold('H27R', 1951, -80, '09L/27R');
+  b.taxi('_end', ['09L/27R:27R', 'H27R']);
+  b.node('B_E', 1600, B);
+  b.taxi('B', ['B_E', 'B_B9', 'B_B7', 'B_B5', 'B_B3', 'B_B1'], true);
+  // Central area lane (Alpha), eastbound, from the west end of B.
+  const ly = -420;
+  const lx = [-1951, -1600, -1300, -1000, -700, -400, -100, 200, 600, 900, 1200, 1700];
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi('A', ['B_B1', 'L0'], true);
+  b.taxi('A', lx.map((_, i) => `L${i}`), true);
+  // South-east: down to the 27L holding point.
+  const sy = S + 190;
+  b.node('S_T4', 600, sy).node('S_X', 1300, sy).node('S_D', 1700, sy).node('S_E', 1830, sy);
+  b.taxi('S', ['L11', 'S_D'], true);
+  b.taxi('S', ['S_X', 'S_D', 'S_E'], true);
+  b.hold('H27L', 1830, S + 80, '09R/27L');
+  b.taxi('S', ['S_E', 'H27L', '09R/27L:27L']);
+  // Terminal 4 (south of 27L): in via a crossing at the T4 link, out via a crossing near the threshold.
+  b.hold('HN_T4IN', 600, S + 80, '09R/27L').hold('HS_T4IN', 600, S - 80, '09R/27L');
+  b.hold('HS_T4OUT', 1300, S - 80, '09R/27L').hold('HN_T4OUT', 1300, S + 80, '09R/27L');
+  const ty = S - 200;
+  const tx = [600, 800, 1000, 1200, 1300];
+  tx.forEach((x, i) => b.node(`T4_${i}`, x, ty));
+  b.taxi('L', ['L8', 'S_T4', 'HN_T4IN', 'X_T4IN', 'HS_T4IN', 'T4_0'], true);
+  b.taxi('T4', tx.map((_, i) => `T4_${i}`), true);
+  b.taxi('K', ['T4_4', 'HS_T4OUT', 'X_T4OUT', 'HN_T4OUT', 'S_X'], true);
+  b.hold('H09R', -1830, S + 80, '09R/27L').hold('H09L', -1951, -80, '09L/27R');
+  b.taxi('_end', ['09R/27L:09R', 'H09R']);
+  const gates: [string, number][] = [
+    ['A10', 1], ['A18', 2], ['A22', 3], ['B32', 4], ['B36', 5], ['B42', 6], ['C54', 7], ['C64', 8], ['B30', 9], ['B34', 10],
+  ];
+  gates.forEach(([g, li]) => {
+    b.stand(`G${g}`, lx[li], ly - 110, `Stand ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  ['401', '403', '405'].forEach((g, i) => {
+    b.stand(`G${g}`, tx[i + 1], ty - 110, `Stand ${g}`);
+    b.taxi('_stand', [`T4_${i + 1}`, `G${g}`]);
+  });
+  b.poly('apron', [[-2000, ly + 70], [1800, ly + 70], [1800, ly - 170], [-2000, ly - 170]]);
+  b.poly('terminal', [[-1750, ly - 170], [-900, ly - 170], [-900, ly - 400], [-1750, ly - 400]], 'Terminal 5');
+  b.poly('terminal', [[-200, ly - 170], [1300, ly - 170], [1300, ly - 420], [-200, ly - 420]], 'Terminals 2 & 3');
+  b.poly('apron', [[520, ty + 50], [1380, ty + 50], [1380, ty - 170], [520, ty - 170]]);
+  b.poly('terminal', [[650, ty - 170], [1350, ty - 170], [1350, ty - 300], [650, ty - 300]], 'Terminal 4');
+  b.setTower(300, -1000);
+  return b.build({ center: [0, -750], radius: 2200 });
+}
+
+// ---------------------------------------------------------------------------
+// EIDW - Dublin: main runway 10R/28L (2637 m), north runway 10L/28R (3110 m, ~1.7 km
+// north) and crosswind runway 16/34. Terminals 1 and 2 lie between the parallels.
+// West flow used here: land 28L, depart 28R.
+// ---------------------------------------------------------------------------
+export function buildEIDW(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'EIDW', name: 'Dublin', city: 'Dublin, Ireland', elevationFt: 242, region: 'ICAO' },
+    10,
+  );
+  const N = 1690;
+  b.runway('10R/28L', [-1318, 0], [1318, 0], ['10R', '28L'], {
+    width: 45,
+    holding: ['H10R', 'H28L'],
+    nodes: [
+      { id: 'INT', at: 1318 - 500 },
+      { id: 'E_E5', at: 1318 + 700 },
+      { id: 'E_E3', at: 1318 + 150 },
+      { id: 'E_E2', at: 1318 - 250 },
+    ],
+  });
+  // 16/34 crosses the main runway west of the terminals (heading ~160).
+  b.runway('16/34', [-950, 779], [86, -1015], ['16', '34'], { width: 45, holding: ['H16', 'H34'], nodes: [{ id: 'INT', at: 900 }] });
+  b.runway('10L/28R', [-1700, N], [1410, N], ['10L', '28R'], { width: 75, holding: ['H10L', 'H28R'], nodes: [] });
+  b.runwayNodes();
+  const E = 190;
+  const exits: [string, number, string][] = [
+    ['E_E5', 700, 'E5'],
+    ['E_E3', 150, 'E3'],
+    ['E_E2', -250, 'E2'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, 80, '10R/28L');
+    b.node(`E_${name}N`, x, E);
+    b.taxi(name, [rn, `HX_${name}`, `E_${name}N`]);
+  }
+  b.hold('H28L', 1318, 80, '10R/28L').hold('H10R', -1318, 80, '10R/28L');
+  b.taxi('_end', ['10R/28L:28L', 'H28L']).taxi('_end', ['10R/28L:10R', 'H10R']);
+  b.hold('H16', -1010, 830, '16/34').hold('H34', 140, -1050, '16/34');
+  b.taxi('_end', ['16/34:16', 'H16']).taxi('_end', ['16/34:34', 'H34']);
+  // Taxiway E (north of 28L) westbound to the apron entrance; apron lane eastbound; then
+  // north on the eastern link to the 28R holding point.
+  b.node('E_W', -350, E).node('E_E', 1000, E);
+  b.taxi('E', ['E_E', 'E_E5N', 'E_E3N', 'E_E2N', 'E_W'], true);
+  const ly = 420;
+  const lx = [-350, -100, 150, 400, 650, 900, 1150];
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi('B', ['E_W', 'L0'], true);
+  b.taxi('B', lx.map((_, i) => `L${i}`), true);
+  b.node('F_S', 1500, ly).node('F_N', 1500, N - 190).node('F_E', 1410, N - 190);
+  b.taxi('F', [`L${lx.length - 1}`, 'F_S', 'F_N', 'F_E'], true);
+  b.hold('H28R', 1410, N - 80, '10L/28R').hold('H10L', -1700, N - 80, '10L/28R');
+  b.taxi('F1', ['F_E', 'H28R', '10L/28R:28R']);
+  b.taxi('_end', ['10L/28R:10L', 'H10L']);
+  const gates = ['101', '103', '105', '107', '201', '203', '205', '207', '209', '211'];
+  gates.forEach((g, i) => {
+    const li = 1 + Math.floor((i * (lx.length - 1)) / gates.length);
+    const x = lx[li] + (i % 2 ? 60 : -60);
+    b.stand(`G${g}`, x, ly + 110, `Stand ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  b.poly('apron', [[-450, ly - 70], [1250, ly - 70], [1250, ly + 170], [-450, ly + 170]]);
+  b.poly('terminal', [[-400, ly + 170], [350, ly + 170], [350, ly + 330], [-400, ly + 330]], 'Terminal 1');
+  b.poly('terminal', [[500, ly + 170], [1200, ly + 170], [1200, ly + 360], [500, ly + 360]], 'Terminal 2');
+  b.setTower(1300, 900);
+  return b.build({ center: [100, 800], radius: 1900 });
+}
+
+// ---------------------------------------------------------------------------
+// EGKK - London Gatwick: the world's busiest single runway, 08R/26L (3316 m), with
+// the standby runway 08L/26R used as a taxiway. Terminals north of the runway.
+// West flow: land and depart 26L (mixed mode).
+// ---------------------------------------------------------------------------
+export function buildEGKK(): Airport {
+  const b = new AirportBuilder(
+    { icao: 'EGKK', name: 'London Gatwick', city: 'London, UK', elevationFt: 202, region: 'ICAO' },
+    -13,
+  );
+  b.runway('08R/26L', [-1658, 0], [1658, 0], ['08R', '26L'], {
+    width: 45,
+    holding: ['H08R', 'H26L'],
+    nodes: [
+      { id: 'E_FR', at: 1658 + 500 },
+      { id: 'E_HR', at: 1658 - 100 },
+      { id: 'E_JR', at: 1658 - 700 },
+    ],
+  });
+  b.runwayNodes();
+  const J = 190;
+  const exits: [string, number, string][] = [
+    ['E_FR', 500, 'FR'],
+    ['E_HR', -100, 'HR'],
+    ['E_JR', -700, 'JR'],
+    ['08R/26L:08R', -1658, 'A'],
+  ];
+  for (const [rn, x, name] of exits) {
+    b.hold(`HX_${name}`, x, 80, '08R/26L');
+    b.node(`J_${name}`, x, J);
+    b.taxi(name, [rn, `HX_${name}`, `J_${name}`]);
+  }
+  b.hold('H26L', 1658, 80, '08R/26L');
+  // Juliet (old 08L/26R) westbound for arrivals.
+  b.node('J_E', 1300, J);
+  b.taxi('J', ['J_E', 'J_FR', 'J_HR', 'J_JR', 'J_A'], true);
+  // Apron lane (Kilo), eastbound past South and North terminals, then down to the 26L hold.
+  const ly = 400;
+  const lx = [-1658, -1300, -900, -500, -100, 300, 700, 1100, 1500];
+  lx.forEach((x, i) => b.node(`L${i}`, x, ly));
+  b.taxi('K', ['J_A', 'L0'], true);
+  b.taxi('K', lx.map((_, i) => `L${i}`), true);
+  b.node('Z_N', 1750, ly).node('Z_S', 1750, J);
+  b.taxi('Z', [`L${lx.length - 1}`, 'Z_N', 'Z_S', 'H26L', '08R/26L:26L'], true);
+  b.hold('H08R', -1658, 80, '08R/26L');
+  const gates = ['1', '3', '5', '7', '9', '45', '47', '49', '51', '53', '55', '57'];
+  gates.forEach((g, i) => {
+    const li = 1 + Math.floor((i * (lx.length - 2)) / gates.length);
+    const x = lx[li] + (i % 2 ? 80 : -80);
+    b.stand(`G${g}`, x, ly + 110, `Stand ${g}`);
+    b.taxi('_stand', [`L${li}`, `G${g}`]);
+  });
+  b.poly('apron', [[-1750, ly - 70], [1600, ly - 70], [1600, ly + 170], [-1750, ly + 170]]);
+  b.poly('terminal', [[-1400, ly + 170], [-200, ly + 170], [-200, ly + 330], [-1400, ly + 330]], 'North Terminal');
+  b.poly('terminal', [[100, ly + 170], [1400, ly + 170], [1400, ly + 330], [100, ly + 330]], 'South Terminal');
+  b.setTower(0, 650);
+  return b.build({ center: [0, 250], radius: 1800 });
+}
+
 export const AIRPORTS: Record<string, () => Airport> = {
   KSAN: buildKSAN,
   KLGA: buildKLGA,
   KLAX: buildKLAX,
   OMDB: buildOMDB,
   VOBL: buildVOBL,
+  EGLL: buildEGLL,
+  EIDW: buildEIDW,
+  EGKK: buildEGKK,
 };
