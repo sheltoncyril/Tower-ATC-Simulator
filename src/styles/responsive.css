@@ -1,0 +1,111 @@
+/*
+ * Layouts by screen size. The game screen has five parts (status bar, map,
+ * strip bay, radio log, transmit bar); each layout below places them with
+ * grid areas. .main and .radio become `display: contents` so their children
+ * can be placed directly.
+ *
+ *   Desktop (default)   map | strips, radio across the bottom
+ *   Ultrawide >= 1800   wider strip bay
+ *   Narrow 701-1000     map on top; strips and radio side by side below
+ *   Phone portrait      map on top; Strips / Radio tabs share one panel
+ *   Phone landscape     map left; Strips / Radio tabs in a side panel
+ */
+
+/* Safe areas (notches, home indicator) when the page runs full screen. */
+.game, .menu { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.tx { padding-bottom: max(var(--s-2), env(safe-area-inset-bottom)); }
+
+@media (min-width: 1800px) {
+  :root { --strip-bay-w: 420px; --radio-h: 220px; }
+}
+
+@media (max-width: 1100px) {
+  .tb-title span, .tb-stats .ro.ga { display: none; }
+}
+
+/* Touch screens: bigger targets everywhere. */
+@media (pointer: coarse) {
+  :root { --control-h: 40px; --control-h-sm: 34px; }
+  .zoom .btn { width: 44px; height: 44px; }
+  .popup .cmd { height: 44px; }
+  .tx input { font-size: 16px; } /* stops iOS zooming into the field */
+}
+
+/* ---------- Shared by every compact layout ---------- */
+@media (max-width: 1000px), (max-height: 560px) {
+  .main, .radio { display: contents; }
+  .topbar { grid-area: top; gap: var(--s-2); overflow-x: auto; scrollbar-width: none; }
+  .map { grid-area: map; }
+  .tx { grid-area: tx; }
+  .strips { border-left: 0; }
+  .tb-title, .tb-sep, .tv-label, .topbar .lbl { display: none; }
+  .tb-stats { gap: var(--s-3); }
+  .speed .btn { min-width: 30px; padding: 0 4px; }
+  .metar { font-size: var(--fs-2xs); max-width: calc(100% - 64px); }
+  .metar .m-code { display: none; }
+  .tx { flex-wrap: nowrap; }
+  .tx input { min-width: 0; }
+  .feedback:empty { display: none; }
+  .tx .feedback { position: absolute; left: var(--s-3); right: var(--s-3); bottom: 100%; width: auto; padding: 4px var(--s-2); background: var(--surface-1); border: 1px solid var(--rule); border-radius: var(--radius-2); margin-bottom: var(--s-1); }
+  .tx { position: relative; }
+  .msg { grid-template-columns: 38px 66px minmax(0, 1fr); font-size: var(--fs-xs); }
+  .tutorial { width: calc(100% - 16px); bottom: var(--s-2); }
+  /* The instruction menu becomes a sheet along the bottom of the map instead of covering the aircraft. */
+  .popup { left: var(--s-2) !important; right: var(--s-2); top: auto !important; bottom: var(--s-2); width: auto; max-width: 420px; }
+  .tower3d { width: min(60%, 360px); right: 60px; }
+}
+
+/* ---------- Narrow screens and portrait tablets ---------- */
+@media (max-width: 1000px) and (min-width: 701px) and (min-height: 561px) {
+  .game { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: var(--topbar-h) minmax(0, 1fr) minmax(220px, 36dvh) auto; grid-template-areas: 'top top' 'map map' 'strips log' 'tx tx'; }
+  .strips { grid-area: strips; border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+  .log { grid-area: log; border-top: 1px solid var(--rule); }
+}
+
+/* ---------- Phones: one panel, switched by tabs ---------- */
+.mtabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); height: 40px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); cursor: pointer; }
+.mtabs button.on { color: var(--text-1); border-bottom-color: var(--text-1); }
+.mt-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; font-family: var(--font-data); font-size: 10px; letter-spacing: 0; }
+.mt-badge:empty { display: none; }
+[data-tab='strips'] .mt-badge { background: var(--warn); color: var(--text-inverse); }
+[data-tab='radio'] .mt-badge { background: var(--surface-4); color: var(--text-1); }
+
+@media (max-width: 700px), (max-height: 560px) {
+  .mtabs { grid-area: tabs; display: flex; background: var(--surface-1); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+  .strips, .log { grid-area: panel; }
+  .game:not(.tab-radio) .log, .game.tab-radio .strips { display: none; }
+  .strips h2 { top: 0; }
+}
+
+@media (max-width: 700px) and (min-height: 561px) {
+  .game { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--topbar-h) minmax(0, 1fr) auto minmax(180px, 34dvh) auto; grid-template-areas: 'top' 'map' 'tabs' 'panel' 'tx'; }
+}
+
+/* Phone landscape: map beside a tabbed side panel. */
+@media (max-height: 560px) {
+  :root { --topbar-h: 40px; }
+  .game { grid-template-columns: minmax(0, 1fr) min(42vw, 340px); grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) auto; grid-template-areas: 'top top' 'map tabs' 'map panel' 'tx tx'; }
+  .mtabs { border-top: 0; border-left: 1px solid var(--rule); }
+  .strips, .log { border-left: 1px solid var(--rule); }
+  .mtabs button { height: 34px; }
+  .metar .m-cfg, .speed [data-speed='2'] { display: none; }
+}
+
+@media (max-width: 700px) {
+  .metar { padding: 6px var(--s-2); }
+  .metar .m-cfg { display: none; }
+}
+
+@media (max-width: 480px) {
+  /* Small phones: the experimental 3D view, 2x speed (keys still work), the
+     frequency label and the Transmit text give way to the radio input. */
+  .topbar .tv, .speed [data-speed='2'], .freq, .send .lbl { display: none; }
+  .send { width: var(--control-h); padding: 0; }
+  .tb-stats { gap: var(--s-2); }
+  .clock b { font-size: var(--fs-md); }
+}
+
+@media (max-width: 400px) {
+  /* The smallest phones: score and progress matter more than the clock. */
+  .tb-stats .clock { display: none; }
+}

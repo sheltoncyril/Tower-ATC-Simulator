@@ -13,6 +13,8 @@ import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
+import { pickRadius, pinchStep, type Pt } from './gestures';
+import { applyDisplayStyle, canvasRatio, DISPLAY_STYLES, type DisplayStyle, isDisplayStyle } from './theme';
 import { whisperPrompt } from './wav';
 import { WhisperServerSpeechInput } from './whisper';
 
@@ -75,6 +77,7 @@ const ICON = {
   check: svg('<path d="M5 12l5 5 9-10"/>'),
   alert: svg('<path d="M12 3l10 18H2zM12 10v4M12 17.5v.5"/>'),
   cube: svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
+  send: svg('<path d="M4 12l16-8-6 16-2.5-6.5z"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
 };
 
@@ -100,6 +103,11 @@ export class App {
   /** Speech backend: the browser's recogniser, or a Whisper server on the player's machine. */
   private voice: { engine: 'browser' | 'whisper'; url: string } = { engine: 'browser', url: 'http://127.0.0.1:8080/inference' };
   private raf = 0;
+  /** Display style: the default modern look or the optional 8-bit one. */
+  private style: DisplayStyle = 'modern';
+  private resizeObs: ResizeObserver | null = null;
+  /** Radio messages that arrived while the phone layout showed the Strips tab. */
+  private unread = 0;
   private endShown = false;
   /** The last two minutes, for the after-shift replay. */
   private rec = new ReplayRecorder(0.5, 120);
@@ -132,17 +140,19 @@ export class App {
         const s = JSON.parse(saved);
         this.sound.muted = !!s.muted;
         this.sound.voices = !!s.voices;
+        if (isDisplayStyle(s.style)) this.style = s.style;
         if (s.voice?.engine === 'whisper' || s.voice?.engine === 'browser') this.voice = { engine: s.voice.engine, url: String(s.voice.url || this.voice.url) };
       } catch {
         /* ignore */
       }
     }
+    applyDisplayStyle(this.style);
     this.makeSpeech();
     this.showMenu();
   }
 
   private saveSettings(): void {
-    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices, voice: this.voice }));
+    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices, voice: this.voice, style: this.style }));
     this.makeSpeech();
   }
 
@@ -174,7 +184,8 @@ export class App {
     this.role = 'solo';
     cancelAnimationFrame(this.raf);
     this.stopAudio();
-    window.onresize = null;
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
     this.renderer = null;
     this.tower3d?.dispose();
     this.tower3d = null;
@@ -232,6 +243,9 @@ export class App {
             <div class="panel-body">
               <label class="switch">Sound effects <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
               <label class="switch">Pilot voices (text-to-speech) <input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}></label>
+              <label class="field">Display style <select id="opt-style">
+                ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}" ${this.style === k ? 'selected' : ''}>${DISPLAY_STYLES[k]}</option>`).join('')}
+              </select></label>
               <label class="field">Voice input <select id="opt-engine">
                 <option value="browser" ${this.voice.engine === 'browser' ? 'selected' : ''}>Browser speech recognition</option>
                 <option value="whisper" ${this.voice.engine === 'whisper' ? 'selected' : ''}>Local Whisper server (private, offline)</option>
@@ -264,7 +278,7 @@ export class App {
         <span class="lc-meta">
           <span class="lc-rwy"><span><small>ARR</small>${lv.arrivalRunway}</span><span><small>DEP</small>${lv.departureRunway}</span></span>
           <span class="lc-tags"><span class="tag">${lv.tutorial ? 'Guided' : `${lv.goal} flights`}</span><span class="tag">${esc(lv.weather.label)}</span>${lv.emergencies?.length ? '<span class="tag em">Emergencies</span>' : ''}</span>
-          <span class="lc-best${b ? ' played' : ''}">${b ? `Best ${Math.round(b.score)} <span class="rating" aria-label="${b.stars} of 3 stars">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></span>` : 'Not flown yet'}</span>
+          <span class="lc-best${b ? ' played' : ''}">${b ? `Best ${Math.round(b.score)} <span class="rating" role="img" aria-label="${b.stars} of 3 stars">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></span>` : 'Not flown yet'}</span>
         </span>
         <span class="lc-go">${ICON.chevron}</span>`;
       card.onclick = () => this.start(lv);
@@ -277,6 +291,13 @@ export class App {
     };
     (menu.querySelector('#opt-voices') as HTMLInputElement).onchange = (e) => {
       this.sound.voices = (e.target as HTMLInputElement).checked;
+      this.saveSettings();
+    };
+    const style = menu.querySelector('#opt-style') as HTMLSelectElement;
+    style.onchange = () => {
+      if (!isDisplayStyle(style.value)) return;
+      this.style = style.value;
+      applyDisplayStyle(this.style);
       this.saveSettings();
     };
     const engine = menu.querySelector('#opt-engine') as HTMLSelectElement;
@@ -299,8 +320,23 @@ export class App {
 
   private mpDialog(html: string): HTMLElement {
     this.root.querySelector('.mp-dialog')?.remove();
-    const d = el('div', 'overlay mp-dialog', `<div class="card mp-card">${html}<button class="btn ghost" data-mpx="close">Cancel</button></div>`);
+    const d = el('div', 'overlay mp-dialog', `<div class="card mp-card" role="dialog" aria-modal="true" aria-labelledby="mp-title">${html}<button class="btn ghost" data-mpx="close">Cancel</button></div>`);
+    d.querySelector('h2')?.setAttribute('id', 'mp-title');
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const behind = this.root.querySelector('.menu');
+    behind?.setAttribute('inert', '');
     this.root.appendChild(d);
+    d.querySelector<HTMLElement>('select, textarea, .btn.primary')?.focus();
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') (d.querySelector('[data-mpx=close]') as HTMLElement).click();
+    });
+    const obs = new MutationObserver(() => {
+      if (d.isConnected) return;
+      behind?.removeAttribute('inert');
+      if (opener?.isConnected) opener.focus();
+      obs.disconnect();
+    });
+    obs.observe(this.root, { childList: true });
     (d.querySelector('[data-mpx=close]') as HTMLElement).onclick = () => {
       d.remove();
       if (!this.game) {
@@ -483,25 +519,31 @@ export class App {
         <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
         <button class="btn ghost icon" data-act="help" title="Help (?)" aria-label="Help">${ICON.help}</button>
       </header>
-      <div class="main">
+      <h1 class="sr-only">${g.airport.icao} tower: ${esc(g.level.title)}</h1>
+      <main class="main">
         <div class="map">
-          <canvas></canvas>
-          <div class="popup hidden"></div>
-          <div class="tutorial hidden"></div>
+          <canvas role="img" aria-label="Airport surface map. The flight strips list the same traffic."></canvas>
+          <div class="popup hidden" role="group"></div>
+          <div class="tutorial hidden" role="status" aria-live="polite"></div>
+          <div class="sr-only announce" aria-live="polite"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
           <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Re-centre on the airport" aria-label="Re-centre on the airport">${ICON.recentre}</button></div>
         </div>
-        <aside class="strips"></aside>
-      </div>
+        <aside class="strips" id="panel-strips" role="tabpanel" aria-labelledby="tab-strips" aria-label="Flight strips"></aside>
+      </main>
+      <nav class="mtabs" role="tablist" aria-label="Panels">
+        <button type="button" role="tab" id="tab-strips" aria-controls="panel-strips" data-tab="strips" class="on" aria-selected="true">Strips <span class="mt-badge" title="Flights waiting for you"></span></button>
+        <button type="button" role="tab" id="tab-radio" aria-controls="panel-radio" data-tab="radio" aria-selected="false" tabindex="-1">Radio <span class="mt-badge" title="New messages"></span></button>
+      </nav>
       <footer class="radio">
-        <div class="log" aria-live="polite"></div>
+        <div class="log" id="panel-radio" role="log" aria-label="Radio" aria-live="polite"></div>
         <form class="tx">
           <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
           <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
           <button class="btn icon mic" type="button" title="Speak an instruction (V)" aria-label="Speak an instruction">${ICON.mic}</button>
-          <button class="btn primary" type="submit">Transmit</button>
-          <div class="feedback"></div>
+          <button class="btn primary send" type="submit" aria-label="Transmit">${ICON.send}<span class="lbl">Transmit</span></button>
+          <div class="feedback" role="status" aria-live="polite"></div>
         </form>
       </footer>
       <div class="overlay hidden"></div>`;
@@ -525,9 +567,14 @@ export class App {
     this.renderer = new Canvas2DRenderer(this.dom.canvas);
     this.onResize();
     this.frameAirport();
-    window.onresize = () => this.onResize();
+    this.resizeObs?.disconnect();
+    // The map's box changes with window size, rotation and layout (tabs, panels): follow the box, not the window.
+    this.resizeObs = new ResizeObserver(() => this.onResize());
+    this.resizeObs.observe(this.dom.map);
     this.bindInput(wrap);
     if (!this.speech.available()) this.dom.mic.style.display = 'none';
+    if (window.matchMedia('(max-width: 700px)').matches) this.dom.input.placeholder = 'Type an instruction';
+    this.unread = 0;
   }
 
   /** Frame the airport plus the last couple of miles of final. */
@@ -543,7 +590,7 @@ export class App {
     const r = this.dom.map.getBoundingClientRect();
     const keep = { ...this.renderer.cam.center };
     const oldScale = this.renderer.cam.scale;
-    this.renderer.resize(r.width, r.height, window.devicePixelRatio || 1);
+    this.renderer.resize(r.width, r.height, canvasRatio(this.style, window.devicePixelRatio));
     this.tower3d?.resize();
     this.renderer.cam.center = keep;
     this.renderer.cam.scale = oldScale;
@@ -552,6 +599,8 @@ export class App {
   private bindInput(wrap: HTMLElement): void {
     const cv = this.dom.canvas;
     let drag: { x: number; y: number; moved: boolean } | null = null;
+    // Active pointers, for two-finger pinch zoom and pan on touch screens.
+    const pointers = new Map<number, Pt>();
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = cv.getBoundingClientRect();
@@ -559,15 +608,31 @@ export class App {
       this.hidePopup();
     }, { passive: false });
     cv.addEventListener('pointerdown', (e) => {
-      drag = { x: e.clientX, y: e.clientY, moved: false };
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // A second finger turns the gesture into a pinch: it is never a tap.
+      drag = pointers.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : drag && { ...drag, moved: true };
       cv.setPointerCapture(e.pointerId);
     });
     cv.addEventListener('pointermove', (e) => {
       const r = cv.getBoundingClientRect();
+      const prev = pointers.get(e.pointerId);
+      if (prev && pointers.size === 2) {
+        const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1];
+        const cur = { x: e.clientX, y: e.clientY };
+        const p = pinchStep(prev, other, cur, other);
+        const cam = this.renderer!.cam;
+        cam.zoomAt({ x: p.mid.x - r.left, y: p.mid.y - r.top }, p.factor);
+        cam.center.x -= p.pan.x / cam.scale;
+        cam.center.y += p.pan.y / cam.scale;
+        pointers.set(e.pointerId, cur);
+        this.hidePopup();
+        return;
+      }
+      if (prev) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (drag) {
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
-        if (drag.moved || Math.abs(dx) + Math.abs(dy) > 4) {
+        if (drag.moved || Math.abs(dx) + Math.abs(dy) > (e.pointerType === 'mouse' ? 4 : 8)) {
           drag.moved = true;
           const cam = this.renderer!.cam;
           cam.center.x -= dx / cam.scale;
@@ -576,24 +641,29 @@ export class App {
           drag.y = e.clientY;
           this.hidePopup();
         }
-      } else if (this.game) {
+      } else if (this.game && e.pointerType === 'mouse') {
         const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
         this.hover = ac?.callsign ?? null;
         cv.style.cursor = ac ? 'pointer' : 'grab';
       }
     });
+    const release = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size === 0) drag = null;
+    };
     cv.addEventListener('pointerup', (e) => {
       const r = cv.getBoundingClientRect();
-      if (drag && !drag.moved && this.game) {
-        const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
+      if (drag && !drag.moved && pointers.size === 1 && this.game) {
+        const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top, pickRadius(e.pointerType));
         if (ac) this.select(ac.callsign, true);
         else {
           this.selected = null;
           this.hidePopup();
         }
       }
-      drag = null;
+      release(e);
     });
+    cv.addEventListener('pointercancel', release);
     // Commands fire on pointerdown: strips re-render often and a click could be lost in between.
     wrap.addEventListener('pointerdown', (e) => {
       const t = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null;
@@ -602,9 +672,16 @@ export class App {
       this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
     });
     wrap.addEventListener('click', (e) => {
-      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip]') as HTMLElement | null;
-      if (!t || t.dataset.cmd) return;
-      if (t.dataset.speed) {
+      const t = (e.target as HTMLElement).closest('[data-cmd],[data-speed],[data-act],[data-strip],[data-tab]') as HTMLElement | null;
+      if (!t) return;
+      if (t.dataset.cmd) {
+        // Pointer presses already ran on pointerdown; detail 0 means Enter or Space on a focused button.
+        if (e.detail === 0) this.command(t.dataset.cs!, t.dataset.cmd as CommandKind);
+        return;
+      }
+      if (t.dataset.tab) {
+        this.showTab(t.dataset.tab as 'strips' | 'radio');
+      } else if (t.dataset.speed) {
         this.speedIdx = +t.dataset.speed;
       } else if (t.dataset.act === 'menu') {
         this.showMenu();
@@ -627,15 +704,26 @@ export class App {
         if (this.replay?.player.done) this.replay.player.seek(this.replay.player.start);
         this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       } else if (t.dataset.act === 'close') {
-        this.dom.overlay.classList.add('hidden');
+        this.closeOverlay();
       } else if (t.dataset.act === 'next') {
         this.game?.advanceTutorial();
+        // Reading steps pause the clock (see updateTutorial); carry on once the player is ready.
+        if (this.speedIdx === 0) this.speedIdx = 1;
       } else if (t.dataset.act === 'nextlevel') {
         const i = LEVELS.indexOf(this.game!.level);
         this.start(LEVELS[Math.min(LEVELS.length - 1, i + 1)]);
       } else if (t.dataset.strip) {
         this.select(t.dataset.strip, false);
       }
+    });
+    wrap.querySelector('.mtabs')?.addEventListener('keydown', (e) => {
+      const k = (e as KeyboardEvent).key;
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const tab = k === 'ArrowLeft' || k === 'Home' ? 'strips' : 'radio';
+      this.showTab(tab);
+      wrap.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus();
     });
     const form = wrap.querySelector('form')!;
     form.addEventListener('submit', (e) => {
@@ -659,6 +747,7 @@ export class App {
       this.tower3d = null;
       box.classList.add('hidden');
       btn.classList.remove('on');
+      btn.setAttribute('aria-pressed', 'false');
       return;
     }
     this.tower3dLoading = true;
@@ -671,7 +760,31 @@ export class App {
     }
     box.classList.remove('hidden');
     btn.classList.add('on');
+    btn.setAttribute('aria-pressed', 'true');
     this.tower3d = new Tower3DView(box);
+  }
+
+  /** Phone layout: switch the shared panel between the strip bay and the radio log. */
+  private showTab(tab: 'strips' | 'radio'): void {
+    const wrap = this.root.querySelector('.game');
+    if (!wrap) return;
+    wrap.classList.toggle('tab-radio', tab === 'radio');
+    wrap.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    if (tab === 'radio') {
+      this.unread = 0;
+      this.setBadge('radio', '');
+      this.dom.log.scrollTop = this.dom.log.scrollHeight;
+    }
+  }
+
+  private setBadge(tab: 'strips' | 'radio', text: string): void {
+    const b = this.root.querySelector(`[data-tab="${tab}"] .mt-badge`);
+    if (b && b.textContent !== text) b.textContent = text;
   }
 
   private listen(): void {
@@ -701,10 +814,13 @@ export class App {
     if (!this.game) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (!this.dom.overlay.classList.contains('hidden')) {
-      if (e.key === 'Escape' && !this.endShown) this.dom.overlay.classList.add('hidden');
+      if (e.key === 'Escape' && !this.endShown) this.closeOverlay();
       return;
     }
     const typing = document.activeElement === this.dom.input;
+    // Enter and Space belong to whichever button, tab or field has focus.
+    const onControl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches('button, select, textarea, a, [role=tab]');
+    if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Escape') {
       if (typing) this.dom.input.blur();
       this.selected = null;
@@ -731,12 +847,13 @@ export class App {
       this.speedIdx = this.speedIdx === 0 ? 1 : 0;
       return;
     }
-    if (e.key === 'Tab') {
+    // ] and [ step through aircraft. Tab stays free for moving focus between controls.
+    if (e.key === ']' || e.key === '[') {
       e.preventDefault();
       const list = this.sortedAircraft();
       if (!list.length) return;
       const i = list.findIndex((a) => a.callsign === this.selected);
-      const next = list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+      const next = list[(i + (e.key === '[' ? -1 : 1) + list.length) % list.length];
       this.select(next.callsign, true);
       return;
     }
@@ -789,6 +906,9 @@ export class App {
     const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}`;
     if (this.dom.popup.dataset.sig !== sig) {
       this.dom.popup.dataset.sig = sig;
+      this.dom.popup.setAttribute('aria-label', `Instructions for ${ac.spoken}`);
+      const announce = this.root.querySelector('.announce');
+      if (announce) announce.textContent = `${ac.spoken}, ${g.statusText(ac)}. ${cmds.length ? cmds.map((k) => `${COMMAND_KEYS[k]}: ${this.cmdLabel(ac, k)}`).join(', ') : 'No instruction needed.'}`;
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
@@ -872,10 +992,47 @@ export class App {
     this.dom.feedback.className = `feedback ${tone}`;
   }
 
+  private overlayOpener: HTMLElement | null = null;
+
+  /**
+   * Shows the overlay as a modal dialog: the game behind it becomes inert, focus moves to
+   * the dialog's main button, and closing returns focus to where it was.
+   * Call it before or after filling the overlay: the dialog is wired up once the content is in.
+   */
+  private openOverlay(): void {
+    const o = this.dom.overlay;
+    if (o.classList.contains('hidden')) this.overlayOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    o.classList.remove('hidden');
+    this.setGameInert(true);
+    queueMicrotask(() => {
+      const card = o.querySelector<HTMLElement>('.card');
+      if (!card || o.classList.contains('hidden')) return;
+      card.setAttribute('role', 'dialog');
+      card.setAttribute('aria-modal', 'true');
+      const h = card.querySelector('h2');
+      if (h) {
+        h.id ||= 'dialog-title';
+        card.setAttribute('aria-labelledby', h.id);
+      }
+      (card.querySelector<HTMLElement>('.btn.primary') ?? card.querySelector<HTMLElement>('button'))?.focus();
+    });
+  }
+
+  private closeOverlay(): void {
+    this.dom.overlay.classList.add('hidden');
+    this.setGameInert(false);
+    if (this.overlayOpener?.isConnected) this.overlayOpener.focus();
+    this.overlayOpener = null;
+  }
+
+  private setGameInert(on: boolean): void {
+    for (const sel of ['.topbar', '.main', '.mtabs', '.radio']) this.root.querySelector(sel)?.toggleAttribute('inert', on);
+  }
+
   private showHelp(): void {
     this.speedIdx = 0;
     const g = this.game!;
-    this.dom.overlay.classList.remove('hidden');
+    this.openOverlay();
     this.dom.overlay.innerHTML = `
       <div class="card help">
         <h2>Tower controller cheat sheet</h2>
@@ -886,7 +1043,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>Tab</kbd> next aircraft · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
+            <p><kbd>]</kbd> / <kbd>[</kbd> next / previous aircraft · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio · <kbd>Esc</kbd> deselect · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -995,7 +1152,12 @@ export class App {
       <span class="ro"><small>Flights</small><b>${g.completed}<i>/${g.level.tutorial ? '3' : g.level.goal}</i></b></span>
       <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? '' : ' (offline)'}</span>` : ''}`;
     if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
-    this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === this.speedIdx));
+    this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
+      const on = +b.dataset.speed! === this.speedIdx;
+      if (b.classList.contains('on') === on && b.hasAttribute('aria-pressed')) return;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
   }
 
   private sortedAircraft(): Aircraft[] {
@@ -1023,11 +1185,12 @@ export class App {
       return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };
     });
     const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}`).join(';');
-    if (sig === this.stripSig) return;
+    // Compare against rendered content too: the first frame of a quiet shift has an empty signature.
+    if (sig === this.stripSig && this.dom.strips.childElementCount) return;
     this.stripSig = sig;
     const group = (title: string, items: typeof rows) =>
       items.length
-        ? `<h4>${title} <span>${items.length}</span></h4>` +
+        ? `<h2>${title} <span>${items.length}</span></h2>` +
           items
             .map(({ ac, cmds, needs, wait, wakeLeft, status }) => {
               const cls = ['strip', ac.kind, ac.emergency ? 'emerg' : '', needs ? 'needs' : '', this.selected === ac.callsign ? 'sel' : ''].join(' ');
@@ -1035,7 +1198,7 @@ export class App {
                 ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
                 : shortStatus(g, ac);
               return `<div class="${cls}" data-strip="${ac.callsign}">
-                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span><span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
+                <div class="s-row"><button type="button" class="s-cs" data-strip="${ac.callsign}" aria-label="${esc(ac.spoken)}, ${esc(status)}">${ac.callsign}</button><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
                 ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`).join('')}</div>` : ''}
               </div>`;
@@ -1045,8 +1208,14 @@ export class App {
     const air = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'arrival');
     const ground = rows.filter((r) => !g.isAirborne(r.ac));
     const dep = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'departure');
+    // Strips are rebuilt as HTML: keep keyboard focus on the same control across the rebuild.
+    const focused = document.activeElement instanceof HTMLElement && this.dom.strips.contains(document.activeElement) ? document.activeElement : null;
+    const refocus = focused ? (focused.dataset.cmd ? `[data-cs="${focused.dataset.cs}"][data-cmd="${focused.dataset.cmd}"]` : `button[data-strip="${focused.dataset.strip}"]`) : null;
+    const waiting = rows.filter((r) => r.needs).length;
+    this.setBadge('strips', waiting ? String(waiting) : '');
     this.dom.strips.innerHTML =
-      group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty">Frequency quiet. Traffic will call shortly…</div>';
+      group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
+    if (refocus) this.dom.strips.querySelector<HTMLElement>(refocus)?.focus();
   }
 
   private updateLog(): void {
@@ -1061,6 +1230,7 @@ export class App {
     while (this.logCount < g.log.length) {
       const m = g.log[this.logCount++];
       log.appendChild(this.logLine(m));
+      if (m.who === 'pilot' && !this.root.querySelector('.game.tab-radio')) this.unread++;
       if (quiet) continue;
       if (m.who === 'pilot') {
         if (m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text)) this.sound.emergency();
@@ -1069,6 +1239,7 @@ export class App {
       }
       if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
     }
+    this.setBadge('radio', this.unread ? String(Math.min(this.unread, 99)) : '');
     while (log.childElementCount > 200) log.firstElementChild?.remove();
     log.scrollTop = log.scrollHeight;
   }
@@ -1099,6 +1270,8 @@ export class App {
     if (!step) return;
     box.dataset.text = step.text;
     box.classList.remove('hidden');
+    // A step that only asks the player to read pauses the clock, so a novice never falls behind while reading.
+    if (step.manual && !this.net) this.speedIdx = 0;
     box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p>${step.manual ? `<button class="btn primary sm" data-act="next">Next${ICON.chevron}</button>` : ''}`;
   }
 
@@ -1111,7 +1284,7 @@ export class App {
     if (g.won) this.sound.good();
     const avgDelay = g.completed ? Math.round(g.stats.totalDelay / g.completed) : 0;
     const isLast = LEVELS.indexOf(g.level) === LEVELS.length - 1;
-    this.dom.overlay.classList.remove('hidden');
+    this.openOverlay();
     if (this.net?.mode === 'guest') {
       this.dom.overlay.innerHTML = `<div class="card end ${g.over ? 'bad' : 'good'}">
           <div class="end-status">${g.over ? ICON.alert : ICON.check}${g.over ? 'Serious incident' : 'Shift complete'}</div>
@@ -1135,7 +1308,7 @@ export class App {
       : `<div class="card end good">
           <div class="end-status">${ICON.check}${g.level.tutorial ? 'Tutorial complete' : 'Shift complete'}</div>
           <h2>${esc(g.level.title)}</h2>
-          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars">${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>
+          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars"><small aria-hidden="true">${stars} of 3 stars</small>${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>
           ${this.statsHtml(avgDelay)}
           <div class="end-actions">${isLast ? '' : `<button class="btn primary" data-act="nextlevel">Next shift${ICON.chevron}</button>`}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}</div>
         </div>`;
@@ -1157,7 +1330,7 @@ export class App {
     const player = new ReplayPlayer(orig, this.rec.frames);
     this.replay = { player, orig, endHtml: this.dom.overlay.innerHTML, scrubbing: false };
     this.game = player.mirror;
-    this.dom.overlay.classList.add('hidden');
+    this.closeOverlay();
     this.hidePopup();
     this.selected = null;
     this.speedIdx = 1;
@@ -1218,7 +1391,7 @@ export class App {
     this.selected = null;
     this.speedIdx = 1;
     this.dom.overlay.innerHTML = r.endHtml;
-    this.dom.overlay.classList.remove('hidden');
+    this.openOverlay();
   }
 
   private replayRefuse(): void {

@@ -47,8 +47,9 @@
 
 /* ---------- Tag (small inline label) ---------- */
 .tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border: 1px solid var(--rule-strong); border-radius: var(--radius-1); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); white-space: nowrap; }
-.tag.em { color: var(--em); border-color: rgb(255 93 85 / 0.45); background: var(--em-wash); }
-.tag.info { color: var(--info); border-color: rgb(180 155 255 / 0.45); background: var(--info-wash); }
+.tag.em { color: var(--text-2); }
+.tag.em::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--em); }
+.tag.info { color: var(--info); border-color: var(--info-rule); background: var(--info-wash); }
 .tag.warn { color: var(--warn); border-color: rgb(242 207 91 / 0.45); background: var(--warn-wash); }
 
 /* ---------- Readout (label over value, like a display window) ---------- */
@@ -63,9 +64,10 @@
 select, input[type='text'], input[type='url'], textarea {
   width: 100%; min-height: var(--control-h); padding: 0 var(--s-2);
   background: var(--surface-0); color: var(--text-1);
-  border: 1px solid var(--rule-strong); border-radius: var(--radius-2); font-size: var(--fs-sm);
+  border: 1px solid var(--rule-field); border-radius: var(--radius-2); font-size: var(--fs-sm);
 }
 textarea { padding: var(--s-2); font-family: var(--font-data); font-size: var(--fs-xs); resize: vertical; word-break: break-all; }
+select { appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgb(165,175,185)' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; background-size: 14px; cursor: pointer; }
 select:hover, input[type='text']:hover, input[type='url']:hover, textarea:hover { border-color: var(--rule-hover); }
 select:focus-visible, input:focus-visible, textarea:focus-visible { outline: none; border-color: var(--rule-focus); box-shadow: 0 0 0 1px var(--rule-focus); }
 

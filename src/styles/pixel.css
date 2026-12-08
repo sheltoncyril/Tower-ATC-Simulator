@@ -1,0 +1,41 @@
+/*
+ * Optional 8-bit display style (Settings > Display style). Everything else is
+ * the same components and tokens: this file only re-maps tokens and adds the
+ * hard pixel edges. Palette stays the functional ATC one (no purple).
+ */
+:root[data-style='pixel'] {
+  --font-ui: 'Pixelify Sans', ui-monospace, monospace;
+  --font-data: 'VT323', ui-monospace, monospace;
+  --surface-0: #05080b;
+  --surface-1: #0d141b;
+  --surface-2: #142029;
+  --surface-3: #1c2b36;
+  --surface-4: #29404f;
+  --rule: #223442;
+  --rule-strong: #34505f;
+  --rule-hover: #4f7286;
+  --arr: #3fd0ff;
+  --dep: #ffb02e;
+  --em: #ff6a5c;
+  --ok: #3ee67a;
+  --warn: #ffe23a;
+  --radius-1: 0;
+  --radius-2: 0;
+  --shadow-float: 4px 4px 0 rgb(0 0 0 / 0.7);
+  --tracking-label: 0.06em;
+  /* Pixel fonts run small: equalise x-heights so sizes match the modern style. */
+  font-size-adjust: ex-height 0.5;
+}
+:root[data-style='pixel'] * { font-size-adjust: inherit; }
+:root[data-style='pixel'] .btn { border-width: 2px; box-shadow: 2px 2px 0 rgb(0 0 0 / 0.7); transition: none; }
+:root[data-style='pixel'] .btn:active { transform: translate(2px, 2px); box-shadow: none; }
+:root[data-style='pixel'] .seg .btn, :root[data-style='pixel'] .zoom .btn, :root[data-style='pixel'] .popup .cmd { box-shadow: none; border-width: 0; }
+:root[data-style='pixel'] .seg, :root[data-style='pixel'] .panel, :root[data-style='pixel'] .card, :root[data-style='pixel'] .strip, :root[data-style='pixel'] .levels { border-width: 2px; }
+:root[data-style='pixel'] .strip { border-left-width: 0; }
+:root[data-style='pixel'] .strip::before { width: 8px; }
+:root[data-style='pixel'] .switch input, :root[data-style='pixel'] .switch input::after { border-radius: 0; }
+:root[data-style='pixel'] .freq::before { border-radius: 0; box-shadow: none; }
+:root[data-style='pixel'] .mt-badge { border-radius: 0; }
+:root[data-style='pixel'] .map canvas { image-rendering: pixelated; }
+:root[data-style='pixel'] .overlay { backdrop-filter: none; }
+:root[data-style='pixel'] .s-em, :root[data-style='pixel'] .mic.on { animation-timing-function: steps(1); }

@@ -42,7 +42,7 @@ right, taxiway names are approximations). Not for real-world navigation.
 - Taxi routes stop at hold lines before every runway: give the crossing clearance when it is safe.
 - Emergencies (red) need priority.
 
-Keys: `Tab` next aircraft, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
+Keys: `]` / `[` next / previous aircraft, `Tab` moves between controls, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
 
 ## Listen to the readbacks
 
