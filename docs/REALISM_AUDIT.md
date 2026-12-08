@@ -67,7 +67,7 @@ a known gap with a plan, **Simplified** deliberately differs for gameplay.
 | --- | --- | --- |
 | Flight strips with one-click instructions | Yes | Main way to play. Strip type field now shows the wake category (/J, /H, /M). |
 | Typed and spoken phraseology | Yes, and rare in other games | Parser accepts spoken digits and telephony callsigns, ready for local Whisper. |
-| Combined tower and ground role | Simplification | At real busy airports Ground handles taxi; the player does both, as at quieter towers at night. |
+| Tower and Ground positions | Yes | Solo: the player does both, as at quieter towers at night. Multiplayer splits them as at busy airports: Ground taxis, Tower owns the runways including every crossing (7110.65 3-1-3, 3-7-2). |
 | Score, stars and penalties | Yes | Penalties now name the rule that was broken. |
 | Emergencies (medical, fuel, engine, rejected takeoff) | Yes | Priority handling follows PAN PAN / MAYDAY conventions. |
 | 3D tower view | Experimental | Useful for orientation; visibility now follows the live weather. |

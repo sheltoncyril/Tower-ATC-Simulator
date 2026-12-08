@@ -1,0 +1,96 @@
+import { decodeSignal, encodeSignal } from './codes';
+import { type NetMsg, parseMsg } from './protocol';
+
+/**
+ * A two-player WebRTC data channel set up by exchanging two pasted codes (offer, then answer).
+ * Uses public STUN servers to find a direct path through home routers; no game server and no
+ * relay. Very strict networks (symmetric NAT on both ends) may need a TURN relay, which is not
+ * included. The codes contain the players' network addresses: share them only with people you
+ * are playing with.
+ */
+const ICE: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+
+export type LinkState = 'connecting' | 'open' | 'closed';
+
+export class PeerLink {
+  onMessage: (m: NetMsg) => void = () => {};
+  onState: (s: LinkState) => void = () => {};
+  private dc: RTCDataChannel | null = null;
+
+  private constructor(private readonly pc: RTCPeerConnection) {
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') this.onState('closed');
+    };
+  }
+
+  static supported(): boolean {
+    return typeof RTCPeerConnection !== 'undefined' && typeof CompressionStream !== 'undefined';
+  }
+
+  /** Host side: create the link and the invite code to send to the other player. */
+  static async host(): Promise<{ link: PeerLink; invite: string }> {
+    const link = new PeerLink(new RTCPeerConnection({ iceServers: ICE }));
+    link.attach(link.pc.createDataChannel('atc', { ordered: true }));
+    await link.pc.setLocalDescription(await link.pc.createOffer());
+    await gathered(link.pc);
+    return { link, invite: await encodeSignal({ v: 1, kind: 'offer', sdp: link.pc.localDescription!.sdp }) };
+  }
+
+  /** Host side: finish with the reply code the other player sent back. */
+  async accept(reply: string): Promise<void> {
+    const blob = await decodeSignal(reply);
+    if (blob.kind !== 'answer') throw new Error('That is an invite code. Paste the reply code your partner sent you.');
+    await this.pc.setRemoteDescription({ type: 'answer', sdp: blob.sdp });
+  }
+
+  /** Guest side: take an invite code and produce the reply code to send back. */
+  static async join(invite: string): Promise<{ link: PeerLink; reply: string }> {
+    const blob = await decodeSignal(invite);
+    if (blob.kind !== 'offer') throw new Error('That is a reply code. Paste the invite code from the host.');
+    const link = new PeerLink(new RTCPeerConnection({ iceServers: ICE }));
+    link.pc.ondatachannel = (e) => link.attach(e.channel);
+    await link.pc.setRemoteDescription({ type: 'offer', sdp: blob.sdp });
+    await link.pc.setLocalDescription(await link.pc.createAnswer());
+    await gathered(link.pc);
+    return { link, reply: await encodeSignal({ v: 1, kind: 'answer', sdp: link.pc.localDescription!.sdp }) };
+  }
+
+  get open(): boolean {
+    return this.dc?.readyState === 'open';
+  }
+
+  send(m: NetMsg): void {
+    if (this.dc?.readyState === 'open') this.dc.send(JSON.stringify(m));
+  }
+
+  close(): void {
+    this.dc?.close();
+    this.pc.close();
+  }
+
+  private attach(dc: RTCDataChannel): void {
+    this.dc = dc;
+    dc.onopen = () => this.onState('open');
+    dc.onclose = () => this.onState('closed');
+    dc.onmessage = (e) => {
+      const m = parseMsg(e.data);
+      if (m) this.onMessage(m);
+    };
+  }
+}
+
+/** Wait until ICE candidates are gathered (so one code carries everything), or 5 s. */
+function gathered(pc: RTCPeerConnection): Promise<void> {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      pc.removeEventListener('icegatheringstatechange', check);
+      resolve();
+    };
+    const check = () => {
+      if (pc.iceGatheringState === 'complete') done();
+    };
+    pc.addEventListener('icegatheringstatechange', check);
+    setTimeout(done, 5000);
+  });
+}

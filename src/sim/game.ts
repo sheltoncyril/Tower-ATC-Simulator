@@ -16,7 +16,8 @@ import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale
 import type { EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
-import { type Cell, WeatherSim } from './weather';
+import { type Role, roleCan, ROLE_NAMES } from './roles';
+import { type Cell, WeatherSim, type WeatherState } from './weather';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -99,7 +100,34 @@ export interface RadioMsg {
   callsign?: string;
   text: string;
   tone?: 'normal' | 'warn' | 'bad' | 'good' | 'emergency';
+  /** In multiplayer, which controller position transmitted. */
+  by?: Role;
 }
+
+/** Everything a remote player needs to draw and interact with the host's game. */
+export interface GameSnapshot {
+  t: number;
+  score: number;
+  completed: number;
+  stats: Game['stats'];
+  over: GameOver | null;
+  won: boolean;
+  scoreEvents: ScoreEvent[];
+  aircraft: AircraftSnapshot[];
+  wx: { state: WeatherState; reported: WeatherState; atisIndex: number; cells: Cell[] };
+  liftoffs: Liftoff[];
+  logFrom: number;
+  log: RadioMsg[];
+}
+
+export type AircraftSnapshot = Omit<Aircraft, 'type' | 'runway' | 'crossCleared' | 'flags' | 'fuelLeft'> & {
+  type: string;
+  wake: Wake;
+  runway: string;
+  crossCleared: string[];
+  flags: string[];
+  fuelLeft: number | null;
+};
 
 export interface ScoreEvent {
   t: number;
@@ -364,10 +392,25 @@ export class Game {
     return res;
   }
 
-  issue(cmd: Command): CommandResult {
+  issue(cmd: Command, role: Role = 'solo'): CommandResult {
     if (this.over || this.won) return { ok: false, message: 'The shift has ended.' };
     const ac = this.byCallsign(cmd.callsign);
     if (!ac) return { ok: false, message: `No aircraft ${cmd.callsign} on frequency.` };
+    if (!roleCan(role, cmd.kind)) {
+      const other = role === 'tower' ? 'Ground' : 'Tower';
+      return { ok: false, message: `"${COMMAND_LABELS[cmd.kind]}" is ${other}'s job: you are working ${ROLE_NAMES[role]}.` };
+    }
+    this.issuer = role === 'solo' ? undefined : role;
+    try {
+      return this.issueChecked(cmd, ac);
+    } finally {
+      this.issuer = undefined;
+    }
+  }
+
+  private issuer: Role | undefined;
+
+  private issueChecked(cmd: Command, ac: Aircraft): CommandResult {
     if (!this.available(ac).includes(cmd.kind)) {
       this.atc(ac, this.phraseFor(ac, cmd.kind));
       this.pilot(ac, `Unable, ${this.statusText(ac).toLowerCase()}.`, 'warn');
@@ -1264,6 +1307,71 @@ export class Game {
     return n.startsWith('London ') ? n.slice(7) : n;
   }
 
+  // -------------------------------------------------------------------------
+  // Multiplayer snapshots (host-authoritative: the host simulates, guests mirror)
+  // -------------------------------------------------------------------------
+
+  /** The state a guest needs, with radio messages from index `logFrom` on. */
+  snapshot(logFrom = 0): GameSnapshot {
+    return {
+      t: this.t,
+      score: this.score,
+      completed: this.completed,
+      stats: { ...this.stats },
+      over: this.over,
+      won: this.won,
+      scoreEvents: this.scoreEvents.slice(-30),
+      aircraft: this.aircraft.map((a) => ({
+        ...a,
+        type: a.type.icao,
+        wake: a.type.wake,
+        runway: a.runway.name,
+        crossCleared: [...a.crossCleared],
+        flags: [...a.flags],
+        fuelLeft: Number.isFinite(a.fuelLeft) ? a.fuelLeft : null,
+        pos: { ...a.pos },
+        route: [...a.route],
+      })),
+      wx: { state: { ...this.wx.state }, reported: { ...this.wx.reported }, atisIndex: this.wx.atisIndex, cells: this.wx.cells.map((c) => ({ ...c })) },
+      liftoffs: [...this.liftoffs],
+      logFrom,
+      log: this.log.slice(logFrom),
+    };
+  }
+
+  /** Mirror a host's snapshot (guests never step their own simulation). */
+  applySnapshot(s: GameSnapshot): void {
+    this.t = s.t;
+    this.score = s.score;
+    this.completed = s.completed;
+    this.stats = { ...s.stats };
+    this.over = s.over;
+    this.won = s.won;
+    this.scoreEvents = s.scoreEvents;
+    const prev = new Map(this.aircraft.map((a) => [a.id, a]));
+    this.aircraft = s.aircraft.map((a) => {
+      const type = TYPES[a.type] ?? { ...TYPES.A320, icao: a.type };
+      const ac: Aircraft = {
+        ...a,
+        type: type.wake === a.wake ? type : { ...type, wake: a.wake },
+        runway: findRunwayEnd(this.airport, a.runway).end,
+        crossCleared: new Set(a.crossCleared),
+        flags: new Set(a.flags),
+        fuelLeft: a.fuelLeft ?? Infinity,
+      };
+      // Keep object identity where possible so UI selections survive.
+      const old = prev.get(a.id);
+      return old ? Object.assign(old, ac) : ac;
+    });
+    this.wx.state = s.wx.state;
+    this.wx.reported = s.wx.reported;
+    this.wx.atisIndex = s.wx.atisIndex;
+    this.wx.cells = s.wx.cells;
+    this.liftoffs = s.liftoffs;
+    this.log.length = Math.min(this.log.length, s.logFrom);
+    this.log.push(...s.log);
+  }
+
   get qnh(): number {
     return Math.round(this.wx.reported.qnh);
   }
@@ -1523,7 +1631,7 @@ export class Game {
   // -------------------------------------------------------------------------
 
   private atc(ac: Aircraft, text: string): void {
-    this.log.push({ t: this.t, who: 'atc', callsign: ac.callsign, text });
+    this.log.push({ t: this.t, who: 'atc', callsign: ac.callsign, text, ...(this.issuer ? { by: this.issuer } : {}) });
   }
 
   private pilot(ac: Aircraft, text: string, tone: RadioMsg['tone'] = 'normal'): void {

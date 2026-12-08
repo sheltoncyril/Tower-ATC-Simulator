@@ -12,7 +12,8 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173',
     viewport: { width: 1400, height: 860 },
-    launchOptions: { executablePath },
+    // Real host ICE candidates (not mDNS names) so two pages on one machine can connect.
+    launchOptions: { executablePath, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] },
     trace: 'retain-on-failure',
   },
   webServer: {

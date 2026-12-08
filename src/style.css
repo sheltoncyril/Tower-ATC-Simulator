@@ -181,3 +181,20 @@ details { text-align: left; font-size: 13px; }
   .tb-title { display: none; }
   .game { grid-template-rows: auto 1fr 150px; }
 }
+
+/* Multiplayer */
+.mp { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.mp .exp { font-size: 11px; font-weight: 600; color: #b388ff; border: 1px solid #b388ff66; border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+.mp-btns { display: flex; gap: 8px; }
+.mp-dialog { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.6); z-index: 20; }
+.mp-card { width: min(520px, 92vw); display: flex; flex-direction: column; gap: 8px; }
+.mp-card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.mp-card select, .mp-card textarea { background: #0d1820; color: #e6eef4; border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: 12px ui-monospace, monospace; }
+.mp-card textarea { resize: vertical; word-break: break-all; }
+.mp-step { display: flex; flex-direction: column; gap: 6px; }
+.mp-step.hidden { display: none; }
+.role-badge { background: #b388ff; color: #10061e; font-weight: 800; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+.s-pos { font-size: 10px; font-weight: 800; padding: 0 4px; border-radius: 3px; }
+.s-pos.tower { background: #4fd1ff33; color: #4fd1ff; }
+.s-pos.ground { background: #ffb74d33; color: #ffb74d; }
+.game.guest .speed { display: none; }
