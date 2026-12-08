@@ -134,7 +134,7 @@ export class App {
           <ul>
             <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
             <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>.</li>
-            <li><b>Arrivals</b> (blue) need a landing clearance before 1 NM, then a taxi instruction to their gate.</li>
+            <li><b>Arrivals</b> (blue) need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear an arrival to land only once the runway is free.</li>
             <li><b>Departures</b> (orange) need taxi, then line up and wait / cleared for takeoff.</li>
             <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
             <li><b>Emergencies</b> (red, MAYDAY / PAN) need priority: keep the runway clear for them.</li>
@@ -142,9 +142,10 @@ export class App {
           <h3>Penalties</h3>
           <ul class="pen">
             <li>Go-around for no clearance <b>-150</b></li>
-            <li>Cleared to land on a busy runway <b>-200</b></li>
+            <li>Runway not clear when the arrival reaches the threshold <b>-200</b></li>
             <li>Loss of separation <b>-250</b></li>
-            <li>Departing within 2 min behind a heavy <b>-100</b></li>
+            <li>Wake turbulence: rolling less than 2 min behind a heavy, 3 min behind an A380 (the strip shows a WAKE timer) <b>-100</b></li>
+            <li>Line up and wait over 90 s with an arrival close in <b>-60</b></li>
             <li>Long delays reduce each flight's <b>+100</b></li>
           </ul>
           <h3>Game over</h3>
@@ -607,7 +608,7 @@ export class App {
               <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>UAL9 continue taxi</code></li>
             </ul>
             <h3>Safety</h3>
-            <p>Only one aircraft may use a runway (or a runway intersection) during a takeoff or landing. Wait until a departure is airborne or an arrival has turned off before using the runway again. Keep 2 minutes behind a departing heavy.</p>
+            <p>Only one aircraft may use a runway (or a runway intersection) during a takeoff or landing. Wait until a departure is airborne or an arrival has turned off before using the runway again. Keep 2 minutes behind a departing heavy and 3 minutes behind an A380 ("super"); the strip shows a WAKE timer. Don't leave a departure in line up and wait for more than 90 seconds while an arrival is on short final.</p>
           </div>
         </div>
         <button class="btn primary" data-act="close">Back to the tower</button>
@@ -669,22 +670,24 @@ export class App {
       const cmds = g.available(ac);
       const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || (ac.phase === 'lined' && !ac.takeoffCleared));
       const wait = ac.phase === 'holding' || ac.waitingCross || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
-      return { ac, cmds, needs, wait, status: g.statusText(ac) };
+      // Wake turbulence stopwatch for departures waiting behind a heavy or super.
+      const wakeLeft = ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'takeoff' ? Math.ceil(g.wakeWait(ac).seconds) : 0;
+      return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };
     });
-    const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}`).join(';');
+    const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}`).join(';');
     if (sig === this.stripSig) return;
     this.stripSig = sig;
     const group = (title: string, items: typeof rows) =>
       items.length
         ? `<h4>${title} <span>${items.length}</span></h4>` +
           items
-            .map(({ ac, cmds, needs, wait, status }) => {
+            .map(({ ac, cmds, needs, wait, wakeLeft, status }) => {
               const cls = ['strip', ac.kind, ac.emergency ? 'emerg' : '', needs ? 'needs' : '', this.selected === ac.callsign ? 'sel' : ''].join(' ');
               const info = g.isAirborne(ac)
                 ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
                 : shortStatus(g, ac);
               return `<div class="${cls}" data-strip="${ac.callsign}">
-                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}${ac.type.wake === 'H' ? '/H' : '/M'}</span><span class="s-rwy">${ac.runway.name}</span>${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}</div>
+                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span><span class="s-rwy">${ac.runway.name}</span>${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
                 ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`).join('')}</div>` : ''}
               </div>`;

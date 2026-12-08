@@ -1,4 +1,5 @@
-export type Wake = 'M' | 'H';
+/** ICAO wake turbulence category: M medium, H heavy, J super (A380). */
+export type Wake = 'M' | 'H' | 'J';
 
 export interface AircraftType {
   icao: string;
@@ -39,7 +40,7 @@ export const TYPES: Record<string, AircraftType> = {
   B77W: T('B77W', 'H', 149, 165, 1.6, 1.8, 2000, 65),
   B789: T('B789', 'H', 145, 160, 1.7, 1.8, 2100, 60),
   A359: T('A359', 'H', 141, 155, 1.7, 1.8, 2100, 65),
-  A388: T('A388', 'H', 140, 160, 1.5, 1.7, 1800, 80),
+  A388: T('A388', 'J', 140, 160, 1.5, 1.7, 1800, 80),
   B744: T('B744', 'H', 150, 165, 1.5, 1.7, 1800, 64),
 };
 

@@ -28,7 +28,7 @@ export function botTick(g: Game): void {
       if (!runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
     }
     if (ac.phase === 'holding' && ac.waitReason === 'holdingPoint') {
-      const wakeOk = !(g as any).lastHeavyRunway || g.t - (g as any).lastHeavyDeparture > 125 || ac.type.wake === 'H';
+      const wakeOk = g.wakeWait(ac).seconds === 0;
       const airborneAhead = g.aircraft.some((o) => o.phase === 'climb' && o.runwayId === ac.runwayId && o.alt < 250);
       if (!runwayBusy(ac.runwayId, ac) && !arrivalSoon(ac.runwayId, 5500) && wakeOk && !airborneAhead) {
         g.issue({ callsign: cs, kind: 'clearTakeoff' });

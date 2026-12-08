@@ -33,7 +33,8 @@ describe('arrivals', () => {
     const arr = g.spawnArrival({ dist: 3000, force: true })!;
     g.issue({ callsign: arr.callsign, kind: 'clearLand' });
     expect(runUntil(g, () => arr.phase === 'goaround', 120)).toBe(true);
-    expect(g.score).toBe(PENALTY.occupiedGoAround);
+    // Clearing to land with traffic in line up and wait is itself against FAA 3-10-6.
+    expect(g.score).toBe(PENALTY.occupiedGoAround + PENALTY.clearedWithLuaw);
     expect(g.over).toBeNull();
   });
 
