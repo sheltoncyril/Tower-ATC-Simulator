@@ -53,6 +53,19 @@ Pilots won't take off into a storm cell and will go around for one on final. Bel
 or a 200 ft ceiling, **low visibility procedures** start: arrivals are spaced 6 NM apart, taxiing
 slows down, and a departure must not roll once an arrival is inside 2 NM (the ILS sensitive area).
 
+## Multiplayer (experimental)
+
+Two people can work one airport together, split the way a real tower is: **Tower** owns the
+runways (landing and takeoff clearances, line up, go-arounds and every runway crossing) and
+**Ground** owns the taxiways. Strips show who is working each aircraft (TWR/GND).
+
+It is peer to peer over WebRTC, with no game server. The host picks a shift and a position and
+gets an invite code; the other player pastes it under **Join a shift** and sends back a reply
+code. Public STUN servers (Google, Cloudflare) help the two browsers find each other through home
+routers. The host's browser runs the simulation and streams it to the guest. Very strict networks
+(both players behind symmetric NAT) would need a TURN relay, which is not included yet. The codes
+contain your network address, so only share them with the person you are playing with.
+
 ## Development
 
 ```bash

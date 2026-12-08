@@ -9,18 +9,26 @@ src/
     geom.ts             vectors, headings, unit constants
     rng.ts              seeded PRNG
     airport.ts          airport graph model, builder, taxi routing, runway geometry
-    airports/index.ts   KSAN, KLGA, KLAX layouts (data built with AirportBuilder)
+    airports/index.ts   airport layouts (data built with AirportBuilder)
     fleet.ts            aircraft performance types and airlines
     levels.ts           level (shift) definitions: runways, traffic, weather, emergencies
     game.ts             the simulation: spawning, aircraft state machine, commands, safety, scoring
     phraseology.ts      text -> Command parser (typed input and speech transcripts)
     tutorial.ts         scripted tutorial steps
+    wake.ts             wake turbulence tables (FAA CWT and ICAO) for departures and approach spacing
+    weather.ts          live weather: wind drift, scripted changes, storm cells, METAR, ATIS, LVP
+    roles.ts            controller positions (Tower / Ground) and who works each aircraft
+  net/                  browser-only multiplayer
+    codes.ts            invite/reply codes (compressed WebRTC session descriptions)
+    peer.ts             PeerLink: WebRTC data channel set up by pasting two codes, STUN only
+    protocol.ts         host <-> guest messages
   ui/
     app.ts              screens, strips, popup menus, radio log, input handling, frame loop
     renderer.ts         Canvas2DRenderer implementing GameRenderer
     audio.ts            sound effects and optional pilot text-to-speech
     voice.ts            SpeechInput interface + browser speech recognition
-tests/                  vitest: geometry, routing, flows, safety, emergencies, parser, full-level bot runs
+tests/                  vitest: geometry, routing, flows, safety, procedures, weather, multiplayer, fuzzing, full-level bot runs
+e2e/                    Playwright: every shift loads, typed clearance, help, two-player session
 ```
 
 ## Simulation
@@ -42,6 +50,25 @@ Safety checks (`checkSafety`): any aircraft on the ground inside a runway strip 
 aircraft is taking off or landing on that runway is a runway incursion (game over); ground
 collisions on runways, near mid-air collisions and fuel exhaustion also end the game. Airborne
 separation loss, wake turbulence, go-arounds and delays cost points (`PENALTY`, `REWARD`).
+
+## Weather
+
+`WeatherSim` (owned by `Game` as `game.wx`) keeps a *current* state (drifting wind, cells nearby)
+and a *reported* state (what the ATIS says). The reported state and the ATIS letter only change on
+a significant change (ICAO Annex 3 SPECI criteria), which is also what drives the METAR in the UI.
+Levels describe their weather with `weather` (start), `weatherChanges` (scripted blends) and
+`cells` (storm cell generator). Game rules read the weather through `game.wx` (wet runway,
+windshear chance, LVP spacing and the ILS sensitive area rule, cells on the departure path / final).
+
+## Multiplayer
+
+Host-authoritative. The host's browser runs `Game` and sends `game.snapshot(logFrom)` about seven
+times a second; the guest builds the same level locally (for the airport and renderer) and calls
+`applySnapshot` instead of stepping. Guests send `Command`s; the host applies them with
+`game.issue(cmd, role)`, which refuses commands outside the sender's position (`roles.ts`).
+Signalling is two pasted codes (offer and answer with all ICE candidates), so no server is needed.
+A Cloudflare Worker (or any WebSocket relay) could replace the pasting later without touching the
+game code, because `PeerLink` is the only piece that knows about the transport.
 
 ## Extending
 

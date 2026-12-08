@@ -1,0 +1,24 @@
+import type { Command, CommandResult, GameSnapshot } from '../sim/game';
+import type { Role } from '../sim/roles';
+
+/** Host to guest. */
+export type HostMsg =
+  | { t: 'welcome'; levelId: string; role: Role; hostRole: Role }
+  | { t: 'snap'; s: GameSnapshot }
+  | { t: 'result'; r: CommandResult; callsign?: string }
+  | { t: 'speed'; idx: number };
+
+/** Guest to host. */
+export type GuestMsg = { t: 'cmd'; cmd: Command } | { t: 'text'; text: string; selected?: string } | { t: 'hello' };
+
+export type NetMsg = HostMsg | GuestMsg;
+
+export function parseMsg(data: unknown): NetMsg | null {
+  if (typeof data !== 'string') return null;
+  try {
+    const m = JSON.parse(data) as NetMsg;
+    return m && typeof m === 'object' && typeof m.t === 'string' ? m : null;
+  } catch {
+    return null;
+  }
+}

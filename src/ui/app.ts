@@ -2,7 +2,10 @@ import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
 import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type CommandKind, Game, type RadioMsg } from '../sim/game';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
-import { LEVELS, type LevelDef } from '../sim/levels';
+import { LEVELS, type LevelDef, levelById } from '../sim/levels';
+import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
+import { PeerLink } from '../net/peer';
+import type { NetMsg } from '../net/protocol';
 import { parseCommand } from '../sim/phraseology';
 import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
@@ -43,6 +46,15 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
   return e;
 };
 
+async function copyText(text: string, status: HTMLElement): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    status.textContent = 'Copied.';
+  } catch {
+    status.textContent = 'Select the code and copy it manually.';
+  }
+}
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export class App {
@@ -60,6 +72,10 @@ export class App {
   private raf = 0;
   private endShown = false;
   private tutorialShownIdx = -1;
+  /** Which controller position this player works (solo does both). */
+  private role: Role = 'solo';
+  /** Multiplayer session: the host simulates and streams snapshots; the guest mirrors them. */
+  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role } | null = null;
   private dom!: {
     canvas: HTMLCanvasElement;
     map: HTMLElement;
@@ -103,6 +119,9 @@ export class App {
   }
 
   showMenu(): void {
+    this.net?.link.close();
+    this.net = null;
+    this.role = 'solo';
     cancelAnimationFrame(this.raf);
     this.stopAudio();
     window.onresize = null;
@@ -154,6 +173,11 @@ export class App {
             <label><input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}> Sound effects</label>
             <label><input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}> Pilot voices (text-to-speech)</label>
           </div>
+          <div class="mp">
+            <h3>Multiplayer <span class="exp">experimental</span></h3>
+            <p>Two controllers, one airport, as in a real tower: one works <b>Tower</b> (runways, landings, takeoffs, crossings), the other <b>Ground</b> (taxiing). Peer to peer: no account and no server, you swap two codes in any chat app.</p>
+            <div class="mp-btns"><button class="btn" data-mp="host">Host a shift</button><button class="btn" data-mp="join">Join a shift</button></div>
+          </div>
         </aside>
       </div>
       <footer class="menu-foot">Airport layouts are simplified for gameplay and are not for real-world navigation.</footer>`;
@@ -186,6 +210,149 @@ export class App {
       this.sound.voices = (e.target as HTMLInputElement).checked;
       this.saveSettings();
     };
+    (menu.querySelector('[data-mp=host]') as HTMLElement).onclick = () => this.showHostDialog();
+    (menu.querySelector('[data-mp=join]') as HTMLElement).onclick = () => this.showJoinDialog();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multiplayer setup
+  // ---------------------------------------------------------------------------
+
+  private mpDialog(html: string): HTMLElement {
+    this.root.querySelector('.mp-dialog')?.remove();
+    const d = el('div', 'overlay mp-dialog', `<div class="card mp-card">${html}<button class="btn ghost" data-mpx="close">Cancel</button></div>`);
+    this.root.appendChild(d);
+    (d.querySelector('[data-mpx=close]') as HTMLElement).onclick = () => {
+      d.remove();
+      if (!this.game) {
+        this.net?.link.close();
+        this.net = null;
+      }
+    };
+    return d;
+  }
+
+  private showHostDialog(): void {
+    if (!PeerLink.supported()) return void this.mpDialog('<h2>Multiplayer</h2><p>This browser does not support WebRTC data channels.</p>');
+    const levels = LEVELS.filter((l) => !l.tutorial);
+    const d = this.mpDialog(`
+      <h2>Host a shift</h2>
+      <label>Shift <select class="mp-level">${levels.map((l) => `<option value="${l.id}">${esc(l.airport)} · ${esc(l.title)}</option>`).join('')}</select></label>
+      <label>You work <select class="mp-role"><option value="tower">Tower (runways)</option><option value="ground">Ground (taxiways)</option></select></label>
+      <button class="btn primary" data-mpx="invite">Create invite code</button>
+      <div class="mp-step hidden" data-step="2">
+        <p><b>1.</b> Send this invite code to your partner:</p>
+        <textarea class="mp-code" readonly rows="3"></textarea>
+        <button class="btn" data-mpx="copy">Copy invite</button>
+        <p><b>2.</b> Paste the reply code they send back:</p>
+        <textarea class="mp-reply" rows="3" placeholder="ATC1.…"></textarea>
+        <button class="btn primary" data-mpx="connect">Connect</button>
+      </div>
+      <p class="mp-status muted">The codes include your network address, so share them only with the person you are playing with.</p>`);
+    const status = d.querySelector('.mp-status') as HTMLElement;
+    (d.querySelector('[data-mpx=invite]') as HTMLButtonElement).onclick = async (e) => {
+      (e.target as HTMLButtonElement).disabled = true;
+      status.textContent = 'Creating invite…';
+      try {
+        const { link, invite } = await PeerLink.host();
+        const level = levelById((d.querySelector('.mp-level') as HTMLSelectElement).value);
+        const hostRole = (d.querySelector('.mp-role') as HTMLSelectElement).value as Role;
+        const guestRole: Role = hostRole === 'tower' ? 'ground' : 'tower';
+        this.net = { mode: 'host', link, sentLog: 0, lastSnap: 0, guestRole };
+        (d.querySelector('.mp-code') as HTMLTextAreaElement).value = invite;
+        d.querySelector('[data-step="2"]')!.classList.remove('hidden');
+        status.textContent = 'Waiting for the reply code…';
+        link.onState = (st) => {
+          if (st === 'open') {
+            d.remove();
+            this.role = hostRole;
+            this.start(level);
+          } else if (st === 'closed') this.onNetClosed();
+        };
+      } catch (err) {
+        status.textContent = `Could not create an invite: ${(err as Error).message}`;
+      }
+    };
+    (d.querySelector('[data-mpx=copy]') as HTMLElement).onclick = () => void copyText((d.querySelector('.mp-code') as HTMLTextAreaElement).value, status);
+    (d.querySelector('[data-mpx=connect]') as HTMLElement).onclick = async () => {
+      try {
+        status.textContent = 'Connecting…';
+        await this.net!.link.accept((d.querySelector('.mp-reply') as HTMLTextAreaElement).value);
+      } catch (err) {
+        status.textContent = (err as Error).message;
+      }
+    };
+  }
+
+  private showJoinDialog(): void {
+    if (!PeerLink.supported()) return void this.mpDialog('<h2>Multiplayer</h2><p>This browser does not support WebRTC data channels.</p>');
+    const d = this.mpDialog(`
+      <h2>Join a shift</h2>
+      <p><b>1.</b> Paste the invite code from the host:</p>
+      <textarea class="mp-invite" rows="3" placeholder="ATC1.…"></textarea>
+      <button class="btn primary" data-mpx="reply">Create reply code</button>
+      <div class="mp-step hidden" data-step="2">
+        <p><b>2.</b> Send this reply code back to the host, then wait here:</p>
+        <textarea class="mp-code" readonly rows="3"></textarea>
+        <button class="btn" data-mpx="copy">Copy reply</button>
+      </div>
+      <p class="mp-status muted">The codes include your network address, so share them only with the person you are playing with.</p>`);
+    const status = d.querySelector('.mp-status') as HTMLElement;
+    (d.querySelector('[data-mpx=reply]') as HTMLButtonElement).onclick = async (e) => {
+      try {
+        (e.target as HTMLButtonElement).disabled = true;
+        status.textContent = 'Creating reply…';
+        const { link, reply } = await PeerLink.join((d.querySelector('.mp-invite') as HTMLTextAreaElement).value);
+        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo' };
+        (d.querySelector('.mp-code') as HTMLTextAreaElement).value = reply;
+        d.querySelector('[data-step="2"]')!.classList.remove('hidden');
+        status.textContent = 'Waiting for the host to connect…';
+        link.onMessage = (m) => this.onNetMessage(m);
+        link.onState = (st) => {
+          if (st === 'open') status.textContent = 'Connected. Waiting for the host to start…';
+          else if (st === 'closed') this.onNetClosed();
+        };
+      } catch (err) {
+        (e.target as HTMLButtonElement).disabled = false;
+        status.textContent = (err as Error).message;
+      }
+    };
+    (d.querySelector('[data-mpx=copy]') as HTMLElement).onclick = () => void copyText((d.querySelector('.mp-code') as HTMLTextAreaElement).value, status);
+  }
+
+  private onNetMessage(m: NetMsg): void {
+    const net = this.net;
+    if (!net) return;
+    if (net.mode === 'guest') {
+      if (m.t === 'welcome') {
+        this.root.querySelector('.mp-dialog')?.remove();
+        this.role = m.role;
+        this.start(levelById(m.levelId));
+      } else if (m.t === 'snap' && this.game) {
+        this.game.applySnapshot(m.s);
+      } else if (m.t === 'result' && this.game) {
+        this.feedback(m.r.ok ? `✓ ${m.r.message}` : m.r.message, m.r.ok ? 'ok' : 'bad');
+      }
+      return;
+    }
+    // Host: commands from the guest, applied with the guest's role.
+    if (m.t === 'cmd' && this.game) {
+      const r = this.game.issue(m.cmd, net.guestRole);
+      net.link.send({ t: 'result', r, callsign: m.cmd.callsign });
+    }
+  }
+
+  private onNetClosed(): void {
+    if (!this.net) return;
+    this.net = null;
+    if (this.game) {
+      this.feedback('Connection to the other controller lost. You are now working both positions.', 'bad');
+      this.role = 'solo';
+      this.stripSig = '';
+    } else {
+      const st = this.root.querySelector('.mp-dialog .mp-status');
+      if (st) st.textContent = 'Connection failed. Both players may be behind strict firewalls; try another network.';
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -198,6 +365,14 @@ export class App {
     this.tower3d = null;
     this.game = new Game(level, level.seed + Math.floor(Math.random() * 100000));
     if (level.tutorial) this.game.startTutorial(tutorialSteps());
+    if (this.net) {
+      const net = this.net;
+      net.sentLog = 0;
+      net.link.onMessage = (m) => this.onNetMessage(m);
+      if (net.mode === 'host') net.link.send({ t: 'welcome', levelId: level.id, role: net.guestRole, hostRole: this.role });
+    } else {
+      this.role = 'solo';
+    }
     this.selected = null;
     this.speedIdx = 1;
     this.logCount = 0;
@@ -213,7 +388,7 @@ export class App {
   private buildGameDom(): void {
     const g = this.game!;
     this.root.innerHTML = '';
-    const wrap = el('div', 'game');
+    const wrap = el('div', `game${this.net?.mode === 'guest' ? ' guest' : ''}`);
     wrap.innerHTML = `
       <header class="topbar">
         <button class="btn ghost" data-act="menu" title="Back to menu">☰ Menu</button>
@@ -239,7 +414,7 @@ export class App {
       <footer class="radio">
         <div class="log" aria-live="polite"></div>
         <form class="tx">
-          <span class="freq">TWR ${freqFor(g.airport.icao)}</span>
+          <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
           <input type="text" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" />
           <button class="btn mic" type="button" title="Speak an instruction (browser speech recognition)">🎙</button>
           <button class="btn primary" type="submit">Transmit</button>
@@ -473,7 +648,7 @@ export class App {
     if (ac) {
       const key = e.key.toUpperCase();
       const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
-      if (kind && this.game.available(ac).includes(kind)) {
+      if (kind && this.game.available(ac).includes(kind) && roleCan(this.role, kind)) {
         e.preventDefault();
         this.command(ac.callsign, kind);
       }
@@ -510,7 +685,7 @@ export class App {
     if (!cs) return;
     const ac = g.byCallsign(cs);
     if (!ac) return this.hidePopup();
-    const cmds = g.available(ac);
+    const cmds = g.available(ac).filter((k) => roleCan(this.role, k));
     const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}`;
     if (this.dom.popup.dataset.sig !== sig) {
       this.dom.popup.dataset.sig = sig;
@@ -552,7 +727,13 @@ export class App {
   }
 
   private command(cs: string, kind: CommandKind): void {
-    const r = this.game!.issue({ callsign: cs, kind });
+    if (this.net?.mode === 'guest') {
+      this.net.link.send({ t: 'cmd', cmd: { callsign: cs, kind } });
+      this.sound.click();
+      this.dom.popup.dataset.sig = '';
+      return;
+    }
+    const r = this.game!.issue({ callsign: cs, kind }, this.role);
     this.sound.click();
     this.feedback(r.ok ? `✓ ${r.message}` : r.message, r.ok ? 'ok' : 'bad');
     this.dom.popup.dataset.sig = '';
@@ -566,7 +747,17 @@ export class App {
       this.sound.bad();
       return;
     }
-    const r = this.game.issue(p.command);
+    if (this.net?.mode === 'guest') {
+      if (!roleCan(this.role, p.command.kind)) {
+        this.feedback(`"${COMMAND_LABELS[p.command.kind]}" is not your job: you are working ${ROLE_NAMES[this.role]}.`, 'bad');
+        return;
+      }
+      this.net.link.send({ t: 'cmd', cmd: p.command });
+      this.dom.input.value = '';
+      this.selected = p.command.callsign;
+      return;
+    }
+    const r = this.game.issue(p.command, this.role);
     this.feedback(r.ok ? `✓ ${r.message}` : r.message, r.ok ? 'ok' : 'bad');
     if (r.ok) {
       this.dom.input.value = '';
@@ -624,7 +815,13 @@ export class App {
     if (!g || !this.renderer) return;
     const dtReal = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
-    if (!g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
+    const guest = this.net?.mode === 'guest';
+    if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
+    if (this.net?.mode === 'host' && now - this.net.lastSnap > 150) {
+      this.net.lastSnap = now;
+      this.net.link.send({ t: 'snap', s: g.snapshot(this.net.sentLog) });
+      this.net.sentLog = g.log.length;
+    }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
     this.updateTop();
@@ -672,7 +869,7 @@ export class App {
     const html = `<span class="clock">${hh}:${mm}:${ss}</span>
       <span>Score <b class="${g.score < 0 ? 'neg' : ''}">${Math.round(g.score)}</b></span>
       <span>Flights <b>${g.completed}</b>/${g.level.tutorial ? '3' : g.level.goal}</span>
-      <span title="Go-arounds">GA <b>${g.stats.goArounds}</b></span>`;
+      <span title="Go-arounds">GA <b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? '' : ' (offline)'}</span>` : ''}`;
     if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
     this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed! === this.speedIdx));
   }
@@ -693,7 +890,7 @@ export class App {
     const g = this.game!;
     const list = this.sortedAircraft();
     const rows = list.map((ac) => {
-      const cmds = g.available(ac);
+      const cmds = g.available(ac).filter((k) => roleCan(this.role, k));
       const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || (ac.phase === 'lined' && !ac.takeoffCleared));
       const wait = ac.phase === 'holding' || ac.waitingCross || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
       // Wake turbulence stopwatch for departures waiting behind a heavy or super.
@@ -713,7 +910,7 @@ export class App {
                 ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
                 : shortStatus(g, ac);
               return `<div class="${cls}" data-strip="${ac.callsign}">
-                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span><span class="s-rwy">${ac.runway.name}</span>${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
+                <div class="s-row"><span class="s-cs">${ac.callsign}</span><span class="s-type">${ac.type.icao}/${ac.type.wake}</span><span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
                 ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`).join('')}</div>` : ''}
               </div>`;
@@ -748,7 +945,7 @@ export class App {
     const line = el('div', `msg ${m.who} ${m.tone ?? ''}`);
     const clock = (this.game?.level.startHour ?? 14) * 3600 + m.t;
     const ts = `${String(Math.floor(clock / 3600) % 24).padStart(2, '0')}:${String(Math.floor(clock / 60) % 60).padStart(2, '0')}`;
-    const who = m.who === 'atc' ? 'TWR' : m.who === 'pilot' ? m.callsign ?? '' : '•';
+    const who = m.who === 'atc' ? (m.by === 'ground' ? 'GND' : 'TWR') : m.who === 'pilot' ? m.callsign ?? '' : '•';
     line.innerHTML = `<span class="ts">${ts}</span><span class="who">${esc(who)}</span><span class="txt">${esc(m.text)}</span>`;
     if (m.callsign) {
       line.dataset.strip = m.callsign;
@@ -783,6 +980,16 @@ export class App {
     const avgDelay = g.completed ? Math.round(g.stats.totalDelay / g.completed) : 0;
     const isLast = LEVELS.indexOf(g.level) === LEVELS.length - 1;
     this.dom.overlay.classList.remove('hidden');
+    if (this.net?.mode === 'guest') {
+      this.dom.overlay.innerHTML = `<div class="card end ${g.over ? 'bad' : 'good'}">
+          <h2>${g.over ? `Serious incident: ${esc(g.over.reason)}` : 'Shift complete!'}</h2>
+          ${g.over ? `<p>${esc(g.over.detail)}</p>` : `<p>Team score <b>${Math.round(g.score)}</b> of ${g.maxScore} possible.</p>`}
+          ${this.statsHtml(avgDelay)}
+          <p class="muted">The host can start another shift; you will join it automatically.</p>
+          <div class="end-actions"><button class="btn" data-act="menu">Leave</button><button class="btn ghost" data-act="close">Look at the map</button></div>
+        </div>`;
+      return;
+    }
     this.dom.overlay.innerHTML = g.over
       ? `<div class="card end bad">
           <div class="end-icon">⚠</div>
