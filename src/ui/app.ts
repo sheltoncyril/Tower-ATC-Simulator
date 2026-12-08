@@ -46,8 +46,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 export class App {
   private root: HTMLElement;
-  private game: Game | null = null;
-  private renderer: Canvas2DRenderer | null = null;
+  game: Game | null = null;
+  renderer: Canvas2DRenderer | null = null;
   private selected: string | null = null;
   private hover: string | null = null;
   private speedIdx = 1;

@@ -1,3 +1,56 @@
 # Tower ATC Simulator
 
-A browser-based airport tower controller game.
+A browser game where you are the tower controller at real airports. Clear aircraft to land and take
+off, taxi them safely across runways, keep things moving, and handle emergencies. Bad calls cost
+points; a serious incident (runway incursion, collision, near mid-air, fuel exhaustion) ends your
+shift.
+
+**Play:** https://sheltoncyril.github.io/Tower-ATC-Simulator/ (once GitHub Pages is enabled, see below)
+
+## Airports and shifts
+
+| Shift | Airport | Difficulty | What it teaches |
+| --- | --- | --- | --- |
+| Tutorial | KSAN San Diego | Guided | Landing clearance, taxi, line up and wait, takeoff, typed radio calls |
+| Sunny afternoon | KSAN | Easy | Sharing one runway between arrivals and departures |
+| Marine layer | KSAN | Easy | Wet runway, medical and low-fuel emergencies |
+| Land 22, depart 13 | KLGA LaGuardia | Medium | Crossing runways, runway crossings, the intersection |
+| Thunderstorms | KLGA | Hard | Windshear go-arounds, engine failure, rejected takeoff |
+| South complex | KLAX Los Angeles | Hard | Close parallels, every arrival crosses the departure runway, wake turbulence |
+| Evening rush | KLAX | Expert | Peak traffic plus three emergencies |
+
+Layouts are simplified versions of the real airports (runway headings and the overall shape are
+right, taxiway names are approximations). Not for real-world navigation.
+
+## How to play
+
+- Click an aircraft or its flight strip to see the instructions it can take, or press the shortcut key.
+- Or type real phraseology in the radio box, e.g. `SWA123 runway 27 cleared to land`,
+  `Southwest one two three, cross runway two two`, `DAL45 line up and wait`.
+- Arrivals (blue) need a landing clearance before 1 NM, then a taxi instruction once they vacate.
+- Departures (orange) taxi to the holding point, then line up and wait / cleared for takeoff.
+- Taxi routes stop at hold lines before every runway: give the crossing clearance when it is safe.
+- Emergencies (red) need priority.
+
+Keys: `Tab` next aircraft, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
+
+## Development
+
+```bash
+npm install
+npm run dev          # local dev server
+npm test             # unit + scenario tests (vitest)
+npm run build        # type-check and build to dist/
+npm run build:single # also produce dist-single/index.html, the whole game in one file
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the code is organised and how to add
+airports, levels, commands, renderers and voice input.
+
+### Deploying to GitHub Pages
+
+The workflow in `.github/workflows/deploy.yml` tests, builds and deploys every push to `master`.
+GitHub Pages has to be switched on once by the repository owner: **Settings → Pages → Build and
+deployment → Source: GitHub Actions**. If the deploy job still says the branch is not allowed,
+set **Settings → General → Default branch** to `master` (or allow `master` under
+Settings → Environments → github-pages).

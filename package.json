@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:single": "npm run build && node scripts/inline.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
