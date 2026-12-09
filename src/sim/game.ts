@@ -1205,8 +1205,7 @@ export class Game {
    */
   wakeWait(ac: Aircraft): { seconds: number; behind: Liftoff | null; required: number; nm: number } {
     let best: { seconds: number; behind: Liftoff | null; required: number; nm: number } = { seconds: 0, behind: null, required: 0, nm: 0 };
-    const airborne = wakeMeasuredAirborne(this.region);
-    const roll = airborne ? ac.type.vR / ac.type.accel : 0;
+    const roll = wakeMeasuredAirborne(this.region) ? this.timeToLiftoff(ac) : 0;
     for (const l of this.liftoffs) {
       if (l.runwayId !== ac.runwayId) continue;
       const need = departureWakeSeconds(this.region, l.wake, ac.type.wake, !!ac.entry);
@@ -1226,14 +1225,36 @@ export class Game {
    * becomes airborne: the leader keeps flying away while the follower runs to rotation.
    */
   private wakeDistanceWait(ac: Aircraft, l: Liftoff, nm: number): number {
-    const leader = this.aircraft.find((o) => o.callsign === l.callsign);
+    const leader = this.departedLeader(l);
     if (!leader) return 0;
     const start = this.airport.nodes.get(this.lineUpNode(ac))!.pos;
-    const roll = ac.type.vR / ac.type.accel;
-    const rollDist = (ac.type.vR * ac.type.vR) / (2 * ac.type.accel);
+    const v0 = this.rollStartSpeed(ac);
+    const roll = this.timeToLiftoff(ac);
+    const rollDist = (ac.type.vR * ac.type.vR - v0 * v0) / (2 * ac.type.accel);
     const v = Math.max(leader.speed, 1);
     const sepAtLiftoff = dist(leader.pos, start) + v * roll - rollDist;
     return Math.max(0, (nm * NM - sepAtLiftoff) / v);
+  }
+
+  /**
+   * The aircraft that made liftoff `l`, while it is still that departure: a departure that returns
+   * after an engine failure becomes an arrival with the same callsign and no longer counts.
+   */
+  private departedLeader(l: Liftoff): Aircraft | undefined {
+    return this.aircraft.find((o) => o.callsign === l.callsign && o.kind === 'departure');
+  }
+
+  /**
+   * Speed a departure starts its takeoff roll at: a lined-up aircraft from where it stands; one still
+   * lining up (or cleared from the holding point) keeps up to the line-up speed into the roll.
+   */
+  private rollStartSpeed(ac: Aircraft): number {
+    return ac.phase === 'lined' ? ac.speed : Math.max(ac.speed, LINEUP_SPEED);
+  }
+
+  /** Seconds from the start of the takeoff roll to liftoff (rotation speed). */
+  private timeToLiftoff(ac: Aircraft): number {
+    return Math.max(0, ac.type.vR - this.rollStartSpeed(ac)) / ac.type.accel;
   }
 
   /** UK (CAP 493 ¶9F.1): wake minima are checked when the follower becomes airborne. */
@@ -1247,7 +1268,7 @@ export class Game {
         return;
       }
       const nm = departureWakeNm(this.region, l.wake, ac.type.wake);
-      const leader = nm ? this.aircraft.find((o) => o.callsign === l.callsign) : undefined;
+      const leader = nm ? this.departedLeader(l) : undefined;
       if (leader && dist(leader.pos, ac.pos) < nm * NM) {
         this.penalize(ac, 'wake', `Wake turbulence: airborne ${(dist(leader.pos, ac.pos) / NM).toFixed(1)} NM behind ${l.callsign} (${l.type}), ${nm} NM required (CAP 493 9F)`);
         return;

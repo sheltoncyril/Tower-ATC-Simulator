@@ -120,14 +120,34 @@ describe('wake turbulence in play', () => {
     const { g, next } = pair('lhr-westerly', 'B77W', 'A320');
     const w = g.wakeWait(next);
     expect(w.required).toBe(120);
+    const leaderOff = (w.behind as { t: number }).t;
     expect(runUntil(g, () => g.wakeWait(next).seconds === 0, 300)).toBe(true);
-    const liftoff = g.t + next.type.vR / next.type.accel;
-    expect(g.t - (w.behind as { t: number }).t).toBeLessThan(120);
+    // Cleared from the holding point before 2 min had passed since the heavy lifted off...
+    expect(g.t - leaderOff).toBeLessThan(120);
     g.issue({ callsign: next.callsign, kind: 'clearTakeoff' });
     expect(runUntil(g, () => next.phase === 'climb', 300)).toBe(true);
-    // Rolled before 2 min had passed since the heavy lifted off, airborne after: legal.
-    expect(liftoff - (w.behind as { t: number }).t).toBeGreaterThanOrEqual(119);
+    // ...and airborne after it, keeping speed from the line-up into the roll: legal.
+    expect(g.t - leaderOff).toBeGreaterThanOrEqual(120);
     expect(wakePenalties(g)).toEqual([]);
+  });
+
+  it('UK: the WAKE timer also holds for an aircraft already lined up and standing', () => {
+    const { g, next } = pair('lhr-westerly', 'B77W', 'A320');
+    const leaderOff = (g.wakeWait(next).behind as { t: number }).t;
+    g.issue({ callsign: next.callsign, kind: 'lineUp' });
+    expect(runUntil(g, () => next.phase === 'lined' && next.speed === 0, 120)).toBe(true);
+    expect(runUntil(g, () => g.wakeWait(next).seconds === 0, 300)).toBe(true);
+    g.issue({ callsign: next.callsign, kind: 'clearTakeoff' });
+    expect(runUntil(g, () => next.phase === 'climb', 300)).toBe(true);
+    expect(g.t - leaderOff).toBeGreaterThanOrEqual(120);
+    expect(wakePenalties(g)).toEqual([]);
+  });
+
+  it('UK: a heavy that returns as an arrival after an engine failure no longer sets the 4 NM', () => {
+    const { g, lead, next } = pair('lhr-westerly', 'B77W', 'B789');
+    expect(g.wakeWait(next).nm).toBe(4);
+    lead.kind = 'arrival';
+    expect(g.wakeWait(next).seconds).toBe(0);
   });
 
   it('ICAO (Dublin): no wake interval for a heavy behind a heavy', () => {
