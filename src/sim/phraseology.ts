@@ -53,6 +53,8 @@ export type ParseResult = { ok: true; command: Command } | { ok: false; error: s
 
 const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'correctReadback', patterns: [/\bnegative\b/, /\bverify (?:your )?readback\b/, /\bread ?back\b/] },
+  // Crash alarm after a rejected takeoff: "fire services alerted", "emergency equipment is on the way".
+  { kind: 'alertFire', patterns: [/\bfire (?:services?|crews?|trucks?|brigade|rescue)\b/, /\bcrash alarm\b/, /\bemergency (?:services|equipment|vehicles)\b/, /\b(?:arff|rffs)\b/] },
   { kind: 'cancelTakeoff', patterns: [/cancel (?:your )?take[ -]?off/, /stop immediately/, /abort/, /reject/] },
   { kind: 'clearTakeoff', patterns: [/clear(?:ed)? (?:for )?take[ -]?off/, /take ?off clear/] },
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },

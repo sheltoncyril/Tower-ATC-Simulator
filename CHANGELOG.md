@@ -8,6 +8,24 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Rejected takeoffs
+- Random rejected takeoffs at the real rate, about one takeoff in 3,000, with the real mix of speeds:
+  three in four start at 80 kt or less, about 2% above 120 kt (FAA Takeoff Safety Training Aid). Slow
+  ones (configuration warning, master caution) run a checklist and taxi back. Fast ones (engine failure,
+  tyre burst, bird strike, fire warning) mean hot brakes, fire services, a tow and a runway inspection.
+- New instruction: **alert fire services** (key **M**, or type "fire services alerted"). The crew asks
+  for them after a fire warning or a high-speed stop; they only come when you raise the alarm, arrive
+  90 s later, and alerting them more than 30 s late costs 100 points.
+- Approach holds new arrivals while a disabled aircraft blocks the landing runway.
+- **S** (cancel takeoff) works for the whole takeoff roll. US airports say "cancel takeoff clearance,
+  (reason)" (7110.65 3-9-11), ICAO airports "stop immediately, I say again, stop immediately"
+  (Doc 4444 12.3.4.11). Past V1 the crew replies "unable, continuing". Stopping a rolling aircraft
+  with nothing in its way costs 60 points, or 150 at 80 kt or more; stopping it for real traffic earns 25.
+- The scripted reject in the hard levels is now a high-speed fire warning (about 90 kt) that needs the
+  fire services and a tow.
+
 ## [0.3.1] - 2026-12-09
 
 ### Fixed

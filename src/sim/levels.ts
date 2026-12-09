@@ -61,6 +61,8 @@ export interface LevelDef {
   runwayChange?: { arrivalRunway: string; departureRunway: string; departureHeading?: number; missedHeading?: number };
   /** Chance per shift that two similar callsigns share the frequency (default by difficulty). */
   similarCallsignChance?: number;
+  /** Chance per takeoff roll of a rejected takeoff (default the real rate, about 1 in 3,000; never in tutorials). */
+  rejectedTakeoffChance?: number;
   /** Star thresholds as a fraction of the maximum score. */
   seed: number;
 }

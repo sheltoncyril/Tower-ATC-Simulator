@@ -22,6 +22,8 @@ export function botTick(g: Game): void {
   for (const ac of g.aircraft) {
     const cmds = g.available(ac);
     const cs = ac.callsign;
+    // A rejected takeoff asking for fire services: crash alarm at once.
+    if (cmds.includes('alertFire')) g.issue({ callsign: cs, kind: 'alertFire' });
     // A careful controller listens to every readback.
     if (ac.readbackError && cmds.includes('correctReadback')) g.issue({ callsign: cs, kind: 'correctReadback' });
     // A runway closed for inspection: send close-in uncleared arrivals around, clear nothing onto it.

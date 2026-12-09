@@ -59,6 +59,31 @@ export const RUNWAY_CHANGE_TAILWIND = 5;
 
 export type Emergency = 'medical' | 'fuel' | 'engine' | null;
 
+/**
+ * Why a takeoff was rejected. Low-speed rejects (most of them) are for warnings and cautions; the
+ * high-speed ones are for engine failures, fire warnings, tyre failures and bird strikes
+ * (FAA Takeoff Safety Training Aid 2.2.4). 'atc': the controller stopped it.
+ */
+export type RtoCause = 'config' | 'caution' | 'bird' | 'tyre' | 'engine' | 'fire' | 'atc';
+
+/** A rejected takeoff in progress or just finished (see Game.beginRto). */
+export interface RejectedTakeoff {
+  /** Speed when the reject began, knots. */
+  kt: number;
+  cause: RtoCause;
+  /** 80 kt or more: hot brakes, fire services check, a tow and a runway inspection. */
+  highEnergy: boolean;
+  /** Fire services: needed (the crew asked), alerted (on their way), onScene. */
+  fire: 'needed' | 'alerted' | 'onScene' | null;
+  /** When the crew asked for fire services; when the trucks reach the aircraft. */
+  calledAt: number;
+  arriveAt: number;
+  /** The controller took too long to alert fire services (penalised once). */
+  late: boolean;
+  /** The aircraft has come to a stop. */
+  stopped: boolean;
+}
+
 export interface Aircraft {
   id: number;
   callsign: string; // e.g. SWA1234
@@ -98,6 +123,12 @@ export interface Aircraft {
   fuelLeft: number; // seconds, only for fuel emergencies
   stoppedUntil: number;
   rejectAt: number | null; // takeoff roll speed at which a rejected takeoff happens
+  /** Why the planned reject at `rejectAt` happens. */
+  rejectCause?: RtoCause;
+  /** A rejected takeoff in progress (stopped on the runway) or the one this aircraft had. */
+  rto?: RejectedTakeoff | null;
+  /** What the runway inspection after this aircraft leaves the runway is for ("the engine failure of X"). */
+  inspectWhy?: string;
   engineFailAt: number | null; // altitude (m) at which a departure loses an engine
   // Bookkeeping
   waitTime: number; // current wait, for display
@@ -200,6 +231,7 @@ export type CommandKind =
   | 'lineUpBehind'
   | 'clearTakeoff'
   | 'cancelTakeoff'
+  | 'alertFire'
   | 'correctReadback'
   | 'holdShortOf'
   | 'follow'
@@ -246,6 +278,7 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   lineUpBehind: 'Behind (traffic), line up and wait behind (ICAO)',
   clearTakeoff: 'Cleared for takeoff',
   cancelTakeoff: 'Cancel takeoff / stop',
+  alertFire: 'Alert fire services (crash alarm)',
   correctReadback: 'Negative (correct the readback)',
   holdShortOf: 'Hold short of (taxiway)',
   follow: 'Follow (traffic)',
@@ -267,6 +300,7 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   lineUpBehind: 'Y',
   clearTakeoff: 'K',
   cancelTakeoff: 'S',
+  alertFire: 'M',
   correctReadback: 'N',
   holdShortOf: 'O',
   follow: 'F',
@@ -319,8 +353,29 @@ const EXIT_STOP_GAP = 50;
 const ENGINE_STOP_SECONDS = 180;
 /** An aircraft that cannot taxi off the runway it landed on (no route to the gates) waits this long for a tug. */
 const TOW_SECONDS = 150;
-/** A rejected takeoff (engine fire warning): fire services check the engine and the hot brakes on the runway. */
+/** Once on scene, fire services check the engine and the hot brakes on the runway (compressed). */
 const RTO_STOP_SECONDS = 90;
+/**
+ * Rejected takeoffs (FAA Takeoff Safety Training Aid, 1993, 2.2.1): about one takeoff in 3,000 ends in a
+ * reject; over 75% start at 80 kt or less and about 2% above 120 kt.
+ */
+export const RTO_RATE = 1 / 3000;
+/** At or above this speed a reject is a high-energy stop: hot brakes, fire services, tow, runway inspection. */
+export const RTO_HIGH_ENERGY_KT = 80;
+/** Above this speed the tyres' fuse plugs are likely to melt and deflate them: the aircraft needs a tow. */
+const RTO_TYRES_KT = 120;
+/** V1 as a fraction of rotation speed: past V1 the crew continues the takeoff whatever the controller says. */
+export const V1_FRACTION = 0.95;
+/** A low-speed reject: the crew runs the checklist on the runway, then asks to taxi. */
+const RTO_LOW_STOP = 30;
+/**
+ * Fire services reach the runway this long after the alarm. ICAO Annex 14 Vol I 9.2 and 14 CFR 139.319 (i)
+ * require 3 minutes at most, with 2 minutes as the ICAO objective; the game uses 90 s.
+ */
+export const FIRE_RESPONSE = 90;
+/** The controller should press the crash alarm within this many seconds of the crew's request. */
+export const FIRE_ALERT_GRACE = 30;
+const KT = 1.94384;
 /** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
 const MAX_EXIT_BRAKE = 1.5;
 /** A taxiing departure this close to its holding point (metres of route) may be cleared for take-off. */
@@ -335,6 +390,17 @@ const NM = 1852;
 const COLLISION_DIST = 35;
 const DELAY_GRACE = 90;
 
+/** What the crew says when it rejects. */
+const RTO_REASON: Record<RtoCause, string> = {
+  config: 'takeoff configuration warning',
+  caution: 'master caution',
+  bird: 'bird strike',
+  tyre: 'tyre burst',
+  engine: 'engine failure',
+  fire: 'engine fire warning',
+  atc: 'as instructed',
+};
+
 export const PENALTY = {
   noClearance: -150,
   /** JO 7210.3 2-1-30: a takeoff toward an arrival landing the opposite way on the same runway, inside the cutoff. */
@@ -343,6 +409,15 @@ export const PENALTY = {
   clearedClosed: -100,
   /** Kept using a runway that airport operations needed to inspect. */
   inspectionDelayed: -60,
+  /**
+   * FAA 7110.65 3-9-11: once the roll has started, cancel a takeoff clearance only for safety. A stop with
+   * nothing in the way, below 80 kt.
+   */
+  unnecessaryStop: -60,
+  /** The same at 80 kt or more: a high-energy stop risks an overrun, burst tyres and a brake fire. */
+  unnecessaryHighSpeedStop: -150,
+  /** The crew asked for fire services and the controller did not alert them within 30 s. */
+  fireLate: -100,
   /** FAA 3-10-6: no anticipating separation while traffic is in line up and wait. */
   clearedWithLuaw: -60,
   /** ICAO Doc 4444 7.10.2: no landing clearance until a preceding landing aircraft has crossed the threshold. */
@@ -401,6 +476,8 @@ export const REWARD = {
   flight: 100,
   emergency: 150,
   goodGoAround: 25,
+  /** Stopped a rolling departure for a real hazard on the runway. */
+  goodStop: 25,
   /** Caught and corrected a wrong readback. */
   hearback: 30,
 };
@@ -512,6 +589,8 @@ export class Game {
     this.rng = new Rng(seed);
     // Rare radio events draw from their own stream so they never reshuffle the traffic.
     this.rareRng = new Rng((seed * 2654435761) >>> 0 || 1);
+    // Random rejected takeoffs too (one draw per takeoff roll).
+    this.rtoRng = new Rng((seed * 2246822519 + 3266489917) >>> 0 || 1);
     this.similarAt = this.rareRng.chance(this.chanceOf('similarCallsignChance')) ? this.rareRng.int(3, Math.max(4, Math.floor(level.goal * 0.6))) : -1;
     const a = findRunwayEnd(this.airport, level.arrivalRunway);
     const d = findRunwayEnd(this.airport, level.departureRunway);
@@ -644,7 +723,11 @@ export class Game {
         else res.push('cancelTakeoff');
         break;
       case 'takeoff':
-        if (ac.speed < ac.type.vR * 0.6) res.push('cancelTakeoff');
+        // Possible until lift-off; past V1 the crew will not stop (see issue).
+        res.push('cancelTakeoff');
+        break;
+      case 'stopped':
+        if (ac.rto?.fire === 'needed') res.push('alertFire');
         break;
     }
     return res;
@@ -706,6 +789,7 @@ export class Game {
   /** Taxiways closed by NOTAM for this shift (works in progress); never routed through. */
   readonly closedTaxiways: ReadonlySet<string>;
   private readonly rareRng: Rng;
+  private readonly rtoRng: Rng;
   /** Spawn number at which a similar callsign joins (-1: not this shift). */
   private readonly similarAt: number;
   similarPair: [string, string] | null = null;
@@ -794,7 +878,7 @@ export class Game {
     // Log the condition the controller actually gave, even if it named the wrong traffic.
     const said = cmd.kind === 'lineUpBehind' && cmd.traffic ? this.byCallsign(cmd.traffic) : undefined;
     if (said) phrase = conditionalLineUpPhrase(ac, said);
-    const routine = !ac.emergency && cmd.kind !== 'goAround' && cmd.kind !== 'cancelTakeoff' && cmd.kind !== 'correctReadback';
+    const routine = !ac.emergency && ac.phase !== 'stopped' && cmd.kind !== 'goAround' && cmd.kind !== 'cancelTakeoff' && cmd.kind !== 'alertFire' && cmd.kind !== 'correctReadback';
     if (routine && this.aircraft.length > 1 && this.rareRng.chance(this.chanceOf('blockedChance'))) {
       // Two stations keyed up at once: nobody copied the instruction.
       this.atc(ac, cmd.kind === 'taxi' ? `${ac.spoken}, taxi to runway ${ac.runway.name}…` : phrase);
@@ -915,14 +999,16 @@ export class Game {
         break;
       case 'cancelTakeoff':
         if (ac.phase === 'takeoff') {
-          this.pilot(ac, `Stopping, ${ac.spoken}.`, 'warn');
-          ac.phase = 'stopped';
-          ac.stoppedUntil = this.t + 20;
-        } else {
-          ac.takeoffCleared = false;
-          this.pilot(ac, `Holding in position, ${ac.spoken}.`);
+          const r = this.stopTakeoff(ac);
+          if (r) return r;
+          break;
         }
         ac.takeoffCleared = false;
+        // ICAO 12.3.4.11 / FAA 3-9-11: the crew holds where it is.
+        this.pilot(ac, this.icao ? `Holding, ${ac.spoken}.` : `Holding in position, ${ac.spoken}.`);
+        break;
+      case 'alertFire':
+        this.alertFire(ac);
         break;
     }
     ac.requested = true;
@@ -1042,7 +1128,16 @@ export class Game {
       case 'climb':
         return 'Departing';
       case 'stopped':
-        return ac.emergency === 'engine' && ac.kind === 'arrival' ? 'Disabled on runway (fire crews)' : 'Stopped on runway';
+        if (ac.emergency === 'engine' && ac.kind === 'arrival') return 'Disabled on runway (fire crews)';
+        if (ac.rto) {
+          if (ac.speed > 0) return `Rejecting takeoff, ${Math.round(ac.speed * KT)} kt`;
+          if (ac.rto.fire === 'needed') return 'Rejected takeoff: needs fire services';
+          if (ac.rto.fire === 'alerted') return `Fire services on the way (${Math.max(0, Math.ceil(ac.rto.arriveAt - this.t))} s)`;
+          if (ac.rto.fire === 'onScene') return 'Fire services checking';
+          if (ac.flags.has('towAfter')) return 'Waiting for a tug';
+          return 'Rejected takeoff, running checklist';
+        }
+        return 'Stopped on runway';
       case 'parked':
         return 'At gate';
     }
@@ -1217,7 +1312,11 @@ export class Game {
     ac.hdg = headingOf(sub(this.airport.nodes.get(lane.to)!.pos, node.pos));
     ac.phase = 'holding';
     ac.waitReason = 'stand';
-    if (opts.emergency === 'rejectedTakeoff') ac.rejectAt = ac.type.vR * 0.55;
+    if (opts.emergency === 'rejectedTakeoff') {
+      // Scripted: an engine fire warning at about 90 kt, a high-energy stop.
+      ac.rejectAt = ac.type.vR * 0.65;
+      ac.rejectCause = 'fire';
+    }
     if (opts.emergency === 'departureEngine') ac.engineFailAt = 320;
     this.aircraft.push(ac);
     this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, ${node.stand}, information ${this.wx.atisWord}, request taxi.` : `Tower, ${this.firstContact(ac)}, ${node.stand}, ready to taxi, information ${this.wx.atisWord}.`);
@@ -1375,7 +1474,10 @@ export class Game {
     // Approach holds normal arrivals while the landing runway is closed for an inspection.
     // Approach also stops feeding the old runway once a runway change is planned.
     const closed =
-      (!!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id)) || this.runwayChange?.state === 'planned' || !!this.oppositeEmergency(this.arrRunway.id, this.arrEnd);
+      (!!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id)) ||
+      this.runwayChange?.state === 'planned' ||
+      !!this.oppositeEmergency(this.arrRunway.id, this.arrEnd) ||
+      !!this.disabledOn(this.arrRunway.id);
     const next = due.find((e) => e.priority) ?? (closed ? undefined : due[0]);
     if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
@@ -1479,7 +1581,7 @@ export class Game {
     const disabled = this.aircraft.find((a) => a.flags.has('inspectAfter') && a.phase !== 'stopped' && !inRunwayStrip(runwayById(this.airport, a.runwayId), a.pos));
     if (disabled && !this.inspection) {
       disabled.flags.delete('inspectAfter');
-      this.startInspection(disabled.runwayId, 'fod', `the engine failure of ${disabled.callsign} (possible debris)`);
+      this.startInspection(disabled.runwayId, 'fod', disabled.inspectWhy ?? `the engine failure of ${disabled.callsign} (possible debris)`);
     }
     while (this.pendingDisruptions.length && this.pendingDisruptions[0].at <= this.t) {
       this.armedDisruption = this.pendingDisruptions.shift()!.kind;
@@ -1569,6 +1671,18 @@ export class Game {
         ? this.runwaysConflict(ac.runwayId, insp.runwayId)
         : kind === 'cross' && this.nextCrossing(ac) === insp.runwayId;
     if (onto) this.penalize(ac, 'clearedClosed', `Cleared ${ac.callsign} onto runway ${this.activeName.get(insp.runwayId)} while it was closed for inspection`);
+  }
+
+  /**
+   * An aircraft stuck on (or across) this runway for a while: fire services after a rejected takeoff or an
+   * engine failure, or waiting for a tug. Approach holds new arrivals for it, as for an inspection.
+   */
+  disabledOn(runwayId: string): Aircraft | null {
+    return (
+      this.aircraft.find(
+        (a) => a.phase === 'stopped' && this.runwaysConflict(a.runwayId, runwayId) && (a.rto?.highEnergy || a.rto?.fire || a.flags.has('towAfter') || a.stoppedUntil - this.t > 60),
+      ) ?? null
+    );
   }
 
   /** True while a runway is closed or waiting to close for an inspection (for the UI and bots). */
@@ -1963,16 +2077,18 @@ export class Game {
   }
 
   private updateStopped(ac: Aircraft, dt: number): void {
+    this.updateRto(ac);
     if (ac.speed > 0) {
-      ac.speed = Math.max(0, ac.speed - 3 * dt);
+      // Maximum braking on a high-energy reject (about 0.4 g).
+      ac.speed = Math.max(0, ac.speed - (ac.rto?.highEnergy ? 4 : 3) * dt);
       this.moveAlongRoute(ac, ac.speed * dt);
       return;
     }
     if (this.t >= ac.stoppedUntil && ac.flags.has('towAfter')) {
-      this.sys(`A tug has towed ${ac.callsign} clear of runway ${ac.runway.name} to the gate.`, 'good');
+      this.sys(`A tug has towed ${ac.callsign} clear of runway ${ac.runway.name} to the ${ac.kind === 'departure' ? 'stand' : 'gate'}.`, 'good');
       this.completeFlight(ac);
       this.aircraft = this.aircraft.filter((a) => a !== ac);
-      if (ac.flags.has('inspectAfter') && !this.inspection) this.startInspection(ac.runwayId, 'fod', `the engine failure of ${ac.callsign} (possible debris)`);
+      if (ac.flags.has('inspectAfter') && !this.inspection) this.startInspection(ac.runwayId, 'fod', ac.inspectWhy ?? `the engine failure of ${ac.callsign} (possible debris)`);
       return;
     }
     if (this.t >= ac.stoppedUntil) {
@@ -2831,6 +2947,7 @@ export class Game {
         // Nested state that taxi.ts updates in place: copy, so replay frames keep their moment.
         holdShort: a.holdShort ? { ...a.holdShort } : a.holdShort,
         sequence: a.sequence ? { ...a.sequence } : a.sequence,
+        rto: a.rto ? { ...a.rto } : a.rto,
         expedite: a.expedite ? { ...a.expedite } : a.expedite,
         lineUpBehind: a.lineUpBehind ? { ...a.lineUpBehind } : a.lineUpBehind,
         entry: a.entry ? { ...a.entry } : a.entry,
@@ -3021,18 +3138,164 @@ export class Game {
       const mins = w.required / 60;
       this.penalize(ac, 'wake', `Wake turbulence: rolled ${Math.round(this.t - w.behind.t)} s behind ${w.behind.callsign} (${w.behind.type}), ${mins} min required`);
     }
+    this.planRandomRto(ac);
+  }
+
+  // -------------------------------------------------------------------------
+  // Rejected takeoffs
+  // -------------------------------------------------------------------------
+
+  /**
+   * About one takeoff in 3,000 is rejected (FAA Takeoff Safety Training Aid 2.2.1): over 75% at 80 kt or
+   * less, about 2% above 120 kt. Low-speed rejects are mostly warnings and cautions; high-speed ones
+   * engine failures, tyre failures, bird strikes and fire warnings (2.2.4). Never in tutorials.
+   */
+  private planRandomRto(ac: Aircraft): void {
+    if (ac.rejectAt !== null || ac.rto || this.level.tutorial) return;
+    if (!this.rtoRng.chance(this.level.rejectedTakeoffChance ?? RTO_RATE)) return;
+    const v1 = ac.type.vR * V1_FRACTION * KT;
+    const u = this.rtoRng.next();
+    const kt = u < 0.76 ? this.rtoRng.range(30, RTO_HIGH_ENERGY_KT - 1) : u < 0.98 ? this.rtoRng.range(RTO_HIGH_ENERGY_KT, RTO_TYRES_KT) : this.rtoRng.range(RTO_TYRES_KT, v1);
+    const low: RtoCause[] = ['config', 'config', 'caution', 'caution', 'caution', 'bird'];
+    const high: RtoCause[] = ['engine', 'engine', 'tyre', 'tyre', 'bird', 'fire'];
+    ac.rejectAt = Math.min(kt, v1 - 3) / KT;
+    ac.rejectCause = this.rtoRng.pick(kt < RTO_HIGH_ENERGY_KT ? low : high);
+  }
+
+  /** The aircraft starts to stop on the runway: the crew rejected the takeoff, or the controller stopped it. */
+  private beginRto(ac: Aircraft, cause: RtoCause): void {
+    const kt = ac.speed * KT;
+    ac.rejectAt = null;
+    ac.phase = 'stopped';
+    ac.takeoffCleared = false;
+    // Until the crew or the fire services say otherwise (finite: snapshots travel as JSON).
+    ac.stoppedUntil = 1e9;
+    ac.rto = { kt, cause, highEnergy: kt >= RTO_HIGH_ENERGY_KT, fire: null, calledAt: 0, arriveAt: 0, late: false, stopped: false };
+    if (cause === 'atc') return;
+    this.stats.emergencies++;
+    // A fire warning: the crew wants the fire services at once.
+    if (cause === 'fire') {
+      ac.rto.fire = 'needed';
+      ac.rto.calledAt = this.t;
+    }
+    const tone = ac.rto.highEnergy || cause === 'fire' ? 'emergency' : 'warn';
+    this.pilot(ac, `${ac.spoken}, stopping, ${RTO_REASON[cause]}${cause === 'fire' ? ', request fire services' : ''}.`, tone);
+  }
+
+  /**
+   * A hazard ahead of a rolling departure that justifies stopping it (7110.65 3-9-11 "only for the purpose
+   * of safety"; Doc 4444 7.4.1.4.1 runway incursion or obstruction), as a reason to give the pilot.
+   */
+  stopReason(ac: Aircraft): string | null {
+    const here = this.alongFrom(ac.runway, ac.pos);
+    const ahead = (p: Vec) => this.alongFrom(ac.runway, p) > here - 60;
+    const b = this.runwayBlocker(ac.runwayId, ac);
+    if (b && b.phase === 'final') return 'traffic landing on the runway';
+    if (b && !this.isAirborne(b) && ahead(b.pos)) return 'traffic on the runway';
+    const insp = this.inspection;
+    if (insp?.state === 'active' && this.runwaysConflict(insp.runwayId, ac.runwayId)) return 'vehicle on the runway';
+    for (const o of this.aircraft) {
+      if (o === ac) continue;
+      if (o.phase === 'taxi' && o.crossCleared.has(ac.runwayId) && this.nextCrossing(o) === ac.runwayId) return 'traffic crossing the runway';
+      if (o.runwayId !== ac.runwayId && this.runwaysConflict(o.runwayId, ac.runwayId) && (o.phase === 'takeoff' || this.isLanding(o) || (o.phase === 'final' && o.finalDist < 1500)))
+        return 'traffic on the crossing runway';
+      if (o.kind === 'arrival' && o.phase === 'final' && o.runwayId === ac.runwayId && o.runway !== ac.runway && o.finalDist < OPPOSITE_CUTOFF) return 'opposite direction traffic';
+    }
+    return null;
+  }
+
+  /** "Cancel takeoff clearance" / "stop immediately" to an aircraft on its takeoff roll. */
+  private stopTakeoff(ac: Aircraft): CommandResult | null {
+    const kt = Math.round(ac.speed * KT);
+    const why = this.stopReason(ac);
+    const v1 = Math.round(ac.type.vR * V1_FRACTION * KT);
+    if (ac.speed >= ac.type.vR * V1_FRACTION) {
+      // Past V1 the captain continues: stopping could no longer be done on the runway (Annex 6 4.5.1).
+      this.pilot(ac, `Unable, ${ac.spoken}, continuing ${this.icao ? 'take-off' : 'takeoff'}.`, 'warn');
+      if (!why) this.penalize(ac, 'unnecessaryHighSpeedStop', `Told ${ac.callsign} to stop at ${kt} kt, past V1, with nothing on the runway (7110.65 3-9-11: once rolling, only for safety)`);
+      return { ok: false, message: `${ac.callsign} was past V1 (about ${v1} kt): the crew continues the takeoff.` };
+    }
+    // Doc 4444 12.3.4.11: the pilot replies "STOPPING".
+    this.pilot(ac, `Stopping, ${ac.spoken}.`, 'warn');
+    this.beginRto(ac, 'atc');
+    if (why) this.reward(ac, REWARD.goodStop, `Good call: stopped ${ac.callsign} for ${why}`);
+    else
+      this.penalize(
+        ac,
+        kt >= RTO_HIGH_ENERGY_KT ? 'unnecessaryHighSpeedStop' : 'unnecessaryStop',
+        `Stopped ${ac.callsign} at ${kt} kt with nothing in the way (7110.65 3-9-11: once the roll has started, cancel only for safety)`,
+      );
+    return null;
+  }
+
+  /** Crash alarm: fire services leave for the aircraft and reach it FIRE_RESPONSE seconds later. */
+  private alertFire(ac: Aircraft): void {
+    const rto = ac.rto;
+    if (!rto) return;
+    rto.fire = 'alerted';
+    rto.arriveAt = this.t + FIRE_RESPONSE;
+    this.pilot(ac, `Roger, ${ac.spoken}.`);
+    this.sys(`Crash alarm: fire services are on their way to ${ac.callsign} on runway ${ac.runway.name}, about ${Math.round(FIRE_RESPONSE / 60 * 2) / 2} minutes.`, 'warn');
+  }
+
+  /** The aircraft has come to a stop after a rejected takeoff: what the crew needs now. */
+  private rtoStopped(ac: Aircraft): void {
+    const rto = ac.rto!;
+    const rw = ac.runway.name;
+    if (rto.highEnergy || ['bird', 'tyre', 'engine', 'fire'].includes(rto.cause)) {
+      // Possible debris, tyre fragments or bird remains: operations inspect the runway once it is clear.
+      ac.flags.add('inspectAfter');
+      ac.inspectWhy = `the rejected takeoff of ${ac.callsign} (${rto.cause === 'bird' ? 'bird remains' : 'possible debris'})`;
+    }
+    if (rto.highEnergy || rto.cause === 'fire') {
+      if (rto.fire === null) {
+        rto.fire = 'needed';
+        rto.calledAt = this.t;
+      }
+      const what = rto.cause === 'fire' ? 'engine fire warning' : 'hot brakes';
+      if (rto.fire === 'needed') this.pilot(ac, `${ac.spoken}, stopped on runway ${rw}, ${what}, request fire services.`, 'emergency');
+      else this.pilot(ac, `${ac.spoken}, stopped on runway ${rw}, ${what}, waiting for the fire services.`, 'emergency');
+      this.sys(`Runway ${rw} is blocked by ${ac.callsign}. Approach is holding new arrivals for it.`, 'warn');
+      return;
+    }
+    ac.stoppedUntil = this.t + (rto.cause === 'atc' ? 15 : RTO_LOW_STOP);
+    if (rto.cause !== 'atc') this.pilot(ac, `${ac.spoken}, stopped on runway ${rw}, ${RTO_REASON[rto.cause]}, running the checklist.`, 'warn');
+  }
+
+  /** Rejected-takeoff duties while the aircraft stops and waits on the runway. */
+  private updateRto(ac: Aircraft): void {
+    const rto = ac.rto;
+    if (!rto) return;
+    if (rto.fire === 'needed' && !rto.late && this.t - rto.calledAt > FIRE_ALERT_GRACE) {
+      rto.late = true;
+      this.penalize(ac, 'fireLate', `Fire services not alerted for ${ac.callsign} within ${FIRE_ALERT_GRACE} s of the crew's request`);
+      this.pilot(ac, `${ac.spoken}, we need the fire services, are they on the way?`, 'emergency');
+    }
+    if (ac.speed > 0) return;
+    if (!rto.stopped) {
+      rto.stopped = true;
+      this.rtoStopped(ac);
+    }
+    if (rto.fire === 'alerted' && this.t >= rto.arriveAt) {
+      rto.fire = 'onScene';
+      ac.stoppedUntil = this.t + RTO_STOP_SECONDS;
+      this.sys(`Fire services are with ${ac.callsign} on runway ${ac.runway.name}, checking the ${rto.cause === 'fire' ? 'engine and the brakes' : 'brakes and tyres'}.`, 'warn');
+    }
+    if (rto.fire === 'onScene' && this.t >= ac.stoppedUntil && !ac.flags.has('towAfter')) {
+      // After a high-energy stop or an engine problem the aircraft does not taxi: hot brakes, deflated
+      // tyres (fuse plugs) or a shut-down engine. A tug takes it back to the stand.
+      rto.fire = null;
+      ac.flags.add('towAfter');
+      ac.stoppedUntil = this.t + TOW_SECONDS;
+      const why = rto.kt >= RTO_TYRES_KT || rto.cause === 'tyre' ? 'tyres deflated' : rto.cause === 'fire' || rto.cause === 'engine' ? 'engine shut down' : 'brakes too hot to taxi';
+      this.pilot(ac, `${ac.spoken}, fire services complete, ${why}, we need a tow back to the stand.`, 'emergency');
+    }
   }
 
   private updateTakeoff(ac: Aircraft, dt: number): void {
     ac.speed += ac.type.accel * dt;
     if (ac.rejectAt !== null && ac.speed >= ac.rejectAt) {
-      ac.rejectAt = null;
-      ac.phase = 'stopped';
-      // Fire services check the engine and the hot brakes before the aircraft leaves the runway.
-      ac.stoppedUntil = this.t + RTO_STOP_SECONDS;
-      ac.takeoffCleared = false;
-      this.pilot(ac, `${ac.spoken}, rejecting takeoff! Engine fire warning, stopping on the runway.`, 'emergency');
-      this.stats.emergencies++;
+      this.beginRto(ac, ac.rejectCause ?? 'fire');
       return;
     }
     this.moveAlongRoute(ac, ac.speed * dt);
@@ -3254,7 +3517,10 @@ export class Game {
         case 'clearTakeoff':
           return `${cs}, ${wind}, runway ${rw}, cleared for take-off.`;
         case 'cancelTakeoff':
+          // Doc 4444 12.3.4.11: "(call sign) STOP IMMEDIATELY [(repeat call sign) STOP IMMEDIATELY]".
           return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, ${cs} stop immediately.` : `${cs}, hold position, cancel take-off, I say again, cancel take-off.`;
+        case 'alertFire':
+          return `${cs}, fire services alerted, on their way.`;
         case 'taxi':
           return ac.kind === 'arrival' ? `${cs}, taxi to stand.` : `${cs}, taxi to holding point runway ${rw}.`;
       }
@@ -3286,8 +3552,14 @@ export class Game {
       case 'clearTakeoff':
         // FAA 3-9-10 ¶2: "RUNWAY (number) AT (taxiway designator) CLEARED FOR TAKEOFF."
         return `${cs}, runway ${rw}${ac.entry ? ` at ${ac.entry.name}` : ''}, ${wind}, cleared for takeoff.`;
-      case 'cancelTakeoff':
-        return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, stop immediately.` : `${cs}, hold position, cancel takeoff clearance.`;
+      case 'cancelTakeoff': {
+        // 7110.65 3-9-11: "CANCEL TAKEOFF CLEARANCE (reason)".
+        if (ac.phase !== 'takeoff') return `${cs}, hold position, cancel takeoff clearance.`;
+        const why = this.stopReason(ac);
+        return `${cs}, cancel takeoff clearance${why ? `, ${why}` : ''}.`;
+      }
+      case 'alertFire':
+        return `${cs}, emergency equipment is on the way.`;
       case 'correctReadback': {
         const err = ac.readbackError;
         if (err?.kind === 'holdShort') return `${cs}, negative, hold short of runway ${err.correct}.`;
