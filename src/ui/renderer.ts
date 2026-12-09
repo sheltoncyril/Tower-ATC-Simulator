@@ -597,7 +597,7 @@ export class Canvas2DRenderer implements GameRenderer {
       ? `${String(Math.round((ac.alt * FT_PER_M) / 100)).padStart(3, '0')} ${Math.round(ac.speed * KT_PER_MS)}kt ${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''}${ac.phase === 'final' && ac.assignedExit ? ` X${ac.assignedExit}` : ''}`
       : `${ac.type.icao}${ac.type.wake !== 'M' ? `/${ac.type.wake}` : ''} ${shortStatus(game, ac)}`;
     const lines: { text: string; color: string; font: string }[] = [
-      { text: ac.callsign + (ac.emergency ? ` ${ac.emergency === 'medical' ? 'PAN' : 'MAYDAY'}` : ''), color, font: bold },
+      { text: ac.callsign + (ac.emergency ? ` ${ac.emergency === 'medical' || ac.emergency === 'bird' ? 'PAN' : 'MAYDAY'}` : ''), color, font: bold },
       { text: line2, color: '#d6dee6', font: small },
     ];
     if (ac.phase === 'final') {

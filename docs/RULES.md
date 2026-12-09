@@ -582,6 +582,37 @@ in split mode (3-1-3). No "report vacated" yet.
     aircraft is towed back to the stand (150 s) and operations inspect the runway.
   - The game always tows after a high-energy stop; in reality a crew may taxi clear on cool enough brakes.
 
+## 8c. Emergencies after takeoff: engine failure and bird strike, return to land
+
+- **Declaring and acknowledging.** The crew declares MAYDAY (distress) or PAN PAN (urgency) and gives the
+  nature and intentions (Doc 4444 15.1.2 / 15.1.3; 7110.65 10-1-1, 10-2-1, which lists what to obtain:
+  nature, fuel, souls on board, intentions). The tower acknowledges and alerts the rescue and fire-fighting
+  service (ICAO Annex 11 ch. 5; local emergency plan, 14 CFR 139.325). The aircraft gets priority (7110.65
+  2-1-4) and may have any suitable runway (§ any-runway emergencies, v0.3.0).
+- **Rates.** Bird strikes: FAA/USDA *Wildlife Strikes to Civil Aircraft in the United States 1990–2025*:
+  47.2 strikes per 100,000 movements at Part 139 airports (2025), 34% of bird strikes during departure,
+  71% below 500 ft, precautionary or emergency landings in 3% of strike reports
+  ([report](https://www.faa.gov/airports/airport_safety/wildlife/wildlife-strike-report-1990-2024)). That gives
+  about one departure in 3,000 with a strike. The share that returns (10%) is a **game estimate**: the 3%
+  counts all reports, including carcasses found later. Engine failures: in-flight shutdown rates of
+  modern turbofans run from about one per 100,000 to one per 1,000,000 engine hours; the game's one
+  departure in 250,000 is a **game estimate**.
+- **After the event.** Twin-engine narrow-bodies usually land overweight; wide-bodies with jettison
+  systems may dump fuel first. Operations inspect the departure runway for debris or bird remains.
+- **Simulator rule.**
+  - At lift-off, outside tutorials, one draw each: engine failure (`ENGINE_FAILURE_RATE`, 60–400 m) and,
+    if none, a bird strike (`BIRD_STRIKE_RATE`, 71% below 150 m), with 10% of strikes returning
+    (`BIRD_RETURN_SHARE`). Levels can override the rates. Scripted engine failures (hard levels) are unchanged in timing.
+  - Bird strike, continuing: the crew reports it and the departure runway is inspected.
+  - Engine failure (MAYDAY) or bird strike returning (PAN PAN): the crew climbs on the departure route to
+    3,000 ft and stays on the tower frequency until it leaves the tower's area. The controller presses
+    **M** ("roger MAYDAY, fire services alerted, runway X available" / FAA "roger, emergency equipment
+    will be standing by"); `fireLate` (−100) if not within 60 s, also counted while approach has it.
+    The departure runway is inspected. Approach vectors it back after 3 minutes (5 for a heavy, which
+    dumps fuel), compressed from 10–30 minutes. It waits while the inspection vehicle is on the landing runway.
+  - Back on final: an engine failure stops on the runway for fire services as before; a bird-strike
+    return lands normally and taxis in.
+
 ## 9. Go-around
 
 - **FAA 3-8-1:** "GO AROUND (additional instructions as necessary)". Example in 3-10-5: *"United four twenty three, go‐around, you appear to be aligned with the wrong runway."*
