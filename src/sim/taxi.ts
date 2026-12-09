@@ -120,7 +120,8 @@ export interface TaxiSuggestions {
 }
 
 function edgeBetween(ap: Airport, a: string, b: string): Edge | undefined {
-  return (ap.out.get(a) ?? []).find((e) => e.to === b);
+  // A re-taxi after a runway change may run against a one-way taxiway (findTaxiRoute twoWay).
+  return (ap.out.get(a) ?? []).find((e) => e.to === b) ?? (ap.out.get(b) ?? []).find((e) => e.to === a);
 }
 
 function named(e: Edge | undefined): string | null {

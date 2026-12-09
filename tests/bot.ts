@@ -48,7 +48,12 @@ export function botTick(g: Game): void {
       if (!done && traffic?.phase !== 'taxi') g.issue({ callsign: cs, kind: g.icao ? 'taxi' : 'continueTaxi' });
       continue;
     }
-    if (cmds.includes('taxi') && ac.phase !== 'taxi') g.issue({ callsign: cs, kind: 'taxi' });
+    // After a runway change: a crew that cannot take the old runway's tailwind is re-taxied to the new one.
+    if (ac.kind === 'departure' && ac.requestRunway && ac.requestRunway !== ac.runway.name && g.canReTaxi(ac) && ac.speed < 0.5) {
+      g.issue({ callsign: cs, kind: 'taxi', runway: ac.requestRunway });
+      continue;
+    }
+    if (cmds.includes('taxi') && ac.phase !== 'taxi' && ac.waitReason !== 'holdingPoint') g.issue({ callsign: cs, kind: 'taxi' });
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
       if (!g.runwayClosed(ac.waitingCross) && !runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
     }

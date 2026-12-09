@@ -162,6 +162,13 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
         break;
       }
       case 'taxi': {
+        // After a runway change: re-taxi a departure to the other departure runway (7110.65 3-7-2, Doc 4444 12.3.4.7).
+        if (ac.kind === 'departure') {
+          for (const n of game.departureRunwayOptions(ac)) {
+            if (n !== ac.runway.name) out.push({ kind: k, phrase: game.icao ? `taxi to holding point runway ${n}` : `runway ${n}, taxi`, hint: n === ac.requestRunway ? 'requested' : 'other runway' });
+          }
+          if (ac.phase === 'holding' && ac.waitReason === 'holdingPoint') break;
+        }
         // Full length or an intersection, along the shortest route or another one (FAA 3-7-2 ¶1, 3-9-10 ¶2;
         // ICAO 12.3.4.7, SERA 1.4.10 m). For an aircraft already taxiing these replace its clearance.
         const head = (entry: string) =>

@@ -57,6 +57,20 @@ export interface RunwayChange {
 /** FAA 7110.65 3-5-1: most nearly into a wind of 5 kt or more. A tailwind above this triggers a change. */
 export const RUNWAY_CHANGE_TAILWIND = 5;
 
+/**
+ * Most airliners are certified for takeoff with up to 10 kt of tailwind (the usual AFM limit; some types
+ * have a 15 kt option). Above it no crew takes the old runway after a runway change.
+ */
+export const TAILWIND_LIMIT = 10;
+
+/**
+ * Share of crews, within the tailwind limit, that ask to keep the old runway after a runway change rather
+ * than taxi to the new one (the rest find the takeoff performance does not work: hot day, weight). A game
+ * estimate: the pilot decides (7110.65 3-5-1 "If a pilot prefers to use a runway different from that
+ * specified, the pilot is expected to advise ATC").
+ */
+export const KEEP_RUNWAY_CHANCE = 0.5;
+
 /** 'bird': a departure returning after a bird strike (PAN PAN, precautionary landing). */
 export type Emergency = 'medical' | 'fuel' | 'engine' | 'bird' | null;
 
@@ -624,6 +638,7 @@ export class Game {
     // Random rejected takeoffs too (one draw per takeoff roll).
     this.rtoRng = new Rng((seed * 2246822519 + 3266489917) >>> 0 || 1);
     this.climbRng = new Rng((seed * 3266489917 + 668265263) >>> 0 || 1);
+    this.tailwindRng = new Rng((seed * 1597334677 + 2654435761) >>> 0 || 1);
     this.similarAt = this.rareRng.chance(this.chanceOf('similarCallsignChance')) ? this.rareRng.int(3, Math.max(4, Math.floor(level.goal * 0.6))) : -1;
     const a = findRunwayEnd(this.airport, level.arrivalRunway);
     const d = findRunwayEnd(this.airport, level.departureRunway);
@@ -741,6 +756,8 @@ export class Game {
           res.push('lineUp');
           if (this.icao && !ac.lineUpBehind && conditionTraffic(this, ac)) res.push('lineUpBehind');
           res.push('clearTakeoff');
+          // After a runway change: a new taxi clearance to the new runway (turning around at the holding point).
+          if (this.canReTaxi(ac)) res.push('taxi');
         } else res.push('taxi');
         break;
       case 'taxi':
@@ -749,7 +766,7 @@ export class Game {
         if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
         if (!ac.heldByAtc) res.push('holdPosition');
         // A new taxi clearance replacing the one being followed (another route or intersection).
-        if (!res.includes('taxi') && this.canAmendTaxi(ac)) res.push('taxi');
+        if (!res.includes('taxi') && (this.canAmendTaxi(ac) || this.canReTaxi(ac))) res.push('taxi');
         res.push(...this.taxi.available(ac));
         if (this.takeoffWhileTaxiing(ac) === true) res.push('clearTakeoff');
         break;
@@ -811,6 +828,8 @@ export class Game {
   }
 
   private issuer: Role | undefined;
+  /** While re-taxiing after a runway change, routes may run against one-way taxiways (findTaxiRoute twoWay). */
+  private twoWayTaxi = false;
   private readonly taxi = new TaxiRules({
     game: this,
     atc: (ac, text) => this.atc(ac, text),
@@ -827,6 +846,8 @@ export class Game {
   private readonly rareRng: Rng;
   private readonly rtoRng: Rng;
   private readonly climbRng: Rng;
+  /** Crews' tailwind decisions after a runway change (own stream: other random events keep their order). */
+  private readonly tailwindRng: Rng;
   /** Spawn number at which a similar callsign joins (-1: not this shift). */
   private readonly similarAt: number;
   similarPair: [string, string] | null = null;
@@ -839,6 +860,11 @@ export class Game {
       this.pilot(ac, `${ac.spoken}, say again, are we cleared to line up and wait runway ${ac.runway.name}?`, 'warn');
       this.penalize(ac, 'conditionalMisuse', 'Conditional line-up used in the US: 7110.65 3-9-4 ¶1 forbids "behind landing traffic" phrases');
       return { ok: false, message: 'No conditional line-up in the US (7110.65 3-9-4 ¶1). Give "line up and wait" once the runway is free, with a traffic advisory.' };
+    }
+    // After a runway change: a taxi clearance naming the other departure runway re-taxis the aircraft there.
+    if (cmd.kind === 'taxi' && cmd.runway && cmd.runway.toUpperCase() !== ac.runway.name && this.canReTaxi(ac)) return this.reTaxi(ac, cmd);
+    if (cmd.kind === 'taxi' && ac.phase === 'holding' && ac.waitReason === 'holdingPoint' && this.canReTaxi(ac)) {
+      return { ok: false, message: `${ac.callsign} is already at runway ${ac.runway.name}. To move it, name the other runway: "runway ${this.departureRunwayOptions(ac).find((n) => n !== ac.runway.name)}, taxi".` };
     }
     // A new taxi clearance naming an intersection or route always gets a considered answer (amendTaxi says why not).
     const amending = cmd.kind === 'taxi' && ac.phase === 'taxi' && (cmd.intersection !== undefined || !!cmd.via?.length);
@@ -862,6 +888,14 @@ export class Game {
       this.atc(ac, this.phraseFor(ac, cmd.kind));
       this.pilot(ac, `${ac.spoken}, confirm runway ${ac.runway.name} is in use? We see traffic still using ${this.arrEnd.name}.`, 'warn');
       return { ok: false, message: `Runway ${ac.runway.name} is not in use yet: the change completes once runway ${this.runwayChange!.from.arrival} traffic has gone.` };
+    }
+    // The old runway after a change: only crews that can accept the tailwind will take it (the pilot decides).
+    if ((cmd.kind === 'lineUp' || cmd.kind === 'lineUpBehind' || cmd.kind === 'clearTakeoff') && (ac.phase === 'holding' || ac.phase === 'taxi') && this.onOldRunway(ac) && !this.acceptsTailwind(ac)) {
+      const to = this.runwayChange!.to.departure;
+      this.atc(ac, this.phraseFor(ac, cmd.kind));
+      this.pilot(ac, `Unable, ${ac.spoken}, the tailwind is beyond our limits on runway ${ac.runway.name}. Request runway ${to}.`, 'warn');
+      ac.requestRunway = to;
+      return { ok: false, message: `${ac.callsign} can't accept a ${Math.round(this.tailwindNow(ac.runway))} kt tailwind: re-taxi it to runway ${to} ("runway ${to}, taxi").` };
     }
     // Someone already in position on this runway (line up and wait, or lining up).
     if ((cmd.kind === 'lineUp' || cmd.kind === 'clearTakeoff') && ac.phase === 'holding' && ac.waitReason === 'holdingPoint') {
@@ -1141,7 +1175,7 @@ export class Game {
       case 'taxi':
         if (ac.heldByAtc) return 'Holding position';
         if (ac.waitingCross) return `Holding short of ${this.activeName.get(ac.waitingCross)}`;
-        return this.taxi.status(ac) ?? (ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}${ac.entry ? ` at ${ac.entry.name}` : ''}`);
+        return this.taxi.status(ac) ?? (ac.kind === 'arrival' && ac.stand ? `Taxi to ${this.airport.nodes.get(ac.stand)!.stand}` : `Taxi to ${ac.runway.name}${ac.entry ? ` at ${ac.entry.name}` : ''}${this.runwayRequestText(ac)}`);
       case 'holding':
         switch (ac.waitReason) {
           case 'stand':
@@ -1151,7 +1185,7 @@ export class Game {
           case 'holdingPoint':
             if (ac.lineUpBehind) return `Line up behind ${ac.lineUpBehind.callsign}`;
             if (this.weatherOnDeparture(ac)) return 'Ready, but storm on the departure path';
-            return this.icao ? `Holding point ${ac.runway.name}, ready` : `Holding short ${ac.runway.name}, ready`;
+            return `${this.icao ? `Holding point ${ac.runway.name}, ready` : `Holding short ${ac.runway.name}, ready`}${this.runwayRequestText(ac)}`;
           case 'runway':
             return 'Stopped on runway, request taxi';
 
@@ -1553,9 +1587,10 @@ export class Game {
       this.runwayChange = { state: 'planned', since: this.t, from: { arrival: this.arrEnd.name, departure: this.depEnd.name }, to, lastReminder: this.t };
       const w = this.windNow();
       this.sys(
-        `Supervisor: wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gusting ${w.gustKt}` : ''}, a ${Math.round(this.tailwindNow())} knot tailwind on runway ${this.arrEnd.name}. Runway change to land ${to.arrival}, depart ${to.departure}. Approach has stopped sending arrivals to ${this.arrEnd.name}. Finish its traffic (departures already taxiing still leave from ${this.depEnd.name}); new departures taxi to ${to.departure} and wait there until the change is complete.`,
+        `Supervisor: wind ${pad3(w.windDir)} at ${w.windKt}${w.gustKt ? ` gusting ${w.gustKt}` : ''}, a ${Math.round(this.tailwindNow())} knot tailwind on runway ${this.arrEnd.name}. Runway change to land ${to.arrival}, depart ${to.departure}. Approach has stopped sending arrivals to ${this.arrEnd.name}. Finish its traffic. Departures already taxiing for ${this.depEnd.name}: re-taxi them to ${to.departure} ("runway ${to.departure}, taxi"), or let them leave from ${this.depEnd.name} if the crew accepts the tailwind. New departures taxi to ${to.departure} and wait there until the change is complete.`,
         'warn',
       );
+      this.askCrewsAboutTailwind();
       // Departures that have not taxied yet are told to expect the new runway.
       const next = findRunwayEnd(this.airport, to.departure);
       for (const ac of this.aircraft) {
@@ -1571,7 +1606,8 @@ export class Game {
     if (busy) {
       if (this.t - rc.lastReminder > 150) {
         rc.lastReminder = this.t;
-        this.sys(`Runway change to ${rc.to.arrival} is waiting for ${busy.callsign} (runway ${busy.runway.name}).`, 'warn');
+        const retaxi = busy.kind === 'departure' && busy.requestRunway === rc.to.departure ? `: it needs runway ${rc.to.departure}, re-taxi it` : '';
+        this.sys(`Runway change to ${rc.to.arrival} is waiting for ${busy.callsign} (runway ${busy.runway.name})${retaxi}.`, 'warn');
       }
       return;
     }
@@ -1580,6 +1616,114 @@ export class Game {
     rc.since = this.t;
     this.wx.atisIndex++;
     this.sys(`Runway change complete: landing ${this.arrEnd.name}, departing ${this.depEnd.name}. Information ${this.wx.atisWord} is current.`, 'good');
+  }
+
+  /**
+   * When the change is announced, crews taxiing for (or waiting at) the old departure runway say what they
+   * want: keep it if the tailwind is within their limits and the performance works, else the new runway
+   * (7110.65 3-5-1: "If a pilot prefers to use a runway different from that specified, the pilot is expected
+   * to advise ATC"). Nothing moves until the controller re-taxis them.
+   */
+  private askCrewsAboutTailwind(): void {
+    const rc = this.runwayChange!;
+    for (const ac of this.aircraft) {
+      if (!this.onOldRunway(ac) || ac.takeoffCleared || !(ac.phase === 'taxi' || (ac.phase === 'holding' && ac.waitReason === 'holdingPoint'))) continue;
+      const tw = Math.round(this.tailwindNow(ac.runway));
+      if (this.acceptsTailwind(ac)) {
+        ac.requestRunway = ac.runway.name;
+        this.call(ac, `${ac.spoken}, copy the runway change. We can accept the ${tw} knot tailwind, request departure runway ${ac.runway.name}.`);
+      } else {
+        ac.requestRunway = rc.to.departure;
+        this.call(ac, `${ac.spoken}, copy the runway change. Unable the tailwind on ${ac.runway.name}, request runway ${rc.to.departure}.`);
+      }
+    }
+  }
+
+  /** A departure still assigned the old departure runway while a runway change is planned. */
+  private onOldRunway(ac: Aircraft): boolean {
+    const rc = this.runwayChange;
+    return !!rc && rc.state === 'planned' && ac.kind === 'departure' && ac.runway === this.depEnd && ac.runway.name === rc.from.departure && rc.to.departure !== rc.from.departure;
+  }
+
+  /**
+   * Whether the crew will take off with the tailwind on `end` (default: its runway). Above TAILWIND_LIMIT
+   * nobody does; within it, each crew decides once (KEEP_RUNWAY_CHANCE).
+   */
+  acceptsTailwind(ac: Aircraft, end: RunwayEnd = ac.runway): boolean {
+    const tw = this.tailwindNow(end);
+    if (tw <= 0) return true;
+    if (tw > TAILWIND_LIMIT) return false;
+    if (!ac.flags.has('tailwindOk') && !ac.flags.has('tailwindNo')) ac.flags.add(this.tailwindRng.chance(KEEP_RUNWAY_CHANCE) ? 'tailwindOk' : 'tailwindNo');
+    return ac.flags.has('tailwindOk');
+  }
+
+  /** ", requests 09" / ", asks to keep 27" on a departure's strip after a runway change. */
+  private runwayRequestText(ac: Aircraft): string {
+    if (ac.kind !== 'departure' || !ac.requestRunway || !this.runwayChange || this.runwayChange.state !== 'planned') return '';
+    return ac.requestRunway === ac.runway.name ? `, asks to keep ${ac.runway.name}` : `, requests ${ac.requestRunway}`;
+  }
+
+  /**
+   * Departure runways a departure may be given now: during a planned runway change, the old one (still in use
+   * until its traffic has gone) and the new one. Empty otherwise, or once it is on the runway or cleared for
+   * takeoff.
+   */
+  departureRunwayOptions(ac: Aircraft): string[] {
+    const rc = this.runwayChange;
+    if (rc?.state !== 'planned' || ac.kind !== 'departure' || ac.takeoffCleared) return [];
+    if (!(ac.phase === 'taxi' || (ac.phase === 'holding' && (ac.waitReason === 'holdingPoint' || ac.waitReason === 'stand')))) return [];
+    if (ac.crossCleared.size || this.airport.runways.some((r) => inRunwayStrip(r, ac.pos))) return [];
+    const names = [...new Set([rc.from.departure, rc.to.departure])];
+    return names.length > 1 && names.includes(ac.runway.name) ? names : [];
+  }
+
+  /** A departure that can be sent to the other departure runway now (see departureRunwayOptions). */
+  canReTaxi(ac: Aircraft): boolean {
+    return this.departureRunwayOptions(ac).length > 1;
+  }
+
+  /**
+   * A new taxi clearance to the other departure runway during a runway change (FAA 7110.65 3-7-2: a taxi
+   * clearance names the runway and route; ICAO Doc 4444 12.3.4.7). At the holding point the aircraft turns
+   * around (run-up / holding bay); a taxiing aircraft takes the route from the next turn it can make, or,
+   * when stopped, turns around. Sending a crew to the old runway needs them to accept its tailwind.
+   */
+  private reTaxi(ac: Aircraft, cmd: Command): CommandResult {
+    const name = cmd.runway!.toUpperCase();
+    const rc = this.runwayChange!;
+    const phrase = this.icao ? `${ac.spoken}, taxi to holding point runway ${name}.` : `${ac.spoken}, runway ${name}, taxi.`;
+    if (!this.departureRunwayOptions(ac).includes(name)) {
+      this.atc(ac, phrase);
+      this.pilot(ac, `${ac.spoken}, say again the runway? Is runway ${name} in use?`, 'warn');
+      return { ok: false, message: `Runway ${name} is not a departure runway now: use ${this.departureRunwayOptions(ac).join(' or ')}.` };
+    }
+    const target = findRunwayEnd(this.airport, name);
+    if (name === rc.from.departure && !this.acceptsTailwind(ac, target.end)) {
+      this.atc(ac, phrase);
+      this.pilot(ac, `Unable, ${ac.spoken}, the tailwind on ${name} is beyond our limits. Request runway ${rc.to.departure}.`, 'warn');
+      ac.requestRunway = rc.to.departure;
+      return { ok: false, message: `${ac.callsign} can't accept the ${Math.round(this.tailwindNow(target.end))} kt tailwind on ${name}.` };
+    }
+    const saved = { runway: ac.runway, runwayId: ac.runwayId, entry: ac.entry };
+    ac.runway = target.end;
+    ac.runwayId = target.runway.id;
+    ac.entry = null;
+    this.twoWayTaxi = true;
+    let p: { phrase: string } | { error: string };
+    try {
+      p = ac.phase === 'taxi' ? this.amendTaxi(ac, cmd, true) : this.commandTaxi(ac, cmd);
+    } finally {
+      this.twoWayTaxi = false;
+    }
+    if ('error' in p) {
+      ac.runway = saved.runway;
+      ac.runwayId = saved.runwayId;
+      ac.entry = saved.entry;
+      return { ok: false, message: p.error };
+    }
+    ac.lineUpBehind = null;
+    ac.requestRunway = null;
+    return { ok: true, message: p.phrase };
   }
 
   /** Traffic still using the old configuration: arrivals on final or landing, departures not yet airborne. */
@@ -2866,7 +3010,7 @@ export class Game {
       }
       dest = this.holdFor(ac);
     }
-    const route = findTaxiRoute(ap, start, dest, avoid, this.closedTaxiways, cmd.via);
+    const route = findTaxiRoute(ap, start, dest, avoid, this.closedTaxiways, cmd.via, this.twoWayTaxi);
     if (!route) {
       this.atc(ac, this.phraseFor(ac, 'taxi'));
       if (cmd.via?.length) {
@@ -3826,7 +3970,7 @@ export class Game {
    * another route. Issued as a complete new clearance (FAA 7110.65 3-7-2: the clearance includes the specific
    * route; ICAO Doc 4444 12.3.4.7). The pilot says unable if the new point is behind it or it cannot turn in time.
    */
-  private amendTaxi(ac: Aircraft, cmd: Command): { phrase: string } | { error: string } {
+  private amendTaxi(ac: Aircraft, cmd: Command, turnAround = false): { phrase: string } | { error: string } {
     const ap = this.airport;
     const unable = (atc: string, why: string, tip: string) => {
       this.atc(ac, `${ac.spoken}, ${atc}.`);
@@ -3853,14 +3997,17 @@ export class Game {
     }
     const start = this.taxiStart(ac);
     const dest = ac.kind === 'arrival' ? ac.stand! : entry?.hold ?? ac.runway.holdingPoint;
-    const route = start && findTaxiRoute(ap, start.node, dest, start.avoid, this.closedTaxiways, cmd.via);
+    const route = start && findTaxiRoute(ap, start.node, dest, start.avoid, this.closedTaxiways, cmd.via, this.twoWayTaxi);
     const head = headFor(entry?.name ?? null);
-    if (!start || !route) {
+    // Re-taxi to another runway: a stopped aircraft may turn around and go back the way it came.
+    const back =
+      !route && turnAround && ac.speed < 0.5 && ac.seg + 1 < ac.route.length ? findTaxiRoute(ap, ac.route[ac.seg], dest, undefined, this.closedTaxiways, cmd.via, this.twoWayTaxi) : null;
+    if ((!start || !route) && !back) {
       const passed = ac.kind === 'departure' && entry && !ac.route.slice(ac.seg + 1).includes(entry.hold) && ac.route.slice(0, ac.seg + 1).some((n) => n === entry!.hold || n === entry!.runwayNode);
       const what = cmd.via?.length ? `via ${cmd.via.join(', ')}` : entry ? entry.name : 'that';
       return unable(`${head}${cmd.via?.length ? ` via ${cmd.via.join(', ')}` : ''}`, passed ? `we are already past ${entry!.name}` : `we cannot make ${what} from here without turning around`, passed ? `${entry!.name} is behind ${ac.callsign} now.` : `no route ${what} ahead of ${ac.callsign}: too late to turn, or it needs a U-turn.`);
     }
-    const full = [ac.route[ac.seg], ...start.prefix, ...route];
+    const full = back ? [ac.route[ac.seg + 1], ...back] : [ac.route[ac.seg], ...start!.prefix, ...route!];
     const via = routeTaxiways(ap, full).join(', ');
     const crossings = routeCrossings(ap, full).map((r) => this.activeName.get(r));
     const hs = crossings.length ? `, hold short of runway ${crossings[0]}` : '';

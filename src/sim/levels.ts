@@ -192,7 +192,7 @@ export const LEVELS: LevelDef[] = [
     airport: 'KSAN',
     difficulty: 'Medium',
     blurb:
-      'Hot, dry offshore wind. The sea breeze dies and an easterly Santa Ana sets in: once the tailwind on 27 passes 5 knots, change the airport to runway 9. Finish the traffic on 27 first, then re-taxi the departures.',
+      'Hot, dry offshore wind. The sea breeze dies and an easterly Santa Ana sets in: once the tailwind on 27 passes 5 knots, change the airport to runway 9. Finish the arrivals on 27. Departures already taxiing call you: re-taxi them to 9, or let a crew that accepts the tailwind leave from 27.',
     arrivalRunway: '27',
     departureRunway: '27',
     departureHeading: 290,
