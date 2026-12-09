@@ -3,6 +3,7 @@ import { routeTaxiways } from './airport';
 import { AIRLINES } from './fleet';
 import type { Aircraft, Command, CommandKind, Game, RadioMsg } from './game';
 import { dist, hdgDiff, headingOf, sub } from './geom';
+import { onTug } from './pushback';
 
 /*
  * Ground (taxi) instructions beyond the basic taxi clearance. Sources (see docs/RULES.md §5–6):
@@ -115,6 +116,8 @@ export interface TaxiHost {
   readback(ac: Aircraft, text: string): void;
   /** Score a conflicting sequencing instruction (PENALTY.conflictingInstruction). */
   conflicting(ac: Aircraft, reason: string): void;
+  /** Score a conflict the pilots had to resolve themselves (PENALTY.groundConflict). */
+  groundConflict(ac: Aircraft, reason: string): void;
 }
 
 interface HeadOn {
@@ -141,6 +144,16 @@ function named(e: Edge | undefined): string | null {
   return e && !e.runway && !e.name.startsWith('_') ? e.name : null;
 }
 
+/** At its stand with a push asked for or under way, or pushed and not yet taxiing (pushback.ts). */
+function atStandPushing(ac: Aircraft): boolean {
+  return !!ac.push && ac.phase === 'holding' && ac.waitReason === 'stand';
+}
+
+/** Traffic a follow / give way / behind may name: taxiing, or pushing back onto a taxilane. */
+function isGroundTraffic(ac: Aircraft): boolean {
+  return ac.phase === 'taxi' || atStandPushing(ac);
+}
+
 export class TaxiRules {
   /** Head-on conflict that is stopping each aircraft this step (aircraft id -> other aircraft). */
   private pendingHeadOn = new Map<number, Aircraft>();
@@ -148,6 +161,10 @@ export class TaxiRules {
   private converging = new Map<number, number>();
   /** Aircraft that have reported a circular wait (aircraft id). Not saved: re-reported after a load. */
   private deadlockReported = new Map<number, boolean>();
+  /** A pushing aircraft each taxiing aircraft is stopping for this step (aircraft id -> pushing aircraft). */
+  private pendingPush = new Map<number, Aircraft>();
+  /** Conflicts already reported and scored, "a-b" by aircraft id (head-on pairs, push stops). */
+  private conflictReported = new Set<string>();
 
   constructor(private host: TaxiHost) {}
 
@@ -185,6 +202,8 @@ export class TaxiRules {
 
   /** Nodes the aircraft still has to pass (including the node it is standing on). */
   private pathNodes(ac: Aircraft): Set<string> {
+    // An aircraft at its stand with a push under way (or asked for) will come out onto its taxilane spot.
+    if (atStandPushing(ac)) return new Set([ac.push!.node]);
     const s = new Set(ac.route.slice(ac.seg + 1));
     const here = this.ap.nodes.get(ac.route[ac.seg]);
     if (here && dist(here.pos, ac.pos) < 5) s.add(here.id);
@@ -267,7 +286,10 @@ export class TaxiRules {
 
   /** Route index of the first node ahead of `y` that `x` still has to pass, or -1. */
   private sequenceConflict(y: Aircraft, x: Aircraft): number {
-    if (x.phase !== 'taxi') return -1;
+    if (!isGroundTraffic(x)) return -1;
+    // The traffic has come round behind us on our own taxiway: it can only pass once we move, so the
+    // give way / follow is over (otherwise both would wait for ever).
+    if (this.behindOnOurEdge(x, y)) return -1;
     const xNodes = this.pathNodes(x);
     const cy = this.cumulative(y);
     for (let j = y.seg + 1; j < y.route.length; j++) {
@@ -275,6 +297,19 @@ export class TaxiRules {
       if (xNodes.has(y.route[j])) return j;
     }
     return -1;
+  }
+
+  /** `x` is taxiing behind `y` along the edge `y` is on (same direction), farther from its end. */
+  private behindOnOurEdge(x: Aircraft, y: Aircraft): boolean {
+    if (x.phase !== 'taxi' || y.phase !== 'taxi' || y.seg >= y.route.length - 1) return false;
+    const a = y.route[y.seg];
+    const b = y.route[y.seg + 1];
+    const end = this.ap.nodes.get(b)?.pos;
+    if (!end) return false;
+    for (let i = x.seg; i < Math.min(x.route.length - 1, x.seg + 3); i++) {
+      if (x.route[i] === a && x.route[i + 1] === b) return dist(x.pos, end) > dist(y.pos, end) + 1;
+    }
+    return false;
   }
 
   /** `o` holds clear of `ac`'s path for it, so `ac` may pass it (used by the traffic-ahead check). */
@@ -360,8 +395,40 @@ export class TaxiRules {
     }
     const conv = this.convergingStop(ac, cum);
     if (conv) d = Math.min(d, conv.stop);
+    const push = this.pushStop(ac, cum);
+    if (push) d = Math.min(d, push.stop);
     d = Math.min(d, this.queueStop(ac));
     return d;
+  }
+
+  /**
+   * An aircraft pushing back onto our route ahead (beacon on, tug attached): stop CONFLICT_CLEAR
+   * short of where it comes out (see and avoid, AIM 4-3-18 ¶2), unless already too close to stop.
+   * The push crew does not start a push with us that close (pushback.ts), so that only happens when
+   * we were cleared through after the push had begun.
+   */
+  private pushStop(ac: Aircraft, cum: number[]): { stop: number; other: Aircraft } | null {
+    this.pendingPush.delete(ac.id);
+    let best: { stop: number; other: Aircraft } | null = null;
+    for (const o of this.g.aircraft) {
+      if (o === ac || !onTug(o) || ac.sequence?.cs === o.callsign) continue;
+      const j = ac.route.indexOf(o.push!.node, ac.seg + 1);
+      if (j < 0) continue;
+      const stop = Math.max(0, cum[j] - CONFLICT_CLEAR);
+      if (stop < this.brakingDistance(ac) - 1 && stop > 0) continue; // committed: past before it comes out
+      if (!best || stop < best.stop) best = { stop, other: o };
+    }
+    // Reported only once the aircraft has actually stopped for it (not for a runway hold short nearby).
+    if (best && best.stop < 3) this.pendingPush.set(ac.id, best.other);
+    return best;
+  }
+
+  /** Report a conflict the pilots resolved on their own, once per pair, and score it. */
+  private seeAndAvoid(ac: Aircraft, o: Aircraft, reason: string): void {
+    const key = `${Math.min(ac.id, o.id)}-${Math.max(ac.id, o.id)}`;
+    if (this.conflictReported.has(key)) return;
+    this.conflictReported.add(key);
+    this.host.groundConflict(ac, reason);
   }
 
   /**
@@ -478,6 +545,13 @@ export class TaxiRules {
       ac.headOn = o.id;
       const twy = this.headOnWith(ac, o)?.twy ?? this.currentTaxiway(ac) ?? 'the taxiway';
       this.host.call(ac, `${this.station()}, ${ac.spoken}, traffic head-on on ${twy}, ${this.describe(o)}, request instructions.`, 'warn');
+      this.seeAndAvoid(ac, o, `${ac.callsign} and ${o.callsign} met head-on on ${twy} and had to stop (sequence them before their routes meet)`);
+    }
+    const pu = this.pendingPush.get(ac.id);
+    if (pu && !ac.heldByAtc && !this.conflictReported.has(`${Math.min(ac.id, pu.id)}-${Math.max(ac.id, pu.id)}`)) {
+      const gate = this.ap.nodes.get(pu.stand ?? '')?.stand ?? 'the gate';
+      this.host.call(ac, `${this.station()}, ${ac.spoken}, holding, ${this.describe(pu)} across our path.`, 'warn');
+      this.seeAndAvoid(ac, pu, `${ac.callsign} had to stop for ${pu.callsign} pushing back from ${gate} across its path (hold the push, or tell ${ac.callsign} to hold or give way)`);
     }
     const loop = ac.sequence ? this.circularWait(ac) : null;
     if (!loop) this.deadlockReported.delete(ac.id);
@@ -510,6 +584,7 @@ export class TaxiRules {
     this.pendingHeadOn.delete(ac.id);
     this.converging.delete(ac.id);
     this.deadlockReported.delete(ac.id);
+    this.pendingPush.delete(ac.id);
   }
 
   /** Stopped for a taxi instruction and waiting for the controller. */
@@ -573,6 +648,14 @@ export class TaxiRules {
         res.traffic = o.callsign;
       }
     }
+    // An aircraft pushing back (or about to) onto the route ahead.
+    for (const o of this.g.aircraft) {
+      if (o === ac || !atStandPushing(o) || o.push!.state === 'request') continue;
+      const j = ac.route.indexOf(o.push!.node, ac.seg + 1);
+      if (j < 0 || cum[j] > 600 || cum[j] >= best) continue;
+      best = cum[j];
+      res.traffic = o.callsign;
+    }
     return res;
   }
 
@@ -619,7 +702,7 @@ export class TaxiRules {
     if (!cmd.sequence) return null;
     const x = cmd.traffic ? this.g.byCallsign(cmd.traffic) : undefined;
     if (!x || x === ac) return { error: 'say again the traffic' };
-    if (x.phase !== 'taxi') return { error: `we don't see ${x.spoken} taxiing` };
+    if (!isGroundTraffic(x)) return { error: `we don't see ${x.spoken} taxiing` };
     const kind = cmd.sequence;
     const loop = this.circularWait(ac, x);
     const last = loop?.[loop.length - 1];
@@ -658,7 +741,8 @@ export class TaxiRules {
     const airline = AIRLINES[o.callsign.replace(/\d+$/, '')]?.tel;
     const type = TYPE_NAMES[o.type.icao] ?? o.type.icao;
     let where = '';
-    if (forAc) {
+    if (atStandPushing(o) && o.push!.state !== 'request') where = ` pushing back from ${this.ap.nodes.get(o.stand ?? '')?.stand ?? 'the gate'}`;
+    else if (forAc) {
       const h = this.headOnWith(forAc, o);
       const twy = h?.twy ?? this.currentTaxiway(o);
       if (h) where = ` opposite direction on ${twy}`;
@@ -878,7 +962,7 @@ export class TaxiRules {
       case 'behind': {
         const x = this.trafficFor(ac, cmd);
         if (!x || x === ac) return unable('say again the traffic');
-        if (x.phase !== 'taxi') return unable(`we don't see ${x.spoken} taxiing`);
+        if (!isGroundTraffic(x)) return unable(`we don't see ${x.spoken} taxiing`);
         const ok = this.canHoldFor(ac, x);
         if (!ok.ok) return unable(`we are already on ${ok.twy} facing the ${this.describe(x)}, it will have to give way`);
         const loop = this.circularWait(ac, x);

@@ -20,6 +20,25 @@ describe('airport layouts', () => {
     });
   }
 
+  it('no taxiway runs over a stand: an aircraft at the gate (or pushing back) never sits on another route', () => {
+    for (const [icao, make] of Object.entries(AIRPORTS)) {
+      const ap = make();
+      for (const s of ap.stands) {
+        const p = ap.nodes.get(s)!.pos;
+        for (const e of ap.edges) {
+          if (e.from === s || e.to === s) continue;
+          const a = ap.nodes.get(e.from)!.pos;
+          const b = ap.nodes.get(e.to)!.pos;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+          const d = Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
+          expect(d, `${icao} ${s} lies on ${e.name} ${e.from}-${e.to}`).toBeGreaterThan(80);
+        }
+      }
+    }
+  });
+
   it('KLGA departures to runway 13 must cross runway 22', () => {
     const g = new Game(LEVELS.find((l) => l.id === 'lga-crossing')!);
     const route = findTaxiRoute(g.airport, g.airport.stands[0], 'H13')!;

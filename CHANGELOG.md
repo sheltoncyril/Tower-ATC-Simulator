@@ -8,6 +8,28 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Busier ramps: pushbacks and ground conflicts
+- From Medium up, departures start nose-in at the gate and ask for pushback. Approve it with **P**
+  (ICAO "pushback approved", US "push back approved"). The tug pushes the aircraft onto the taxilane,
+  where it starts its engines for 45 s before asking for taxi, blocking the lane all that time.
+- The ground crew won't push into an aircraft taxiing past behind: the push waits and the crew tells
+  you. The strip warns you before you approve ("Request pushback at Gate 23, DAL123 taxiing behind").
+- A taxiing aircraft that meets a push across its path stops short and reports it. Pilots stop rather
+  than collide (AIM 4-3-18), but it costs you 30 points (7110.65 2-1-1, Doc 4444 7.1.1.1). The same goes
+  for two aircraft meeting head-on. Give way / behind / follow can now name an aircraft that is pushing.
+- Busier traffic by difficulty, not more failures: arrivals get gates past aircraft about to push,
+  departures call while arrivals taxi in next to them, and new departures park on an arrival's way in.
+  Easy shifts keep taxi-out gates.
+
+### Fixed
+- A give way to traffic that had come round behind on the same taxiway could leave both waiting for
+  ever (or let one drive through the other). The give way now lapses.
+- Heathrow gate C64 sat on the Terminal 4 link, so an aircraft at that gate blocked the link.
+- A low-fuel emergency could be lost to a random windshear go-around marked "not your fault". It no
+  longer meets random windshear.
+
 ## [0.5.0] - 2026-12-09
 
 ### Emergencies after takeoff
