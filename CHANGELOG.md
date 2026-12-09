@@ -8,6 +8,20 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Re-taxi departures after a runway change
+- When the wind swings and the runway changes, departures already taxiing or waiting at the old runway
+  no longer leave from it automatically. Each crew calls you. Some can accept the tailwind and ask to keep
+  the old runway. Others, and every crew once the tailwind is above 10 kt, ask for the new one and will
+  refuse to take off on the old one.
+- Re-taxi them yourself: "runway 9, taxi", the **Depart from** buttons, or **Shift + Left / Right** then
+  **T**. An aircraft at the holding point turns around. One that is taxiing takes the new route from its
+  next turn, or can turn around once stopped. Re-taxis may run against one-way taxiways, so watch for
+  head-on traffic.
+- The runway change completes once nothing is left on the old runway. A crew that keeps it may still
+  leave from it before then.
+
 ## [0.6.0] - 2026-12-09
 
 ### Busier ramps: pushbacks and ground conflicts

@@ -295,7 +295,19 @@ export function inRunwayStrip(r: Runway, p: Vec, margin = 0): boolean {
  * ICAO Doc 4444 12.3.4.7 "TAXI VIA"). Short connectors between them are fine; other taxiways cost extra so the
  * route sticks to the ones named.
  */
-export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?: string, closed?: ReadonlySet<string>, via: readonly string[] = []): string[] | null {
+/**
+ * Shortest taxi route. `twoWay`: one-way taxiways may be used against their flow, at a cost (a controller's
+ * re-taxi after a runway change: the one-way flows in these models are local procedures, not pavement limits).
+ */
+export function findTaxiRoute(
+  ap: Airport,
+  from: string,
+  to: string,
+  avoidFirst?: string,
+  closed?: ReadonlySet<string>,
+  via: readonly string[] = [],
+  twoWay = false,
+): string[] | null {
   if (from === to && !via.length) return [from];
   const want = via.map((v) => v.toUpperCase());
   // Dijkstra over (node, prev, taxiways of `via` reached) states; the prev forbids immediate reversals.
@@ -321,7 +333,8 @@ export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?
       }
       return path.reverse();
     }
-    for (const e of ap.out.get(cur.node) ?? []) {
+    const against = twoWay ? ap.edges.filter((x) => x.oneway && x.to === cur.node).map((x) => ({ ...x, from: x.to, to: x.from, against: true })) : [];
+    for (const e of [...(ap.out.get(cur.node) ?? []), ...against]) {
       if (e.runway) continue;
       if (closed?.has(e.name)) continue;
       if (e.to === cur.prev) continue;
@@ -336,7 +349,7 @@ export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?
       const nk = key(e.to, cur.node, k);
       // Small penalty for runway crossings so routes prefer staying off runways.
       const crossPenalty = ap.nodes.get(e.to)!.runways.length ? 400 : 0;
-      const nc = cur.cost + e.length + crossPenalty + extra;
+      const nc = cur.cost + e.length + crossPenalty + extra + ('against' in e ? 200 + e.length : 0);
       if (nc < (best.get(nk) ?? Infinity)) {
         best.set(nk, nc);
         parent.set(nk, ck);
@@ -351,7 +364,7 @@ export function findTaxiRoute(ap: Airport, from: string, to: string, avoidFirst?
 export function routeTaxiways(ap: Airport, route: string[]): string[] {
   const names: string[] = [];
   for (let i = 0; i < route.length - 1; i++) {
-    const e = (ap.out.get(route[i]) ?? []).find((x) => x.to === route[i + 1]);
+    const e = (ap.out.get(route[i]) ?? []).find((x) => x.to === route[i + 1]) ?? (ap.out.get(route[i + 1]) ?? []).find((x) => x.to === route[i]);
     if (!e || e.runway || e.name.startsWith('_')) continue;
     if (names[names.length - 1] !== e.name) names.push(e.name);
   }

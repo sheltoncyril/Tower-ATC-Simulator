@@ -48,6 +48,11 @@ export function botTick(g: Game): void {
       if (!done && traffic?.phase !== 'taxi') g.issue({ callsign: cs, kind: g.icao ? 'taxi' : 'continueTaxi' });
       continue;
     }
+    // After a runway change: a crew that cannot take the old runway's tailwind is re-taxied to the new one.
+    if (ac.kind === 'departure' && ac.requestRunway && ac.requestRunway !== ac.runway.name && g.canReTaxi(ac) && ac.speed < 0.5) {
+      g.issue({ callsign: cs, kind: 'taxi', runway: ac.requestRunway });
+      continue;
+    }
     // Pushback (pushback.ts): only once no taxiing aircraft will pass behind the stand.
     if (cmds.includes('pushback') && !g.pushCrossingTraffic(ac)) g.issue({ callsign: cs, kind: 'pushback' });
     // An aircraft pushing back (or pushed, starting engines) on the route ahead: give way to it.
@@ -57,7 +62,7 @@ export function botTick(g: Game): void {
       const seq = cmds.find((k) => k === 'giveWay' || k === 'behind');
       if (o?.push && o.phase === 'holding' && o.push.state !== 'request' && seq) g.issue({ callsign: cs, kind: seq, traffic: o.callsign });
     }
-    if (cmds.includes('taxi') && ac.phase !== 'taxi') g.issue({ callsign: cs, kind: 'taxi' });
+    if (cmds.includes('taxi') && ac.phase !== 'taxi' && ac.waitReason !== 'holdingPoint') g.issue({ callsign: cs, kind: 'taxi' });
     if (ac.phase === 'taxi' && ac.waitingCross && cmds.includes('cross')) {
       if (!g.runwayClosed(ac.waitingCross) && !runwayBusy(ac.waitingCross, ac) && !arrivalSoon(ac.waitingCross, 3500)) g.issue({ callsign: cs, kind: 'cross' });
     }
