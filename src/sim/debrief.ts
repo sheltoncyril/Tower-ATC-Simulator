@@ -45,6 +45,18 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Clearances onto a closed runway',
     tip: 'Once airport operations need a runway for an inspection, no landing, takeoff, line-up or crossing clearances on it until they report it clear. Send close-in arrivals around and hold departures at the holding point.',
   },
+  unnecessaryStop: {
+    title: 'Rolling departure stopped without a reason',
+    tip: 'Once the takeoff roll has started, cancel a takeoff clearance only for safety (FAA 7110.65 3-9-11). A reject is risky in itself: the crew may be close to V1. Stop a rolling aircraft only for something in its way: traffic or a vehicle on the runway, crossing traffic, or traffic on a crossing runway. Say why: "cancel takeoff clearance, traffic on the runway". ICAO: "(call sign) STOP IMMEDIATELY (call sign) STOP IMMEDIATELY" (Doc 4444 12.3.4.11).',
+  },
+  unnecessaryHighSpeedStop: {
+    title: 'High-speed stop without a reason',
+    tip: 'Only about 2% of rejected takeoffs start above 120 kt, but they cause most of the overruns (FAA Takeoff Safety Training Aid). Above 80 kt a stop means hot brakes, possible tyre deflation, a tow and a runway inspection. Past V1 the crew will continue whatever you say. Stop a fast aircraft only for a real hazard ahead.',
+  },
+  fireLate: {
+    title: 'Fire services alerted late',
+    tip: 'When a crew stops with a fire warning or hot brakes and asks for fire services, the tower raises the crash alarm at once (key M). Fire crews must reach the runway within 3 minutes of the alarm (ICAO Annex 14 9.2, 14 CFR 139.319), so every second you wait adds to theirs.',
+  },
   inspectionDelayed: {
     title: 'Runway inspection delayed',
     tip: 'After a bird strike or debris report the runway must be checked before the next aircraft uses it. Give it up promptly: stop clearing aircraft onto it and let the vehicle in.',

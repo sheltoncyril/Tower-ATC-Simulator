@@ -42,6 +42,7 @@ const ABBREVIATIONS: Partial<Record<CommandKind, string[]>> = {
   continueTaxi: ['ct', 'cont'],
   cross: ['cr', 'xr'],
   cancelTakeoff: ['ctc', 'stop', 'abort'],
+  alertFire: ['fire', 'afs', 'crash'],
   correctReadback: ['neg'],
   holdShortOf: ['hs', 'hso'],
   follow: ['fol'],
@@ -110,7 +111,10 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
         out.push({ kind: k, phrase: 'go around' });
         break;
       case 'cancelTakeoff':
-        out.push({ kind: k, phrase: ac.phase === 'takeoff' ? 'stop immediately' : 'cancel takeoff clearance' });
+        out.push({ kind: k, phrase: ac.phase === 'takeoff' ? (game.icao ? 'stop immediately' : 'cancel takeoff clearance') : 'cancel takeoff clearance' });
+        break;
+      case 'alertFire':
+        out.push({ kind: k, phrase: game.icao ? 'fire services alerted' : 'emergency equipment on the way' });
         break;
       case 'correctReadback':
         out.push({ kind: k, phrase: 'negative, verify readback' });

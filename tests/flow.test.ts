@@ -131,16 +131,14 @@ describe('emergencies', () => {
     expect(g.score).toBe(250);
   });
 
-  it('a rejected takeoff stops on the runway and can taxi back', () => {
+  it('a rejected takeoff (fire warning) stops on the runway and is towed off once fire services check it', () => {
     const g = quietGame();
     const ac = g.spawnDeparture({ emergency: 'rejectedTakeoff' })!;
     g.issue({ callsign: ac.callsign, kind: 'taxi' });
     expect(runUntil(g, () => ac.waitReason === 'holdingPoint', 600)).toBe(true);
     g.issue({ callsign: ac.callsign, kind: 'clearTakeoff' });
-    expect(runUntil(g, () => ac.waitReason === 'runway', 200)).toBe(true);
-    expect(g.issue({ callsign: ac.callsign, kind: 'taxi' }).ok).toBe(true);
-    expect(runUntil(g, () => ac.waitReason === 'holdingPoint', 900)).toBe(true);
-    g.issue({ callsign: ac.callsign, kind: 'clearTakeoff' });
-    expect(runUntil(g, () => g.completed === 1, 400)).toBe(true);
+    expect(runUntil(g, () => g.available(ac).includes('alertFire'), 200)).toBe(true);
+    expect(g.issue({ callsign: ac.callsign, kind: 'alertFire' }).ok).toBe(true);
+    expect(runUntil(g, () => g.completed === 1, 900)).toBe(true);
   });
 });

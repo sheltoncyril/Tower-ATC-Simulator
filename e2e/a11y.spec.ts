@@ -126,3 +126,29 @@ test('no mouse: an emergency is given another runway with Shift+Left/Right then 
   await expect.poll(() => page.evaluate((c) => (window as any).__atc.game.byCallsign(c)?.runway.name, cs)).toBe('09');
   await expect.poll(() => page.evaluate((c) => (window as any).__atc.game.byCallsign(c)?.landingCleared, cs)).toBe(true);
 });
+
+test('no mouse: S stops a rolling departure, M alerts the fire services', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('0');
+  // A departure already rolling at about 100 kt (set up directly: taxiing there takes minutes).
+  const cs = await page.evaluate(() => {
+    const g = (window as any).__atc.game;
+    g.aircraft = [];
+    const ac = g.spawnDeparture();
+    g.issue({ callsign: ac.callsign, kind: 'taxi' });
+    for (let i = 0; i < 20000 && ac.waitReason !== 'holdingPoint'; i++) g.step(0.1);
+    g.issue({ callsign: ac.callsign, kind: 'clearTakeoff' });
+    for (let i = 0; i < 2000 && !(ac.phase === 'takeoff' && ac.speed * 1.94384 > 100); i++) g.step(0.1);
+    return ac.callsign;
+  });
+  for (let i = 0; i < 6 && (await page.evaluate(() => (window as any).__atc.selected)) !== cs; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.popup .cmd-cancelTakeoff')).toBeVisible();
+  await page.keyboard.press('s');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft[0]?.rto?.cause)).toBe('atc');
+  await page.keyboard.press('4');
+  await expect(page.locator('.popup .cmd-alertFire')).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press('m');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft[0]?.rto?.fire)).toBe('alerted');
+});

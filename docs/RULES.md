@@ -544,8 +544,43 @@ in split mode (3-1-3). No "report vacated" yet.
   **S2.** FAA phraseology should be "(call sign), cancel takeoff clearance, (reason)". "Stop
   immediately" is not in 7110.65 §3-9 as read; it is ICAO wording. Whether FAA has a "stop" phrase
   elsewhere is **UNVERIFIED**.
-- **Code: Partly.** ICAO wording is exact. The FAA wording uses "hold position, cancel takeoff
-  clearance" and "stop immediately" without a reason. There is no penalty for an unnecessary cancel.
+- **Code: Yes (v0.4.0, game.ts `stopTakeoff`, `stopReason`; tests/rejected-takeoff.test.ts).** ICAO wording is
+  exact. FAA wording during the roll is now "(call sign), cancel takeoff clearance, (reason)", the reason
+  being the hazard the game found (traffic on the runway, a vehicle, crossing traffic, traffic on a
+  crossing runway, opposite-direction traffic inside the cutoff). The instruction is available for the
+  whole roll. Past V1 (modelled as 95% of rotation speed) the crew replies "unable, continuing" (the
+  captain's authority, ICAO Annex 6 4.5.1; IFALPA 09SAB009 on ATC-ordered rejects near V1). A stop with no
+  hazard costs `unnecessaryStop` (−60) below 80 kt and `unnecessaryHighSpeedStop` (−150) at 80 kt or more;
+  a stop for a real hazard earns `goodStop` (+25). A controller-ordered stop at 80 kt or more has the same
+  consequences as any high-energy reject (§8b).
+
+## 8b. Rejected takeoffs (pilot-initiated) and fire services
+
+- **How often and how fast.** FAA *Takeoff Safety Training Aid* (1993), §2.2.1: *"one in 3,000 takeoff
+  attempts ends with an RTO"*; over 75% are initiated at 80 kt or less and *"about 2% of the RTOs are
+  initiated at speeds above 120 knots"*. Causes (§2.2.4): engine failures, tyre failures, warnings and
+  other indications. [PDF](https://www.faa.gov/sites/faa.gov/files/takeoff_safety.pdf)
+- **Fire services.** The tower alerts the rescue and fire-fighting service (ICAO Annex 11 ch. 5 alerting
+  service; local airport emergency plan, 14 CFR 139.325). Response time: ICAO Annex 14 Vol I §9.2 and
+  14 CFR 139.319 (i) require at most 3 minutes from the alarm (ICAO objective 2 minutes). The exact
+  Annex 14 paragraph number was not re-read here (**UNVERIFIED** numbering).
+- **After a high-energy stop.** Hot brakes and possible tyre deflation (fuse plugs) or failure
+  (SKYbrary *Rejected Take Off*); the aircraft usually needs a check by fire services and often a tow.
+  Debris or bird remains mean a runway inspection before the runway is used again.
+- **Simulator rule.**
+  - Every takeoff roll outside tutorials draws one chance in 3,000 (`RTO_RATE`; a level can override with
+    `rejectedTakeoffChance`). The speed follows the TSTA mix: 76% at 30–79 kt, 22% at 80–120 kt, 2%
+    from 120 kt to V1. Below 80 kt the cause is a configuration warning, a master caution or a bird
+    strike; at 80 kt or more an engine failure, tyre burst, bird strike or engine fire warning. The
+    scripted reject in emergency levels is an engine fire warning at 65% of rotation speed (about 90 kt).
+  - Below 80 kt (not a fire warning): the crew runs the checklist for 30 s, then asks to taxi back to the
+    holding point. A bird strike still leads to a runway inspection once it is off the runway.
+  - At 80 kt or more, or a fire warning: the crew asks for fire services and approach holds new arrivals
+    (`disabledOn`). The controller presses the crash alarm (key **M**, "fire services alerted" /
+    "emergency equipment is on the way"); `fireLate` (−100) if not within 30 s of the request, and
+    nobody comes until it is pressed. Fire services arrive 90 s after the alarm, check for 90 s, then the
+    aircraft is towed back to the stand (150 s) and operations inspect the runway.
+  - The game always tows after a high-energy stop; in reality a crew may taxi clear on cool enough brakes.
 
 ## 9. Go-around
 
