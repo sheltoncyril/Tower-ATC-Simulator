@@ -416,6 +416,16 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
   short of the first node ahead that the traffic still has to pass and resumes once it has passed (or
   is no longer taxiing). Default traffic for the buttons: the aircraft met head-on, else the nearest
   aircraft about to cross or join the route ahead.
+- **Cancelling a sequence.** "Continue taxiing" (FAA 3-7-2 ¶1) or a re-issued taxi instruction (ICAO,
+  Doc 4444 12.3.4.7) replaces the earlier instruction, so it also ends a follow / give way / behind. It is
+  offered (key C, or T at ICAO airports) whenever an aircraft is stopped for one.
+- **Circular waits.** A follow / give way / behind that would close a loop (A waits for B, B already waits
+  for A) is queried by the pilot and not obeyed: "confirm give way to the …? We understood the … was told
+  to give way to us." A pilot uncertain of a clearance must ask (14 CFR 91.123(a); SERA.8015(b)(2):
+  inform ATC if a clearance is not satisfactory). Penalty: -20 (conflictingInstruction). A hold that was
+  only implied by "continue taxiing" to the other aircraft is not queried: the new instruction swaps the
+  order. A loop that exists anyway (an older save) is reported once ("… it appears to be holding for us,
+  request instructions") and broken with the resume instruction.
 - **Head-on.** Two taxiing aircraft whose routes use the same taxiway in opposite directions (within
   800 m) both stop clear of the other's path (SERA.3210(d)(1)(i) "each shall stop") and call "(Airport)
   Ground, (callsign), traffic head-on on B, (traffic), request instructions". Resolve with give way /
@@ -429,6 +439,59 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
   runs (up to 1,000 s within 30 m per shift); after it, none.
 - **Expedite.** FAA "taxi without delay" / ICAO "expedite taxi" (pilot "Without delay" / "Expediting"):
   1.3 × taxi speed until the next stop. Not offered to an aircraft stopped for an instruction.
+
+### (f) Pushback and ramp conflicts (added 2026-12-09; src/sim/pushback.ts, src/sim/traffic.ts)
+
+Sources, read 2026-12-09:
+
+- UK AMC1 SERA.14001 Appendix 1 1.4.4 (push back procedures; same as Doc 4444 12.3.4.6): a) pilot
+  *"[aircraft location] REQUEST PUSHBACK"*, b) *"PUSHBACK APPROVED"*, c) *"STAND BY"*, d) *"PUSHBACK AT OWN
+  DISCRETION"*, e) *"EXPECT (number) MINUTES DELAY DUE (reason)"*.
+- FAA: 7110.65 3-7 has no pushback wording ("push back", "pushback" and "gate" do not appear). 3-7-1
+  covers movement *"on the movement area"*; gates are non-movement areas handled by ramp control.
+- AIM 4-3-18 ¶2: ATC taxi instructions are *"predicated on known traffic"*, and *"it is the responsibility
+  of the pilot to avoid collision with other aircraft"*; ¶2 item 2: *"Proper effective scanning for other
+  aircraft, surface vehicles, or other objects should be continuously exercised"*.
+- 7110.65 2-1-1: *"The primary purpose of the ATC system is to prevent a collision involving aircraft
+  operating in the system."* Doc 4444 7.1.1.1: aerodrome control towers *"shall issue information and
+  clearances to aircraft under their control"* to prevent collisions between b) *"aircraft operating on
+  the manoeuvring area"*.
+
+Simulator rules:
+
+- **P1.** From Medium up, departures start nose-in at their stand and ask for pushback (ICAO
+  "(stand), information X, request pushback"; US "(gate), request push back, information X"). Key **P**
+  approves it: ICAO "pushback approved"; US "push back approved". The US wording is ramp-control
+  wording, not 7110.65: the game has no separate ramp position, so the player approves pushes at US
+  airports too (an interpretation). Not answering is the game's "stand by". Easy shifts keep taxi-out
+  stands (the aircraft taxis straight out); tutorials never push.
+- **P2.** After approval the tug connects (15 s), pushes the aircraft back onto its taxilane spot at
+  walking pace (1.5 m/s) and swings the nose the way it will taxi; engines start there (45 s) and only
+  then does the crew ask for taxi. The aircraft blocks the taxilane the whole time.
+- **P3.** The push crew does not push into an aircraft taxiing past behind (closer than 90 m, or due to
+  reach the spot within 250 m of its route): the push waits, and the crew says so once.
+- **P4.** A taxiing aircraft that meets a push across its path stops 60 m short of it rather than
+  collide (AIM 4-3-18 ¶2) and reports it. A conflict the pilots had to resolve themselves costs the
+  controller **-30** (`groundConflict`, 7110.65 2-1-1 / Doc 4444 7.1.1.1 b), once per pair. No penalty when
+  the aircraft was told to hold position or to give way to / pass behind / follow the pushing aircraft
+  (follow / give way / behind may name an aircraft that is pushing). The same penalty applies when two
+  aircraft meet head-on on a taxiway and have to stop and ask (§5 e).
+- **P5.** Before approving, the strip warns of traffic that will pass behind ("Request pushback at Gate
+  23, DAL123 taxiing behind"). The game decides nothing: hold the push, or sequence the taxiing aircraft.
+- **P6 (traffic director, not a failure).** Busy ramps are arranged on purpose, with a chance by
+  difficulty (Easy 0.2, Medium 0.45, Hard 0.65, Expert 0.8; `LevelDef.groundConflicts` overrides): an
+  arrival is given a gate whose route passes a departure waiting to push or on its taxilane; a new
+  departure is parked at a gate on the route of an arrival taxiing in; and when an arrival starts taxiing
+  in, a departure due within 2 minutes calls now. Random failures keep their real rates (unchanged).
+- **P7.** A give way / follow whose traffic has come round behind on the aircraft's own taxiway lapses:
+  that traffic can only pass once the aircraft moves (before, the two either waited for ever or one
+  drove through the other).
+
+Measured with the test bot (6 seeds of every level): a controller who holds pushes for traffic behind
+and gives way to pushing aircraft meets 15 to 31 push decisions per 6 Medium-to-Expert shifts and no
+`groundConflict` penalty; approving every push at once gave 7 to 37 penalties per 3 shifts. Before this
+change no level produced any head-on or push conflict, because every airport is modelled with one-way
+standard taxi flows. Head-on meetings still only happen on routes the player chooses.
 
 ---
 

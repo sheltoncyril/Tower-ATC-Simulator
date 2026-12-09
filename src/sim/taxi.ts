@@ -3,6 +3,7 @@ import { routeTaxiways } from './airport';
 import { AIRLINES } from './fleet';
 import type { Aircraft, Command, CommandKind, Game, RadioMsg } from './game';
 import { dist, hdgDiff, headingOf, sub } from './geom';
+import { onTug } from './pushback';
 
 /*
  * Ground (taxi) instructions beyond the basic taxi clearance. Sources (see docs/RULES.md §5–6):
@@ -32,6 +33,18 @@ import { dist, hdgDiff, headingOf, sub } from './geom';
  * report the traffic and ask for instructions. The controller resolves it with give way / follow /
  * behind (the other aircraft then proceeds) or with "continue taxiing" / a re-issued taxi
  * instruction (the other aircraft then waits for it to pass).
+ *
+ * Cancelling a sequence. A new instruction replaces the old one: "continue taxiing" (FAA 3-7-2 ¶1)
+ * or a re-issued taxi instruction (Doc 4444 12.3.4.7) also ends a follow / give way / behind, so
+ * the controller can always get an aircraft moving again.
+ *
+ * Circular waits. Telling A to give way to B while B is already giving way to (or following, or
+ * behind) A would leave both waiting for ever. A pilot who is uncertain of a clearance must ask
+ * (14 CFR 91.123(a): "shall immediately request clarification from ATC"; SERA.8015(b)(2): the
+ * pilot "shall inform ATC if an air traffic control clearance is not satisfactory"), so the pilot
+ * queries it instead of complying and the controller is penalised a little for the conflicting
+ * instruction. A circular wait that exists anyway (e.g. from an older saved shift) is reported by
+ * the pilots, who ask for instructions; "continue taxiing" / a re-issued taxi resolves it.
  */
 
 export type SequenceKind = 'follow' | 'giveWay' | 'behind';
@@ -101,6 +114,10 @@ export interface TaxiHost {
   pilot(ac: Aircraft, text: string, tone?: RadioMsg['tone']): void;
   call(ac: Aircraft, text: string, tone?: RadioMsg['tone']): void;
   readback(ac: Aircraft, text: string): void;
+  /** Score a conflicting sequencing instruction (PENALTY.conflictingInstruction). */
+  conflicting(ac: Aircraft, reason: string): void;
+  /** Score a conflict the pilots had to resolve themselves (PENALTY.groundConflict). */
+  groundConflict(ac: Aircraft, reason: string): void;
 }
 
 interface HeadOn {
@@ -128,11 +145,27 @@ function named(e: Edge | undefined): string | null {
   return e && !e.runway && !e.name.startsWith('_') ? e.name : null;
 }
 
+/** At its stand with a push asked for or under way, or pushed and not yet taxiing (pushback.ts). */
+function atStandPushing(ac: Aircraft): boolean {
+  return !!ac.push && ac.phase === 'holding' && ac.waitReason === 'stand';
+}
+
+/** Traffic a follow / give way / behind may name: taxiing, or pushing back onto a taxilane. */
+function isGroundTraffic(ac: Aircraft): boolean {
+  return ac.phase === 'taxi' || atStandPushing(ac);
+}
+
 export class TaxiRules {
   /** Head-on conflict that is stopping each aircraft this step (aircraft id -> other aircraft). */
   private pendingHeadOn = new Map<number, Aircraft>();
   /** Converging traffic each aircraft is giving way to this step (aircraft id -> other aircraft id). */
   private converging = new Map<number, number>();
+  /** Aircraft that have reported a circular wait (aircraft id). Not saved: re-reported after a load. */
+  private deadlockReported = new Map<number, boolean>();
+  /** A pushing aircraft each taxiing aircraft is stopping for this step (aircraft id -> pushing aircraft). */
+  private pendingPush = new Map<number, Aircraft>();
+  /** Conflicts already reported and scored, "a-b" by aircraft id (head-on pairs, push stops). */
+  private conflictReported = new Set<string>();
 
   constructor(private host: TaxiHost) {}
 
@@ -170,6 +203,8 @@ export class TaxiRules {
 
   /** Nodes the aircraft still has to pass (including the node it is standing on). */
   private pathNodes(ac: Aircraft): Set<string> {
+    // An aircraft at its stand with a push under way (or asked for) will come out onto its taxilane spot.
+    if (atStandPushing(ac)) return new Set([ac.push!.node]);
     const s = new Set(ac.route.slice(ac.seg + 1));
     const here = this.ap.nodes.get(ac.route[ac.seg]);
     if (here && dist(here.pos, ac.pos) < 5) s.add(here.id);
@@ -252,7 +287,10 @@ export class TaxiRules {
 
   /** Route index of the first node ahead of `y` that `x` still has to pass, or -1. */
   private sequenceConflict(y: Aircraft, x: Aircraft): number {
-    if (x.phase !== 'taxi') return -1;
+    if (!isGroundTraffic(x)) return -1;
+    // The traffic has come round behind us on our own taxiway: it can only pass once we move, so the
+    // give way / follow is over (otherwise both would wait for ever).
+    if (this.behindOnOurEdge(x, y)) return -1;
     const xNodes = this.pathNodes(x);
     const cy = this.cumulative(y);
     for (let j = y.seg + 1; j < y.route.length; j++) {
@@ -260,6 +298,19 @@ export class TaxiRules {
       if (xNodes.has(y.route[j])) return j;
     }
     return -1;
+  }
+
+  /** `x` is taxiing behind `y` along the edge `y` is on (same direction), farther from its end. */
+  private behindOnOurEdge(x: Aircraft, y: Aircraft): boolean {
+    if (x.phase !== 'taxi' || y.phase !== 'taxi' || y.seg >= y.route.length - 1) return false;
+    const a = y.route[y.seg];
+    const b = y.route[y.seg + 1];
+    const end = this.ap.nodes.get(b)?.pos;
+    if (!end) return false;
+    for (let i = x.seg; i < Math.min(x.route.length - 1, x.seg + 3); i++) {
+      if (x.route[i] === a && x.route[i + 1] === b) return dist(x.pos, end) > dist(y.pos, end) + 1;
+    }
+    return false;
   }
 
   /** `o` holds clear of `ac`'s path for it, so `ac` may pass it (used by the traffic-ahead check). */
@@ -270,6 +321,33 @@ export class TaxiRules {
       return !!h && !h.committed;
     }
     return false;
+  }
+
+  /**
+   * The chain of aircraft `ac` waits for through follow / give way / behind, if it leads back to
+   * `ac` (a circular wait: nobody in it can move). `first` is the traffic `ac` would wait for;
+   * default: its current sequence.
+   */
+  circularWait(ac: Aircraft, first?: Aircraft): Aircraft[] | null {
+    const chain: Aircraft[] = [];
+    let next: Aircraft | undefined = first ?? (ac.sequence ? this.g.byCallsign(ac.sequence.cs) : undefined);
+    while (next && next.phase === 'taxi' && chain.length < 12) {
+      if (next === ac) return chain;
+      if (chain.includes(next)) return null;
+      chain.push(next);
+      next = next.sequence ? this.g.byCallsign(next.sequence.cs) : undefined;
+    }
+    return null;
+  }
+
+  /** Stopped in a circular wait (see circularWait) and so waiting for the controller. */
+  private deadlocked(ac: Aircraft): boolean {
+    return ac.phase === 'taxi' && ac.speed < 0.5 && !!this.circularWait(ac);
+  }
+
+  /** Stopped for a follow / give way / behind (the controller may cancel it with a resume). */
+  waitingForTraffic(ac: Aircraft): boolean {
+    return ac.phase === 'taxi' && !!ac.sequence && ac.speed < 0.5;
   }
 
   /** May `y` be told to hold for `x`? Not when `y` already stands on `x`'s path and `x` could hold instead. */
@@ -318,8 +396,40 @@ export class TaxiRules {
     }
     const conv = this.convergingStop(ac, cum);
     if (conv) d = Math.min(d, conv.stop);
+    const push = this.pushStop(ac, cum);
+    if (push) d = Math.min(d, push.stop);
     d = Math.min(d, this.queueStop(ac));
     return d;
+  }
+
+  /**
+   * An aircraft pushing back onto our route ahead (beacon on, tug attached): stop CONFLICT_CLEAR
+   * short of where it comes out (see and avoid, AIM 4-3-18 ¶2), unless already too close to stop.
+   * The push crew does not start a push with us that close (pushback.ts), so that only happens when
+   * we were cleared through after the push had begun.
+   */
+  private pushStop(ac: Aircraft, cum: number[]): { stop: number; other: Aircraft } | null {
+    this.pendingPush.delete(ac.id);
+    let best: { stop: number; other: Aircraft } | null = null;
+    for (const o of this.g.aircraft) {
+      if (o === ac || !onTug(o) || ac.sequence?.cs === o.callsign) continue;
+      const j = ac.route.indexOf(o.push!.node, ac.seg + 1);
+      if (j < 0) continue;
+      const stop = Math.max(0, cum[j] - CONFLICT_CLEAR);
+      if (stop < this.brakingDistance(ac) - 1 && stop > 0) continue; // committed: past before it comes out
+      if (!best || stop < best.stop) best = { stop, other: o };
+    }
+    // Reported only once the aircraft has actually stopped for it (not for a runway hold short nearby).
+    if (best && best.stop < 3) this.pendingPush.set(ac.id, best.other);
+    return best;
+  }
+
+  /** Report a conflict the pilots resolved on their own, once per pair, and score it. */
+  private seeAndAvoid(ac: Aircraft, o: Aircraft, reason: string): void {
+    const key = `${Math.min(ac.id, o.id)}-${Math.max(ac.id, o.id)}`;
+    if (this.conflictReported.has(key)) return;
+    this.conflictReported.add(key);
+    this.host.groundConflict(ac, reason);
   }
 
   /**
@@ -436,6 +546,26 @@ export class TaxiRules {
       ac.headOn = o.id;
       const twy = this.headOnWith(ac, o)?.twy ?? this.currentTaxiway(ac) ?? 'the taxiway';
       this.host.call(ac, `${this.station()}, ${ac.spoken}, traffic head-on on ${twy}, ${this.describe(o)}, request instructions.`, 'warn');
+      this.seeAndAvoid(ac, o, `${ac.callsign} and ${o.callsign} met head-on on ${twy} and had to stop (sequence them before their routes meet)`);
+    }
+    const pu = this.pendingPush.get(ac.id);
+    if (pu && !ac.heldByAtc && !this.conflictReported.has(`${Math.min(ac.id, pu.id)}-${Math.max(ac.id, pu.id)}`)) {
+      const gate = this.ap.nodes.get(pu.stand ?? '')?.stand ?? 'the gate';
+      this.host.call(ac, `${this.station()}, ${ac.spoken}, holding, ${this.describe(pu)} across our path.`, 'warn');
+      this.seeAndAvoid(ac, pu, `${ac.callsign} had to stop for ${pu.callsign} pushing back from ${gate} across its path (hold the push, or tell ${ac.callsign} to hold or give way)`);
+    }
+    const loop = ac.sequence ? this.circularWait(ac) : null;
+    if (!loop) this.deadlockReported.delete(ac.id);
+    else if (!this.deadlockReported.has(ac.id)) {
+      // One call per circular wait: the first aircraft in it to stop reports for both.
+      const first = !loop.some((o) => this.deadlockReported.has(o.id));
+      this.deadlockReported.set(ac.id, first);
+      if (first) {
+        const x = loop[0];
+        this.host.call(ac, `${this.station()}, ${ac.spoken}, ${this.waitingWord(ac)} the ${this.describe(x)}, it appears to be holding for us, request instructions.`, 'warn');
+      }
+    } else if (this.deadlockReported.get(ac.id) && this.g.t - ac.lastCall > 75 && ac.headOn == null && !ac.holdShort?.reported) {
+      this.host.pilot(ac, `${ac.spoken}, still holding for the ${this.describe(loop[0])}, request instructions.`, 'warn');
     }
     if (ac.holdShort?.reported && ac.headOn == null && this.g.t - ac.lastCall > 75) {
       this.host.pilot(ac, `${ac.spoken}, still holding short of ${this.twyWord()}${ac.holdShort.twy}.`, 'warn');
@@ -454,11 +584,13 @@ export class TaxiRules {
     ac.expedite = null;
     this.pendingHeadOn.delete(ac.id);
     this.converging.delete(ac.id);
+    this.deadlockReported.delete(ac.id);
+    this.pendingPush.delete(ac.id);
   }
 
   /** Stopped for a taxi instruction and waiting for the controller. */
   needsInstruction(ac: Aircraft): boolean {
-    return ac.phase === 'taxi' && (ac.headOn != null || !!ac.holdShort?.reported);
+    return ac.phase === 'taxi' && (ac.headOn != null || !!ac.holdShort?.reported || this.deadlocked(ac));
   }
 
   /** Strip / label status while taxiing, or null to use the default. */
@@ -466,6 +598,7 @@ export class TaxiRules {
     if (ac.phase !== 'taxi') return null;
     if (ac.headOn != null) return 'Traffic head-on, request instructions';
     if (ac.holdShort?.reported) return `Holding short of ${ac.holdShort.twy}`;
+    if (ac.sequence && this.deadlocked(ac)) return `Waiting for ${ac.sequence.cs}, who waits for us: request instructions`;
     if (ac.sequence && ac.speed < 0.5) {
       const what = ac.sequence.kind === 'follow' ? 'Following' : ac.sequence.kind === 'behind' ? 'Holding for' : 'Giving way to';
       return `${what} ${ac.sequence.cs}`;
@@ -516,6 +649,14 @@ export class TaxiRules {
         res.traffic = o.callsign;
       }
     }
+    // An aircraft pushing back (or about to) onto the route ahead.
+    for (const o of this.g.aircraft) {
+      if (o === ac || !atStandPushing(o) || o.push!.state === 'request') continue;
+      const j = ac.route.indexOf(o.push!.node, ac.seg + 1);
+      if (j < 0 || cum[j] > 600 || cum[j] >= best) continue;
+      best = cum[j];
+      res.traffic = o.callsign;
+    }
     return res;
   }
 
@@ -550,7 +691,7 @@ export class TaxiRules {
     if (this.g.icao && cmd.kind === 'continueTaxi') return { ...cmd, kind: 'taxi' };
     // FAA: a bare "taxi" to an aircraft stopped on its route means "continue taxiing"; one naming an
     // intersection or a route (or to an aircraft still rolling) is a new clearance (Game.amendTaxi).
-    if (!this.g.icao && cmd.kind === 'taxi' && cmd.intersection === undefined && !cmd.via?.length && (ac.heldByAtc || this.needsInstruction(ac))) return { ...cmd, kind: 'continueTaxi' };
+    if (!this.g.icao && cmd.kind === 'taxi' && cmd.intersection === undefined && !cmd.via?.length && (ac.heldByAtc || this.needsInstruction(ac) || this.waitingForTraffic(ac))) return { ...cmd, kind: 'continueTaxi' };
     return cmd;
   }
 
@@ -562,11 +703,24 @@ export class TaxiRules {
     if (!cmd.sequence) return null;
     const x = cmd.traffic ? this.g.byCallsign(cmd.traffic) : undefined;
     if (!x || x === ac) return { error: 'say again the traffic' };
-    if (x.phase !== 'taxi') return { error: `we don't see ${x.spoken} taxiing` };
-    const d = this.describe(x);
+    if (!isGroundTraffic(x)) return { error: `we don't see ${x.spoken} taxiing` };
     const kind = cmd.sequence;
+    const loop = this.circularWait(ac, x);
+    const last = loop?.[loop.length - 1];
+    if (last && !last.sequence?.implicit) {
+      this.host.conflicting(ac, `Conflicting taxi instructions: ${[ac, ...loop!].map((a) => a.callsign).join(' → ')} would all wait for each other`);
+      return { error: `confirm ${kind === 'follow' ? 'follow' : kind === 'giveWay' ? 'give way to' : 'behind'} the ${this.describe(x)}? We understood it is waiting for us` };
+    }
+    const d = this.describe(x);
     const text = kind === 'follow' ? `, follow the ${d}` : kind === 'giveWay' ? `, give way to the ${d}` : `, behind the ${d}`;
-    return { text, set: () => (ac.sequence = { kind, cs: x.callsign }) };
+    return {
+      text,
+      set: () => {
+        ac.sequence = { kind, cs: x.callsign };
+        // Traffic only holding because we were told to continue goes ahead now.
+        if (last?.sequence?.implicit) last.sequence = null;
+      },
+    };
   }
 
   /** Which position owns an expedite: Tower for a runway crossing (3-1-3), Ground otherwise. */
@@ -588,7 +742,8 @@ export class TaxiRules {
     const airline = AIRLINES[o.callsign.replace(/\d+$/, '')]?.tel;
     const type = TYPE_NAMES[o.type.icao] ?? o.type.icao;
     let where = '';
-    if (forAc) {
+    if (atStandPushing(o) && o.push!.state !== 'request') where = ` pushing back from ${this.ap.nodes.get(o.stand ?? '')?.stand ?? 'the gate'}`;
+    else if (forAc) {
       const h = this.headOnWith(forAc, o);
       const twy = h?.twy ?? this.currentTaxiway(o);
       if (h) where = ` opposite direction on ${twy}`;
@@ -733,8 +888,9 @@ export class TaxiRules {
     ac.heldByAtc = false;
     ac.holdShort = null;
     ac.headOn = null;
-    // An explicit follow / give way / behind still applies; an implicit hold for traffic does not.
-    if (ac.sequence?.implicit) ac.sequence = null;
+    // The new instruction replaces any follow / give way / behind (see the header).
+    ac.sequence = null;
+    this.deadlockReported.delete(ac.id);
   }
 
   /**
@@ -742,7 +898,9 @@ export class TaxiRules {
    * clear until it has passed. Refused when we already face traffic that cannot hold clear of us.
    */
   private takePriority(ac: Aircraft): { ok: true } | { error: string } {
-    const skip = (o: Aircraft) => o === ac || o.phase !== 'taxi' || o.sequence?.cs === ac.callsign || (!!ac.sequence && !ac.sequence.implicit && ac.sequence.cs === o.callsign);
+    // The resume cancels this aircraft's own follow / give way / behind (release), so it no longer
+    // waits for that traffic: if they are head-on, the traffic now holds clear instead.
+    const skip = (o: Aircraft) => o === ac || o.phase !== 'taxi' || o.sequence?.cs === ac.callsign;
     for (const o of this.g.aircraft) {
       if (skip(o)) continue;
       const mine = this.headOnWith(ac, o);
@@ -750,13 +908,35 @@ export class TaxiRules {
       const theirs = this.headOnWith(o, ac);
       if (theirs?.committed && !mine.committed) return { error: `unable, the ${this.describe(o)} is already on ${mine.twy} opposite direction` };
     }
-    if (ac.sequence?.implicit) ac.sequence = null;
+    ac.sequence = null;
     for (const o of this.g.aircraft) {
       if (skip(o) || !this.headOnWith(ac, o)) continue;
       o.sequence = { kind: this.g.icao ? 'giveWay' : 'behind', cs: ac.callsign, implicit: true };
       o.headOn = null;
     }
     return { ok: true };
+  }
+
+  /** "giving way to" / "following" / "holding for", for the aircraft's own sequence. */
+  private waitingWord(ac: Aircraft): string {
+    const k = ac.sequence?.kind;
+    return k === 'follow' ? 'following' : k === 'giveWay' ? 'giving way to' : 'holding for';
+  }
+
+  /**
+   * The instruction would close a circular wait: the pilot queries it (14 CFR 91.123(a), SERA.8015
+   * (b)(2)) and does not comply. Small penalty: the controller issued conflicting instructions.
+   */
+  private queryCircular(ac: Aircraft, x: Aircraft, loop: Aircraft[], kind: SequenceKind): string {
+    const last = loop[loop.length - 1];
+    const told = last.sequence?.kind === 'follow' ? 'to follow us' : last.sequence?.kind === 'giveWay' ? 'to give way to us' : 'to hold for us';
+    const asked = kind === 'follow' ? 'follow' : kind === 'giveWay' ? 'give way to' : 'hold for';
+    const who = last === x ? `the ${this.describe(x)} was told ${told}` : `the ${this.describe(last)} was told ${told}, and it is waiting for the ${this.describe(x)}`;
+    this.host.pilot(ac, `${this.station()}, ${ac.spoken}, confirm ${asked} the ${this.describe(x)}? We understood ${who}.`, 'warn');
+    const names = [ac, ...loop].map((a) => a.callsign).join(' → ');
+    this.host.conflicting(ac, `Conflicting taxi instructions: ${names} would all wait for each other`);
+    const fix = this.g.icao ? `re-issue ${last.callsign}'s taxi instruction` : `tell ${last.callsign} "continue taxiing"`;
+    return `${ac.callsign} queried it: ${last.callsign} is already waiting for ${ac.callsign}. To change the order, ${fix} first, which cancels its ${last.sequence?.kind === 'follow' ? 'follow' : this.g.icao ? 'give way' : 'hold'}.`;
   }
 
   /** Apply one of the taxi commands handled here. Returns an error message, or null on success. */
@@ -783,9 +963,16 @@ export class TaxiRules {
       case 'behind': {
         const x = this.trafficFor(ac, cmd);
         if (!x || x === ac) return unable('say again the traffic');
-        if (x.phase !== 'taxi') return unable(`we don't see ${x.spoken} taxiing`);
+        if (!isGroundTraffic(x)) return unable(`we don't see ${x.spoken} taxiing`);
         const ok = this.canHoldFor(ac, x);
         if (!ok.ok) return unable(`we are already on ${ok.twy} facing the ${this.describe(x)}, it will have to give way`);
+        const loop = this.circularWait(ac, x);
+        if (loop) {
+          const last = loop[loop.length - 1];
+          // The traffic was only holding because we were told to continue: it is released now.
+          if (last.sequence?.implicit) last.sequence = null;
+          else return this.queryCircular(ac, x, loop, cmd.kind);
+        }
         const d = this.describe(x);
         ac.sequence = { kind: cmd.kind, cs: x.callsign };
         ac.headOn = null;

@@ -14,10 +14,13 @@ test('a departure is re-taxied to the new runway after a runway change, by keybo
     g.aircraft.length = 0;
     const d = g.spawnDeparture();
     d.flags.add('tailwindNo');
-    g.issue({ callsign: d.callsign, kind: 'taxi' });
     // Fast-forward to the Santa Ana (the level's wind shift), keeping only this departure.
     for (let i = 0; i < 20000 && !(d.waitReason === 'holdingPoint' && g.runwayChange?.state === 'planned'); i++) {
       g.aircraft.splice(0, g.aircraft.length, d);
+      // Pushback first where the level uses it, then taxi (before the change, for runway 27).
+      const cmds = g.available(d);
+      if (cmds.includes('pushback')) g.issue({ callsign: d.callsign, kind: 'pushback' });
+      else if (d.phase === 'holding' && d.waitReason === 'stand' && cmds.includes('taxi')) g.issue({ callsign: d.callsign, kind: 'taxi' });
       g.step(0.1);
     }
     app.speedIdx = 0;

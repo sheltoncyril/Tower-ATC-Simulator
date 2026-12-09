@@ -69,6 +69,10 @@ export interface LevelDef {
   birdReturnShare?: number;
   /** Chance per departure of an engine failure on the climb-out (default about 1 in 250,000). */
   engineFailureChance?: number;
+  /** Departures push back from nose-in stands (default: Medium and up; never in tutorials). See pushback.ts. */
+  pushback?: boolean;
+  /** Chance the traffic director arranges a ground conflict (default by difficulty; traffic.ts). */
+  groundConflicts?: number;
   /** Star thresholds as a fraction of the maximum score. */
   seed: number;
 }
