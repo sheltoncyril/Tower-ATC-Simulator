@@ -104,6 +104,8 @@ const C = {
   emergency: '#ff4d4d',
   selected: '#ffffff',
   final: 'rgba(79, 209, 255, 0.35)',
+  /** An emergency's own final and join when it was given another runway. */
+  emergencyFinal: 'rgba(255, 77, 77, 0.55)',
   closed: '#ff5a4f',
   vehicle: '#ffb000',
 };
@@ -464,7 +466,46 @@ export class Canvas2DRenderer implements GameRenderer {
     }
   }
 
+  /** The path an emergency flies to another runway: what is left of its join, then that runway's final. */
+  private drawEmergencyFinals(game: Game): void {
+    const ctx = this.ctx;
+    for (const ac of game.aircraft) {
+      if (ac.phase !== 'final' || ac.runway === game.arrEnd) continue;
+      const end = ac.runway;
+      const dir = dirFromHeading(end.heading);
+      const pts = [end.threshold, sub(end.threshold, { x: dir.x * 3 * M_PER_NM, y: dir.y * 3 * M_PER_NM })];
+      const j = ac.join;
+      const path: { x: number; y: number }[] = [];
+      if (j) {
+        // Points of the join still ahead of the aircraft, nearest first.
+        const done = j.len - (ac.finalDist - j.endDist);
+        path.push(ac.pos);
+        for (let i = 0; i < j.pts.length; i++) if (j.cum[i] > done) path.push(j.pts[i]);
+      }
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = C.emergencyFinal;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const a = this.cam.toScreen(pts[1]);
+      const b = this.cam.toScreen(pts[0]);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      if (path.length > 1) {
+        const p0 = this.cam.toScreen(path[0]);
+        ctx.moveTo(p0.x, p0.y);
+        for (const p of path.slice(1)) {
+          const q = this.cam.toScreen(p);
+          ctx.lineTo(q.x, q.y);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   private drawFinal(game: Game): void {
+    this.drawEmergencyFinals(game);
     const ctx = this.ctx;
     const end = game.arrEnd;
     const dir = dirFromHeading(end.heading);

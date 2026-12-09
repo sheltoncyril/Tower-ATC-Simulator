@@ -27,6 +27,10 @@ export function botTick(g: Game): void {
     // A runway closed for inspection: send close-in uncleared arrivals around, clear nothing onto it.
     const closed = g.runwayClosed(ac.runwayId);
     if (closed && ac.phase === 'final' && !ac.landingCleared && ac.finalDist < 3000 && cmds.includes('goAround')) g.issue({ callsign: cs, kind: 'goAround' });
+    // An emergency crew asking for another runway gets it (14 CFR 91.3) while it can still turn onto it.
+    if (ac.requestRunway && ac.requestRunway !== ac.runway.name && g.canSwitchRunway(ac) && g.runwayUsable(ac, ac.requestRunway)) {
+      g.issue({ callsign: cs, kind: 'continueApproach', runway: ac.requestRunway });
+    }
     if (!closed && cmds.includes('clearLand') && ac.finalDist < 4000) g.issue({ callsign: cs, kind: 'clearLand' });
     // Runway still occupied on short final: send it around (in low visibility the crew would not see it).
     if (ac.phase === 'final' && ac.landingCleared && ac.finalDist < 300 && ac.finalDist > 120) {

@@ -110,3 +110,19 @@ test('no mouse: a departure taxis from an intersection with Left/Right then T', 
   await page.keyboard.press('t');
   await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft.find((a: any) => a.entry)?.entry?.name)).toBe(name);
 });
+
+test('no mouse: an emergency is given another runway with Shift+Left/Right then L', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('0');
+  const cs = await page.evaluate(() => (window as any).__atc.game.spawnArrival({ emergency: 'medical', dist: 8000, force: true }).callsign);
+  for (let i = 0; i < 6 && (await page.evaluate(() => (window as any).__atc.selected)) !== cs; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.popup .pp-runway')).toBeVisible();
+  await expect(page.locator('.popup .pp-runway .picked')).toHaveText(/^27/);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(page.locator('.popup .pp-runway .picked')).toHaveText(/^09/);
+  await page.keyboard.press('l');
+  await expect.poll(() => page.evaluate((c) => (window as any).__atc.game.byCallsign(c)?.runway.name, cs)).toBe('09');
+  await expect.poll(() => page.evaluate((c) => (window as any).__atc.game.byCallsign(c)?.landingCleared, cs)).toBe(true);
+});
