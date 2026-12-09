@@ -13,7 +13,8 @@ function commit(): string {
 }
 
 // SINGLE=1 bundles everything (including the lazily loaded 3D view) into one script, used by
-// `npm run build:single` to produce a one-file version of the game.
+// `npm run build:single` to produce a one-file version of the game. It builds into its own folder
+// so it never replaces dist/, the split build that is deployed and that the browser tests run on.
 const single = process.env.SINGLE === '1';
 
 export default defineConfig({
@@ -21,7 +22,7 @@ export default defineConfig({
   // Shown in the menu and checked between multiplayer peers (src/version.ts).
   define: { __APP_VERSION__: JSON.stringify(pkg.version), __APP_COMMIT__: JSON.stringify(commit()) },
   build: {
-    outDir: 'dist',
+    outDir: single ? 'dist-single/build' : 'dist',
     assetsInlineLimit: 100000,
     chunkSizeWarningLimit: 800,
     rollupOptions: single ? { output: { inlineDynamicImports: true } } : {},
