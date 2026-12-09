@@ -8,6 +8,16 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-09
+
+### Fixed
+- The 3D view button did nothing in a tab opened before a new release went live: each release renames
+  the 3D view's file, so the old name was gone and the error was swallowed. The 3D code now loads in the
+  background when a shift starts, so it keeps working through a release, and if it still cannot load
+  the game says to reload the page.
+- New browser tests check that the 3D view really draws a scene (sky and ground, not a blank canvas)
+  and that a missing 3D file shows the reload message.
+
 ## [0.5.0] - 2026-12-09
 
 ### Emergencies after takeoff
