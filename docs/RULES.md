@@ -416,6 +416,16 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
   short of the first node ahead that the traffic still has to pass and resumes once it has passed (or
   is no longer taxiing). Default traffic for the buttons: the aircraft met head-on, else the nearest
   aircraft about to cross or join the route ahead.
+- **Cancelling a sequence.** "Continue taxiing" (FAA 3-7-2 ¶1) or a re-issued taxi instruction (ICAO,
+  Doc 4444 12.3.4.7) replaces the earlier instruction, so it also ends a follow / give way / behind. It is
+  offered (key C, or T at ICAO airports) whenever an aircraft is stopped for one.
+- **Circular waits.** A follow / give way / behind that would close a loop (A waits for B, B already waits
+  for A) is queried by the pilot and not obeyed: "confirm give way to the …? We understood the … was told
+  to give way to us." A pilot uncertain of a clearance must ask (14 CFR 91.123(a); SERA.8015(b)(2):
+  inform ATC if a clearance is not satisfactory). Penalty: -20 (conflictingInstruction). A hold that was
+  only implied by "continue taxiing" to the other aircraft is not queried: the new instruction swaps the
+  order. A loop that exists anyway (an older save) is reported once ("… it appears to be holding for us,
+  request instructions") and broken with the resume instruction.
 - **Head-on.** Two taxiing aircraft whose routes use the same taxiway in opposite directions (within
   800 m) both stop clear of the other's path (SERA.3210(d)(1)(i) "each shall stop") and call "(Airport)
   Ground, (callsign), traffic head-on on B, (traffic), request instructions". Resolve with give way /

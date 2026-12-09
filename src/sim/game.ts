@@ -357,6 +357,11 @@ export const PENALTY = {
    */
   conditionalMisuse: -60,
   /**
+   * Taxi sequencing that leaves aircraft waiting for each other (A gives way to B, B to A). The pilot
+   * queries it (14 CFR 91.123(a), SERA.8015(b)(2)) and does not comply; a small penalty.
+   */
+  conflictingInstruction: -20,
+  /**
    * FAA intersecting runways: a departure rolling (3-9-8 ¶2) or an arrival crossing the threshold
    * (3-10-4 ¶1) while a preceding aircraft on the crossing runway has not yet met the conditions
    * (passed the intersection, airborne and turning, clear of its runway, or landing roll completed
@@ -629,7 +634,8 @@ export class Game {
       case 'taxi':
         if (this.nextCrossing(ac)) res.push('cross');
         // Resume: FAA "continue taxiing", ICAO re-issued taxi instruction (taxi.ts).
-        if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
+        // Also cancels a follow / give way / behind the aircraft is stopped for (taxi.ts header).
+        if (ac.heldByAtc || this.taxi.needsInstruction(ac) || this.taxi.waitingForTraffic(ac)) res.push(this.taxi.resumeKind());
         if (!ac.heldByAtc) res.push('holdPosition');
         // A new taxi clearance replacing the one being followed (another route or intersection).
         if (!res.includes('taxi') && this.canAmendTaxi(ac)) res.push('taxi');
@@ -696,6 +702,7 @@ export class Game {
     pilot: (ac, text, tone) => this.pilot(ac, text, tone),
     call: (ac, text, tone) => this.call(ac, text, tone),
     readback: (ac, text) => this.readback(ac, text),
+    conflicting: (ac, reason) => this.penalize(ac, 'conflictingInstruction', reason),
   });
   inspection: Inspection | null = null;
   private pendingDisruptions: { at: number; kind: DisruptionKind }[];

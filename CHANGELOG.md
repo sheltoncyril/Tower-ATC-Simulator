@@ -8,6 +8,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
+### Fixed
+- Two aircraft told to give way to each other waited for ever. Now the second pilot queries it ("confirm give
+  way to the …? We understood it was told to give way to us", 14 CFR 91.123(a), SERA.8015(b)(2)) and does not
+  obey, with a small penalty (-20) for the conflicting instruction. The same goes for follow and behind.
+- A give way, follow or behind can always be cancelled: "continue taxiing" (key C) at FAA airports, or the
+  re-issued taxi instruction (key T) at ICAO airports, is offered whenever an aircraft is stopped for one.
+- A shift already stuck this way recovers: the pilots report it and ask for instructions, and the resume
+  instruction gets one of them moving while the other keeps giving way.
+
 ## [0.3.0] - 2026-12-09
 
 ### Emergencies may land on any suitable runway
