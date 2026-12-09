@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.7.1] - 2026-12-09
+## [0.8.1] - 2026-12-09
 
 ### Fixed
 - The 3D view button did nothing in a tab opened before a new release went live: each release renames
@@ -18,6 +18,19 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - New browser tests check that the 3D view really draws a scene (sky and ground, not a blank canvas)
   and that a missing 3D file shows the reload message. They now run on the same build that is deployed
   (the one-file build no longer overwrites it).
+## [0.8.0] - 2026-12-09
+
+### More control on the ramp
+- Hold a push: **H** stops a push that is approved or already moving, wherever the tug is. **P** resumes it.
+- Conditional push: **Y** at the gate (or typed "DAL45 behind UAL12 push back approved") approves the push
+  to start once the aircraft taxiing behind has passed, however far away it still is.
+- Hold short of any taxiway ahead, not only the next one: the popup lists every taxiway the route turns
+  onto or crosses, nearest first. Pick one with Left / Right (Shift + Left / Right for a departure whose
+  arrows pick its runway entry) and press **O**. Typed "hold short of K" works for crossed taxiways too.
+
+### Fixed
+- The strip wait timer started at the push approval and turned red before the engines were even started.
+  It now only counts while the crew is waiting for you.
 
 ## [0.7.0] - 2026-12-09
 

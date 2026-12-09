@@ -267,7 +267,8 @@ export type CommandKind =
   | 'expedite'
   | 'continueApproach'
   | 'exitVia'
-  | 'pushback';
+  | 'pushback'
+  | 'pushbackBehind';
 
 export interface Command {
   callsign: string;
@@ -316,6 +317,7 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   continueApproach: 'Continue approach (landing clearance later)',
   exitVia: 'Exit the runway at (taxiway)',
   pushback: 'Pushback approved',
+  pushbackBehind: 'Behind (traffic), pushback approved',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -339,6 +341,8 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   continueApproach: 'A',
   exitVia: 'R',
   pushback: 'P',
+  // Same letter as the conditional line-up: Y is "behind (traffic) ..." wherever the aircraft is.
+  pushbackBehind: 'Y',
 };
 
 // ---------------------------------------------------------------------------
@@ -779,7 +783,10 @@ export class Game {
           // After a runway change: a new taxi clearance to the new runway (turning around at the holding point).
           if (this.canReTaxi(ac)) res.push('taxi');
         } else if (ac.waitReason === 'stand' && ac.push && ac.push.state !== 'ready') {
-          if (ac.push.state === 'request') res.push('pushback');
+          const p = ac.push.state;
+          if (p === 'request' || p === 'held') res.push('pushback');
+          if (p === 'request' && this.push.crossingTraffic(ac)) res.push('pushbackBehind');
+          if (this.push.canHold(ac)) res.push('holdPosition');
         } else res.push('taxi');
         break;
       case 'taxi':
@@ -807,6 +814,11 @@ export class Game {
         break;
     }
     return res;
+  }
+
+  /** Taxiways ahead the aircraft can still hold short of, nearest first (taxi.ts). */
+  holdShortOptions(ac: Aircraft): string[] {
+    return this.taxi.holdShortOptions(ac);
   }
 
   /** Defaults for parameterised taxi commands: next taxiway to hold short of, nearest conflicting traffic. */
@@ -1039,7 +1051,24 @@ export class Game {
         // SERA App 1 1.4.4 b "PUSHBACK APPROVED": acknowledged by the pilot.
         this.pilot(ac, this.icao ? `Pushback approved, ${ac.spoken}.` : `Push back approved, ${ac.spoken}.`);
         break;
+      case 'pushbackBehind': {
+        const x = (cmd.traffic && this.byCallsign(cmd.traffic)) || this.push.crossingTraffic(ac);
+        if (!x || !this.push.stillToPass(x, ac.push!.node)) {
+          this.pilot(ac, `${ac.spoken}, say again, we see no traffic${x ? ` ${x.spoken}` : ''} passing behind.`, 'warn');
+          return { ok: false, message: `${x ? x.callsign : 'No traffic'} will not pass behind ${ac.callsign}: give a plain "pushback approved" (P).` };
+        }
+        this.push.approve(ac, x);
+        const d = this.taxi.describe(x);
+        // Condition, clearance, brief reiteration (the order of Doc 4444 12.2.7), read back in full (4.5.7.5.1.1).
+        this.pilot(ac, this.icao ? `Behind the ${d}, pushback approved behind, ${ac.spoken}.` : `Push back approved behind the ${d}, ${ac.spoken}.`);
+        break;
+      }
       case 'holdPosition':
+        if (ac.phase === 'holding' && this.push.canHold(ac)) {
+          this.push.hold(ac);
+          this.pilot(ac, `${this.icao ? 'Holding' : 'Holding position'}, ${ac.spoken}.`);
+          break;
+        }
         ac.heldByAtc = true;
         // ICAO 1.4.8 e: "HOLDING" (ROGER / WILCO is not enough).
         this.pilot(ac, `${this.icao ? 'Holding' : 'Holding position'}, ${ac.spoken}.`);
@@ -1942,7 +1971,7 @@ export class Game {
   private updateAircraft(ac: Aircraft, dt: number): void {
     this.checkReadbackDeadline(ac);
     const groundWait =
-      (ac.phase === 'holding' || ac.phase === 'lined' || (ac.phase === 'taxi' && ac.speed < 0.5)) && ac.phase !== ('parked' as Phase);
+      ((ac.phase === 'holding' && this.push.waitingForAtc(ac)) || ac.phase === 'lined' || (ac.phase === 'taxi' && ac.speed < 0.5)) && ac.phase !== ('parked' as Phase);
     if (groundWait) {
       ac.waitTime += dt;
       ac.totalWait += dt;
@@ -3319,6 +3348,11 @@ export class Game {
     return this.wx.cellOnPath(ac.pos, ac.runway.threshold);
   }
 
+  /** At the stand, waiting for the controller (not while the tug connects, pushes or engines start). */
+  standWaitingForAtc(ac: Aircraft): boolean {
+    return this.push.waitingForAtc(ac);
+  }
+
   /** Taxiing traffic that will pass behind this aircraft's stand (where a push would block it), if any. */
   pushCrossingTraffic(ac: Aircraft): Aircraft | null {
     return this.push.crossingTraffic(ac);
@@ -3889,6 +3923,10 @@ export class Game {
           return ac.kind === 'arrival' ? `${cs}, taxi to stand.` : `${cs}, taxi to holding point runway ${rw}.`;
         case 'pushback':
           return `${cs}, pushback approved.`;
+        case 'pushbackBehind': {
+          const x = this.push.crossingTraffic(ac);
+          return `${cs}, behind the ${x ? this.taxi.describe(x) : 'traffic'} passing behind, pushback approved behind.`;
+        }
       }
     }
     switch (kind) {
@@ -3903,6 +3941,10 @@ export class Game {
       case 'pushback':
         // Ramp-control wording at US airports (the gate area is a non-movement area; pushback.ts).
         return `${cs}, push back approved.`;
+      case 'pushbackBehind': {
+        const x = this.push.crossingTraffic(ac);
+        return `${cs}, behind the ${x ? this.taxi.describe(x) : 'traffic'}, push back approved.`;
+      }
       case 'continueTaxi':
         // 7110.65 3-7-2 ¶1: "TAXI/CONTINUE TAXIING/PROCEED VIA (route)".
         return `${cs}, continue taxiing.`;

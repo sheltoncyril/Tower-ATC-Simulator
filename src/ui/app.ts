@@ -1125,8 +1125,19 @@ export class App {
         this.stripSig = '';
         return;
       }
+      // A taxiing aircraft: Left / Right pick the taxiway O holds it short of (Shift + Left / Right
+      // when the plain arrows already pick a departure's runway entry).
+      const holds = ac && this.game.available(ac).includes('holdShortOf') ? this.game.holdShortOptions(ac) : [];
       const entries = ac ? this.entryChoices(ac) : [];
-      if (ac && (entries.length || (ac.phase === 'taxi' && ac.entry))) {
+      const entryArrows = !!ac && (entries.length > 0 || (ac.phase === 'taxi' && !!ac.entry));
+      if (ac && holds.length && e.shiftKey === entryArrows) {
+        e.preventDefault();
+        const cur = Math.max(0, holds.indexOf(this.pickedHoldShort(ac) ?? ''));
+        this.holdShortPick = holds[(cur + dir + holds.length) % holds.length];
+        this.dom.popup.dataset.sig = '';
+        return;
+      }
+      if (ac && entryArrows) {
         e.preventDefault();
         const names = ['', ...entries.map((x) => x.name)];
         const cur = Math.max(0, names.indexOf(this.pickedEntry(ac)));
@@ -1143,6 +1154,7 @@ export class App {
         const cur = Math.max(0, choices.findIndex((c) => c.name === this.pickedExit(ac)));
         this.exitPick = choices[(cur + (e.key === 'ArrowRight' ? 1 : -1) + n) % n].name;
         this.dom.popup.dataset.sig = '';
+        return;
       }
       return;
     }
@@ -1158,7 +1170,9 @@ export class App {
     const ac = this.selected ? this.game.byCallsign(this.selected) : null;
     if (ac) {
       const key = e.key.toUpperCase();
-      const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
+      // A letter may serve two instructions that never apply at once (Y: behind traffic, line up / push back).
+      const withKey = (Object.keys(COMMAND_KEYS) as CommandKind[]).filter((k) => COMMAND_KEYS[k] === key);
+      const kind = withKey.find((k) => this.game!.available(ac).includes(k)) ?? withKey[0];
       // An emergency on final: L / A give it the runway picked with Shift + Left / Right.
       const rw = (kind === 'clearLand' || kind === 'continueApproach') && this.runwayChoices(ac).length > 1 ? this.pickedRunway(ac) : undefined;
       if (kind && rw && rw !== ac.runway.name && roleCan(this.role, kind)) {
@@ -1174,7 +1188,7 @@ export class App {
       if (kind && this.game.available(ac).includes(kind) && roleCan(this.role, kind)) {
         e.preventDefault();
         if (kind === 'taxi') return this.command(ac.callsign, kind, this.taxiIntersection(ac, this.pickedEntry(ac)), this.taxiVia(ac));
-        const arg = kind === 'exitVia' ? this.pickedExit(ac) : undefined;
+        const arg = kind === 'exitVia' ? this.pickedExit(ac) : kind === 'holdShortOf' ? this.pickedHoldShort(ac) : undefined;
         this.command(ac.callsign, kind, arg);
       }
     }
@@ -1183,6 +1197,7 @@ export class App {
   private select(cs: string, popup: boolean): void {
     if (this.selected !== cs) {
       this.exitPick = null;
+      this.holdShortPick = null;
       this.entryPick = null;
       this.routePick = null;
       this.runwayPick = null;
@@ -1219,7 +1234,8 @@ export class App {
     const avail = g.available(ac).filter((k) => roleCan(this.role, k));
     // An emergency that can still be given another runway always shows the runway choice (with L).
     const cmds = this.runwayChoices(ac).length > 1 && roleCan(this.role, 'clearLand') && !avail.includes('clearLand') ? ['clearLand' as CommandKind, ...avail] : avail;
-    const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}`;
+    const holds = cmds.includes('holdShortOf') ? g.holdShortOptions(ac) : [];
+    const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}|${holds.join(',')}`;
     if (this.dom.popup.dataset.sig !== sig) {
       this.dom.popup.dataset.sig = sig;
       this.dom.popup.setAttribute('aria-label', `Instructions for ${ac.spoken}`);
@@ -1228,7 +1244,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'holdShortOf' && holds.length > 1 ? this.holdShortButtons(ac) : k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
@@ -1243,6 +1259,25 @@ export class App {
    * null: the exit already assigned, else the one closest to the gate. Left / Right move it.
    */
   private exitPick: string | null = null;
+
+  /** Taxiway picked with Left / Right for O (hold short of); null = the nearest. */
+  private holdShortPick: string | null = null;
+
+  /** The taxiway O would hold the selected aircraft short of now. */
+  private pickedHoldShort(ac: Aircraft): string | undefined {
+    const opts = this.game!.holdShortOptions(ac);
+    return this.holdShortPick && opts.includes(this.holdShortPick) ? this.holdShortPick : opts[0];
+  }
+
+  /** One small button per taxiway the aircraft can still hold short of. The picked one carries the O key. */
+  private holdShortButtons(ac: Aircraft): string {
+    const picked = this.pickedHoldShort(ac);
+    const btns = this.game!.holdShortOptions(ac)
+      .map((t) => `<button class="btn sm cmd cmd-holdShortOf${t === picked ? ' picked' : ''}" data-cs="${ac.callsign}" data-cmd="holdShortOf" data-arg="${esc(t)}" title="Hold short of ${esc(t)}">${esc(t)}${t === picked ? `<kbd>${COMMAND_KEYS.holdShortOf}</kbd>` : ''}</button>`)
+      .join('');
+    const shift = this.entryChoices(ac).length > 0 || (ac.phase === 'taxi' && !!ac.entry);
+    return `<div class="pp-exits" role="group" aria-label="Hold short of a taxiway"><span>Hold short <kbd>${shift ? '⇧' : ''}←→</kbd></span>${btns}</div>`;
+  }
 
   /** Usable exits in the order the pilot meets them. */
   private exitChoices(ac: Aircraft): { name: string; side: 'left' | 'right'; firm: boolean }[] {
@@ -1441,7 +1476,9 @@ export class App {
       case 'alertFire':
         return 'Alert fire services';
       case 'holdShortOf':
-        return `Hold short of ${g.suggestions(ac).holdShort ?? 'taxiway'}`;
+        return `Hold short of ${this.pickedHoldShort(ac) ?? 'taxiway'}`;
+      case 'pushbackBehind':
+        return `Behind ${g.pushCrossingTraffic(ac)?.callsign ?? 'traffic'}, push back approved`;
       case 'follow':
       case 'giveWay':
       case 'behind': {
@@ -1843,8 +1880,9 @@ export class App {
       // Hold short of a taxiway and expedite are offered on every moving aircraft: popup and keys only.
       const cmds = g.available(ac).filter((k) => roleCan(this.role, k) && k !== 'correctReadback' && k !== 'holdShortOf' && k !== 'expedite' && k !== 'exitVia');
       const taxiWait = g.needsTaxiInstruction(ac);
-      const needs = cmds.length > 0 && (ac.phase === 'holding' || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || taxiWait || (ac.phase === 'lined' && !ac.takeoffCleared));
-      const wait = ac.phase === 'holding' || ac.waitingCross || taxiWait || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
+      const holdingForAtc = ac.phase === 'holding' && g.standWaitingForAtc(ac);
+      const needs = cmds.length > 0 && (holdingForAtc || (ac.phase === 'final' && !ac.landingCleared) || !!ac.waitingCross || taxiWait || (ac.phase === 'lined' && !ac.takeoffCleared));
+      const wait = holdingForAtc || ac.waitingCross || taxiWait || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
       // Wake turbulence stopwatch for departures waiting behind a heavy or super.
       const wakeLeft = ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'takeoff' ? Math.ceil(g.wakeWait(ac).seconds) : 0;
       return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };

@@ -239,6 +239,60 @@ export class TaxiRules {
     return -1;
   }
 
+  /**
+   * Route index of the first node (from `from` on) where the route crosses taxiway `twy` without
+   * turning onto it: another edge of that name meets the node, and neither the edge in nor the edge
+   * out has that name. Never a node on a runway.
+   */
+  private crossingIndex(route: string[], from: number, twy: string): number {
+    const want = twy.toUpperCase();
+    for (let i = Math.max(1, from); i < route.length - 1; i++) {
+      const n = route[i];
+      if (this.ap.nodes.get(n)?.runways.length) continue;
+      const along = (a: string, b: string) => named(edgeBetween(this.ap, a, b))?.toUpperCase() === want;
+      if (along(route[i - 1], n) || along(n, route[i + 1])) continue;
+      if ((this.ap.out.get(n) ?? []).some((e) => named(e)?.toUpperCase() === want)) return i;
+    }
+    return -1;
+  }
+
+  /**
+   * Every taxiway ahead the aircraft can still stop short of, nearest first: the ones the route turns
+   * onto and the ones it crosses at an intersection (FAA 3-7-2 "HOLD SHORT OF (location)", ICAO
+   * 1.4.8 d "HOLD SHORT OF (position)"). The first is the default for the O key.
+   */
+  holdShortOptions(ac: Aircraft): string[] {
+    if (ac.phase !== 'taxi') return [];
+    const cum = this.cumulative(ac);
+    const cur = this.currentTaxiway(ac);
+    const out: string[] = [];
+    for (let i = ac.seg + 1; i < ac.route.length - 1 && out.length < 8; i++) {
+      if (cum[i] - HOLD_SHORT_SETBACK < this.brakingDistance(ac) + 2) continue;
+      const n = ac.route[i];
+      if (this.ap.nodes.get(n)?.runways.length) continue;
+      const inName = named(edgeBetween(this.ap, ac.route[i - 1], n));
+      const outName = named(edgeBetween(this.ap, n, ac.route[i + 1]));
+      const here: string[] = [];
+      if (outName && outName !== inName && outName !== cur && !this.closedOrApron(outName)) here.push(outName);
+      for (const e of this.ap.out.get(n) ?? []) {
+        const name = named(e);
+        if (name && name !== inName && name !== outName && name !== cur && !this.closedOrApron(name)) here.push(name);
+      }
+      for (const name of here) {
+        if (out.includes(name)) continue;
+        // The pilot would stop at the first place the name appears ahead: only offer it there.
+        const r = this.checkHoldShort(ac, ac.route, ac.seg + 1, name);
+        if (!('error' in r) && r.idx === i) out.push(name);
+      }
+    }
+    return out;
+  }
+
+  /** Never offered as a hold-short point: taxiways closed by NOTAM, and the unnamed apron lane. */
+  private closedOrApron(name: string): boolean {
+    return name === 'apron' || this.g.closedTaxiways.has(name);
+  }
+
   /** The published spelling of a taxiway name, or null if the airport has none by that name. */
   canonicalTaxiway(twy: string): string | null {
     const want = twy.toUpperCase();
@@ -615,15 +669,7 @@ export class TaxiRules {
     const res: TaxiSuggestions = { holdShort: null, traffic: null };
     if (ac.phase !== 'taxi') return res;
     const cum = this.cumulative(ac);
-    const cur = this.currentTaxiway(ac);
-    for (let i = ac.seg + 1; i < ac.route.length - 1; i++) {
-      const name = named(edgeBetween(this.ap, ac.route[i], ac.route[i + 1]));
-      if (!name || name === cur) continue;
-      if (this.entryIndex(ac.route, ac.seg + 1, name) !== i) continue;
-      if (cum[i] - HOLD_SHORT_SETBACK < this.brakingDistance(ac) + 2) continue;
-      res.holdShort = name;
-      break;
-    }
+    res.holdShort = this.holdShortOptions(ac)[0] ?? null;
     const headOn = ac.headOn != null ? this.g.aircraft.find((a) => a.id === ac.headOn && a.phase === 'taxi') : undefined;
     if (headOn) {
       res.traffic = headOn.callsign;
@@ -666,7 +712,7 @@ export class TaxiRules {
     if (ac.phase !== 'taxi') return res;
     const s = this.suggestions(ac);
     const stoppedForAtc = ac.heldByAtc || ac.headOn != null || !!ac.holdShort?.reported;
-    if (s.holdShort && ac.holdShort?.twy !== s.holdShort && !stoppedForAtc) res.push('holdShortOf');
+    if (!stoppedForAtc && this.holdShortOptions(ac).some((t) => t !== ac.holdShort?.twy)) res.push('holdShortOf');
     if (s.traffic && ac.sequence?.cs !== s.traffic) {
       res.push('follow');
       res.push(this.g.icao ? 'giveWay' : 'behind');
@@ -814,7 +860,10 @@ export class TaxiRules {
     const canon = this.canonicalTaxiway(twy);
     const label = canon ?? twy.toUpperCase();
     if (!canon) return { error: `unable, we have no taxiway ${label} on our chart` };
-    const idx = this.entryIndex(route, from, canon);
+    // The first place the route meets it: turning onto it, or crossing it at an intersection.
+    const entry = this.entryIndex(route, from, canon);
+    const crossing = this.crossingIndex(route, from, canon);
+    const idx = entry < 0 ? crossing : crossing < 0 ? entry : Math.min(entry, crossing);
     if (idx < 0) {
       const cur = route === ac.route ? this.currentTaxiway(ac) : null;
       return { error: cur === canon ? `unable, we are already on ${label}` : `unable, ${label} is not on our route` };
