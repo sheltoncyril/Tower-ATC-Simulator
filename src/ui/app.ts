@@ -114,6 +114,25 @@ const diffMeter = (d: LevelDef['difficulty']) =>
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+
+/** The lazily loaded 3D view module: one shared load, retried after a failure. */
+let tower3dModule: Promise<typeof import('./tower3d')> | null = null;
+
+export function loadTower3D(): Promise<typeof import('./tower3d')> {
+  if (!tower3dModule) {
+    tower3dModule = import('./tower3d');
+    tower3dModule.catch(() => (tower3dModule = null));
+  }
+  return tower3dModule;
+}
+
+/** Starts loading the 3D view in the background once the browser is idle; failures wait for the button. */
+function prefetchTower3D(): void {
+  const go = () => void loadTower3D().catch(() => undefined);
+  if ('requestIdleCallback' in window) window.requestIdleCallback(go, { timeout: 5000 });
+  else setTimeout(go, 2000);
+}
+
 export class App {
   private root: HTMLElement;
   game: Game | null = null;
@@ -621,6 +640,9 @@ export class App {
       if (level.tutorial) this.game.startTutorial(tutorialSteps());
       if (!this.net) clearSave();
     }
+    // Fetch the 3D view's code early, while this page's release is still the live one, so the
+    // button still works if a new release replaces the files mid-shift.
+    prefetchTower3D();
     // Fixed 1/60 s steps: smooth on screen, and a shift can be rebuilt exactly from its save.
     this.game.stepDt = 1 / 60;
     if (this.net) {
@@ -956,7 +978,18 @@ export class App {
     }
     this.tower3dLoading = true;
     const game = this.game;
-    const { Tower3DView } = await import('./tower3d').finally(() => (this.tower3dLoading = false));
+    let mod: typeof import('./tower3d');
+    try {
+      mod = await loadTower3D();
+    } catch {
+      // Almost always a new release went live after this page loaded: the 3D code has a new file
+      // name, so the old one is gone. Say so instead of leaving a button that does nothing.
+      this.feedback('The 3D view could not load: the game was updated since this page opened. Reload the page to use it.', 'bad');
+      return;
+    } finally {
+      this.tower3dLoading = false;
+    }
+    const { Tower3DView } = mod;
     if (this.game !== game || !box.isConnected || this.tower3d) return;
     if (!Tower3DView.supported()) {
       this.feedback('3D view needs WebGL, which this browser does not support.', 'bad');
