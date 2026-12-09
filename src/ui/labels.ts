@@ -70,3 +70,18 @@ export function layoutTags(items: readonly TagInput[], previous: ReadonlyMap<str
   }
   return out;
 }
+
+/**
+ * Text beside the arrow at the map edge for an aircraft that is off-screen. Arrivals on final
+ * show the same figure as their strip and the inbound list: nautical miles along the approach to
+ * the runway threshold. Everyone else shows nautical miles from the airport, never from the middle
+ * of the screen, which moves as you pan and so disagreed with the strip.
+ */
+export function offscreenLabel(
+  ac: { callsign: string; phase: string; finalDist: number; pos: { x: number; y: number } },
+  field: { x: number; y: number },
+): string {
+  if (ac.phase === 'final') return `${ac.callsign} ${(Math.max(0, ac.finalDist) / 1852).toFixed(1)}NM final`;
+  const d = Math.hypot(ac.pos.x - field.x, ac.pos.y - field.y);
+  return `${ac.callsign} ${(d / 1852).toFixed(1)}NM from field`;
+}

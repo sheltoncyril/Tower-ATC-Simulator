@@ -271,6 +271,7 @@ export class App {
                 <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
                 <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>. It suggests as you type: start a callsign, then pick an instruction (<kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Tab</kbd> fills in, <kbd>Enter</kbd> sends). Short forms work too: <code>ctl</code>, <code>cto</code>, <code>luaw</code>, <code>ga</code>.</li>
                 <li><span class="legend arr"></span><b>Arrivals</b> need a landing clearance before about 1 NM (US) or decision altitude (elsewhere), then a taxi instruction to their gate. Outside the US, clear the next arrival only once the one ahead has crossed the threshold, and send it around if the runway won't be clear in time.</li>
+                <li><b>Distances</b> for arrivals are nautical miles to the runway threshold, the same on the strip, the inbound list, the data tag and the arrow at the map edge. Off-screen aircraft that are not on final show miles from the airport.</li>
                 <li><span class="legend dep"></span><b>Departures</b> need taxi, then line up and wait / cleared for takeoff.</li>
                 <li>Taxi routes stop at <b>hold lines</b> before any runway. Give a crossing clearance only when the runway is free.</li>
                 <li><span class="legend em"></span><b>Emergencies</b> (MAYDAY / PAN) need priority: keep the runway clear for them.</li>
