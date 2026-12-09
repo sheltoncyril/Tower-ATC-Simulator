@@ -152,3 +152,24 @@ test('no mouse: S stops a rolling departure, M alerts the fire services', async 
   await page.keyboard.press('m');
   await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft[0]?.rto?.fire)).toBe('alerted');
 });
+
+test('no mouse: a departure coming back with an engine failure is acknowledged with M', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.level-card').nth(1).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('0');
+  const cs = await page.evaluate(() => {
+    const g = (window as any).__atc.game;
+    g.aircraft = [];
+    const ac = g.spawnDeparture({ emergency: 'departureEngine' });
+    g.issue({ callsign: ac.callsign, kind: 'taxi' });
+    for (let i = 0; i < 20000 && ac.waitReason !== 'holdingPoint'; i++) g.step(0.1);
+    g.issue({ callsign: ac.callsign, kind: 'clearTakeoff' });
+    for (let i = 0; i < 3000 && !ac.returnFire; i++) g.step(0.1);
+    return ac.callsign;
+  });
+  for (let i = 0; i < 6 && (await page.evaluate(() => (window as any).__atc.selected)) !== cs; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.popup .cmd-alertFire')).toBeVisible();
+  await page.keyboard.press('m');
+  await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft[0]?.returnFire?.alerted)).toBe(true);
+});

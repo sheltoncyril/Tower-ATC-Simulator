@@ -8,6 +8,20 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Emergencies after takeoff
+- Departures can now hit birds or lose an engine on the climb-out. Both are as rare as in reality: about one
+  departure in 3,000 hits birds (FAA wildlife strike data), and engine failures are far rarer still.
+- Most crews that hit birds report it and continue. Operations then inspect the runway for remains.
+  About one in ten comes back with PAN PAN.
+- An engine failure calls MAYDAY, climbs to 3,000 ft and asks to return. A heavy dumps fuel first, and a
+  narrow-body lands overweight. The aircraft now stays on your frequency instead of vanishing. Acknowledge
+  it and alert the fire services with **M** ("roger MAYDAY, fire services alerted, runway 27 available").
+  Waiting more than 60 s costs 100 points. Approach brings it back to final a few minutes later, and the
+  departure runway is inspected for debris in the meantime.
+- Strips and labels show PAN for a bird-strike return.
+
 ## [0.4.0] - 2026-12-09
 
 ### Rejected takeoffs
