@@ -687,6 +687,40 @@ in split mode (3-1-3). No "report vacated" yet.
   - Back on final: an engine failure stops on the runway for fire services as before; a bird-strike
     return lands normally and taxis in.
 
+## 8d. Runway change on a wind shift: re-taxi, or keep the old runway with a tailwind
+
+### (a) FAA
+- JO 7110.65 3-5-1 a: assign the runway most nearly aligned with the wind when 5 kt or more; tailwind and
+  crosswind take precedence over delay and capacity. 3-5-1 note: "If a pilot prefers to use a runway
+  different from that specified, the pilot is expected to advise ATC", and ATC accommodates it when
+  operations allow.
+- 3-5-3: when authorising a runway with a tailwind component, always give wind direction and speed.
+- 3-7-2: a taxi clearance names the departure runway and the route ("RUNWAY (number), TAXI VIA (route)").
+  A changed runway means a new taxi clearance.
+
+### (b) ICAO / UK
+- Doc 4444 7.2 (runway in use, the pilot may ask for another), 12.3.4.7 (taxi instructions). Same flow.
+
+### (d) Simulator rule
+- Once the change is planned, crews taxiing for or waiting at the old departure runway call. Above
+  `TAILWIND_LIMIT` (10 kt, the usual certified tailwind limit) every crew asks for the new runway. Within
+  it, each crew decides once (`KEEP_RUNWAY_CHANCE`, 50%, a game estimate): keep the old runway, or ask for the new
+  one because the takeoff performance does not work.
+- Nothing moves on its own. The controller re-taxis each departure: "runway 09, taxi" (FAA) or "taxi to
+  holding point runway 09" (ICAO), by click (Depart from buttons), keyboard (Shift + Left / Right picks
+  the runway, T sends it) or typed. At the holding point the aircraft turns around. A taxiing aircraft takes
+  the route from its next turn, and once stopped it may turn around. A re-taxi may run against the models'
+  one-way taxiways, which are local flow rules (head-on conflicts are the controller's to sort out).
+- A crew that cannot take the tailwind refuses line up and takeoff on the old runway, and refuses a re-taxi
+  back to it. A crew that accepts may leave from the old runway before the change completes: it is still the
+  runway in use, so no opposite-direction traffic exists (approach holds arrivals for the old runway, and
+  departures for the new one wait until the change is complete). The emergency opposite-direction cutoff
+  (section 2 and emergencies) still applies.
+- The change completes once no arrival is on final for the old runway and no departure is still assigned
+  to it.
+
+### (e) Code today: **Yes** (game.ts `reTaxi`, `askCrewsAboutTailwind`, `acceptsTailwind`; tests/runway-retaxi.test.ts)
+
 ## 9. Go-around
 
 - **FAA 3-8-1:** "GO AROUND (additional instructions as necessary)". Example in 3-10-5: *"United four twenty three, go‐around, you appear to be aligned with the wrong runway."*
