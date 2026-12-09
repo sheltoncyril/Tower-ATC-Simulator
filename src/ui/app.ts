@@ -1072,6 +1072,16 @@ export class App {
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !arrowsBusy && this.selected) {
       const ac = this.game.byCallsign(this.selected);
       const dir = e.key === 'ArrowRight' ? 1 : -1;
+      const rws = ac ? this.runwayChoices(ac) : [];
+      if (ac && e.shiftKey && rws.length > 1) {
+        e.preventDefault();
+        const names = rws.map((r) => r.name);
+        const cur = Math.max(0, names.indexOf(this.pickedRunway(ac)));
+        this.runwayPick = names[(cur + dir + names.length) % names.length];
+        this.dom.popup.dataset.sig = '';
+        this.stripSig = '';
+        return;
+      }
       const routes = ac && this.game.available(ac).includes('taxi') ? this.routeChoices(ac) : [];
       if (ac && e.shiftKey && routes.length > 1) {
         e.preventDefault();
@@ -1116,6 +1126,12 @@ export class App {
     if (ac) {
       const key = e.key.toUpperCase();
       const kind = (Object.keys(COMMAND_KEYS) as CommandKind[]).find((k) => COMMAND_KEYS[k] === key);
+      // An emergency on final: L / A give it the runway picked with Shift + Left / Right.
+      const rw = (kind === 'clearLand' || kind === 'continueApproach') && this.runwayChoices(ac).length > 1 ? this.pickedRunway(ac) : undefined;
+      if (kind && rw && rw !== ac.runway.name && roleCan(this.role, kind)) {
+        e.preventDefault();
+        return this.command(ac.callsign, kind, rw);
+      }
       if (kind && this.game.available(ac).includes(kind) && roleCan(this.role, kind)) {
         e.preventDefault();
         if (kind === 'taxi') return this.command(ac.callsign, kind, this.taxiIntersection(ac, this.pickedEntry(ac)), this.taxiVia(ac));
@@ -1130,6 +1146,7 @@ export class App {
       this.exitPick = null;
       this.entryPick = null;
       this.routePick = null;
+      this.runwayPick = null;
     }
     this.selected = cs;
     this.sound.click();
@@ -1160,7 +1177,9 @@ export class App {
     if (!cs) return;
     const ac = g.byCallsign(cs);
     if (!ac) return this.hidePopup();
-    const cmds = g.available(ac).filter((k) => roleCan(this.role, k));
+    const avail = g.available(ac).filter((k) => roleCan(this.role, k));
+    // An emergency that can still be given another runway always shows the runway choice (with L).
+    const cmds = this.runwayChoices(ac).length > 1 && roleCan(this.role, 'clearLand') && !avail.includes('clearLand') ? ['clearLand' as CommandKind, ...avail] : avail;
     const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}`;
     if (this.dom.popup.dataset.sig !== sig) {
       this.dom.popup.dataset.sig = sig;
@@ -1170,7 +1189,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => (k === 'exitVia' ? this.exitButtons(ac) : k === 'taxi' && this.hasTaxiChoices(ac) ? this.entryButtons(ac) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'taxi' && this.hasTaxiChoices(ac) ? this.entryButtons(ac) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
@@ -1281,6 +1300,44 @@ export class App {
     return html;
   }
 
+  /** Which runway L gives an emergency on final; null = the one the crew asked for, else its current one. */
+  private runwayPick: string | null = null;
+
+  /**
+   * Runways an emergency on final may be given (14 CFR 91.3, 7110.65 10-1-2): its current one, the one the
+   * crew asked for, then the rest, longest first. Empty when it can no longer change runway.
+   */
+  private runwayChoices(ac: Aircraft): { name: string; length: number }[] {
+    const g = this.game!;
+    if (!g.canSwitchRunway(ac)) return [];
+    const opts = g.landingRunwayOptions(ac).filter((o) => o.ok || o.name === ac.runway.name);
+    const rank = (n: string) => (n === ac.runway.name ? 0 : n === ac.requestRunway ? 1 : 2);
+    return opts.sort((a, b) => rank(a.name) - rank(b.name) || b.length - a.length).map((o) => ({ name: o.name, length: o.length }));
+  }
+
+  private pickedRunway(ac: Aircraft): string {
+    const names = this.runwayChoices(ac).map((r) => r.name);
+    if (this.runwayPick && names.includes(this.runwayPick)) return this.runwayPick;
+    if (ac.requestRunway && names.includes(ac.requestRunway)) return ac.requestRunway;
+    return ac.runway.name;
+  }
+
+  /** "Land on" buttons, one per runway the emergency can use. The picked one carries the L key. */
+  private runwayButtons(ac: Aircraft): string {
+    const g = this.game!;
+    const picked = this.pickedRunway(ac);
+    const len = (m: number) => (g.icao ? `${Math.round(m / 10) * 10} m` : `${Math.round((m * 3.28084) / 100) * 100} ft`);
+    const btns = this.runwayChoices(ac)
+      .map((r) => {
+        const cls = `${r.name === picked ? ' picked' : ''}${r.name === ac.runway.name ? ' assigned' : ''}`;
+        const note = r.name === ac.requestRunway ? ', requested by the crew' : r.name === ac.runway.name ? ', current runway' : '';
+        return `<button class="btn sm cmd cmd-clearLand${cls}" data-cs="${ac.callsign}" data-cmd="clearLand" data-arg="${esc(r.name)}" title="${esc(`Runway ${r.name}, cleared to land (${len(r.length)}${note})`)}">${esc(r.name)}${r.name === ac.requestRunway ? '*' : ''}${r.name === picked ? `<kbd>${COMMAND_KEYS.clearLand}</kbd>` : ''}</button>`;
+      })
+      .join('');
+    const req = ac.requestRunway ? ` · crew asks for ${esc(ac.requestRunway)}` : '';
+    return `<div class="pp-exits pp-runway" role="group" aria-label="Cleared to land on runway, any suitable runway for an emergency${req}"><span>Land on <kbd>⇧←→</kbd>${req}</span>${btns}</div>`;
+  }
+
   /** One small button per usable runway exit (FAA 3-10-9 a / ICAO 1.4.20 e). The picked one carries the R key. */
   private exitButtons(ac: Aircraft): string {
     const picked = this.pickedExit(ac);
@@ -1294,7 +1351,7 @@ export class App {
     const g = this.game!;
     switch (k) {
       case 'clearLand':
-        return `Cleared to land ${ac.runway.name}`;
+        return `Cleared to land ${this.runwayChoices(ac).length > 1 ? this.pickedRunway(ac) : ac.runway.name}`;
       case 'cross': {
         const r = g.nextCrossing(ac);
         return `Cross runway ${r ? g.activeName.get(r) : ''}`;
@@ -1338,7 +1395,13 @@ export class App {
 
   private command(cs: string, kind: CommandKind, taxiway?: string, via?: string[]): void {
     if (this.replay) return this.replayRefuse();
-    const cmd: Command = !taxiway ? { callsign: cs, kind } : kind === 'taxi' ? { callsign: cs, kind, intersection: taxiway } : { callsign: cs, kind, taxiway };
+    const cmd: Command = !taxiway
+      ? { callsign: cs, kind }
+      : kind === 'taxi'
+        ? { callsign: cs, kind, intersection: taxiway }
+        : kind === 'clearLand' || kind === 'continueApproach'
+          ? { callsign: cs, kind, runway: taxiway }
+          : { callsign: cs, kind, taxiway };
     if (via?.length) cmd.via = via;
     if (this.net?.mode === 'guest') {
       this.net.link.send({ t: 'cmd', cmd });
@@ -1523,7 +1586,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route, or the runway for an emergency on final (it may land on any suitable runway) · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -1715,7 +1778,7 @@ export class App {
       const wakeLeft = ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'takeoff' ? Math.ceil(g.wakeWait(ac).seconds) : 0;
       return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };
     });
-    const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}|${this.selected === r.ac.callsign ? `${this.entryPick}/${this.routePick}` : ''}`).join(';');
+    const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}|${this.selected === r.ac.callsign ? `${this.entryPick}/${this.routePick}/${this.runwayPick}` : ''}`).join(';');
     // Compare against rendered content too: the first frame of a quiet shift has an empty signature.
     if (sig === this.stripSig && this.dom.strips.childElementCount) return;
     this.stripSig = sig;
@@ -1731,7 +1794,7 @@ export class App {
               return `<div class="${cls}" data-strip="${ac.callsign}">
                 <div class="s-row"><button type="button" class="s-cs" data-strip="${ac.callsign}" aria-label="${esc(ac.spoken)}, ${esc(status)}">${ac.callsign}</button><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
-                ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => (k === 'taxi' && this.hasTaxiChoices(ac) ? this.entryButtons(ac) : `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`)).join('')}</div>` : ''}
+                ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => (k === 'taxi' && this.hasTaxiChoices(ac) ? this.entryButtons(ac) : k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`)).join('')}</div>` : ''}
               </div>`;
             })
             .join('')

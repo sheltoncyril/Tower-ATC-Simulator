@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.2.2] - 2026-12-09
+## [0.3.1] - 2026-12-09
 
 ### Fixed
 - Wake turbulence at Heathrow and Gatwick now follows the UK rules (CAA CAP 493 Section 1 Chapter 3
@@ -18,6 +18,21 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - Audited every wake interval and distance against FAA JO 7110.65BB (3-9-6, 3-9-7, 5-5-4), ICAO
   Doc 4444 (5.8.3, 8.7.3.4) and CAP 493; the FAA and ICAO values were already right and are now pinned
   by tests with their sources.
+## [0.3.0] - 2026-12-09
+
+### Emergencies may land on any suitable runway
+- In an emergency the pilot in command decides (14 CFR 91.3 (b); FAA 7110.65 10-1-2, 10-1-3; ICAO Doc 4444
+  15.1). Give an emergency on final any runway it can use, including a crossing runway or the opposite end of
+  the active one: "runway 13, cleared to land" or "runway 13 approved, continue". Keys: Shift + Left / Right
+  picks the runway, L clears it to land there (A: continue). The popup and strip show a "Land on" choice.
+- An engine failure asks for the longest runway when the one in use is clearly shorter, and will not accept
+  the shorter one while the longer one can be had.
+- The aircraft flies a curved join onto the new final, or a left-hand downwind to reverse onto the opposite
+  end (drawn on the map in red). Refused when too close in (about 2 NM), with more than 10 kt tailwind or
+  35 kt crosswind, a runway too short or closed, or a fuel emergency without fuel for the extra miles.
+- Opposite-direction landings: approach holds arrivals for the active end, and a departure that rolls toward
+  the emergency inside the 5 NM cutoff is penalised (FAA JO 7210.3 2-1-30).
+- On a runway with no taxi route to the gates (a departure-only runway) the aircraft stops and is towed clear.
 
 ## [0.2.1] - 2026-12-09
 

@@ -5,6 +5,10 @@ import type { PenaltyRule, ScoreEvent } from './game';
  * behind each, worst first, so a shift ends with something to learn.
  */
 export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
+  oppositeDirection: {
+    title: 'Departure toward an opposite-direction landing',
+    tip: 'An emergency may land on any suitable runway, even against the traffic flow (14 CFR 91.3, 7110.65 10-1-2). Opposite-direction operations on one runway need a cutoff (JO 7210.3 2-1-30): once the arrival is inside it, no departure may roll toward it. Stop departures on that runway until the emergency has landed and vacated.',
+  },
   lineUpLanding: {
     title: 'Lined up in front of landing traffic',
     tip: 'ICAO (Doc 4444 7.6.3.1.3.2): no line-up until the landing aircraft has passed the point where the departure lines up. FAA (7110.65 3-9-4): no line up and wait once another aircraft is cleared to land on that runway. Line up behind the lander once it has passed, or hold the departure.',
