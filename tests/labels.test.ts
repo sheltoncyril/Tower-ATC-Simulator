@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TAG_SLOTS, type TagRect, layoutTags } from '../src/ui/labels';
+import { TAG_SLOTS, type TagRect, layoutTags, offscreenLabel } from '../src/ui/labels';
 
 const overlaps = (a: TagRect, b: TagRect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -25,5 +25,18 @@ describe('data tag layout', () => {
     const many = Array.from({ length: TAG_SLOTS.length + 3 }, (_, i) => ({ id: `X${i}`, x: 300, y: 300, w: 90, h: 26 }));
     const r = layoutTags(many);
     expect(r.size).toBe(many.length);
+  });
+});
+
+describe('off-screen arrow label', () => {
+  const field = { x: 0, y: 0 };
+  it('an arrival on final shows the same miles to the threshold as its strip, wherever the screen is', () => {
+    // 1.7 NM on final but 2.6 NM from the field: the old label measured from the screen centre.
+    const ac = { callsign: 'SWA123', phase: 'final', finalDist: 1.7 * 1852, pos: { x: 2.6 * 1852, y: 0 } };
+    expect(offscreenLabel(ac, field)).toBe('SWA123 1.7NM final');
+  });
+  it('others show miles from the airport', () => {
+    const ac = { callsign: 'UAL9', phase: 'goaround', finalDist: 0, pos: { x: 3 * 1852, y: 4 * 1852 } };
+    expect(offscreenLabel(ac, field)).toBe('UAL9 5.0NM from field');
   });
 });

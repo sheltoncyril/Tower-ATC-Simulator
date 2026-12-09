@@ -1,7 +1,7 @@
 import type { Airport, Runway } from '../sim/airport';
 import type { Aircraft, Game } from '../sim/game';
-import { FT_PER_M, KT_PER_MS, M_PER_NM, type Vec, dirFromHeading, dist, headingOf, sub } from '../sim/geom';
-import { type TagInput, type TagRect, layoutTags } from './labels';
+import { FT_PER_M, KT_PER_MS, M_PER_NM, type Vec, dirFromHeading, headingOf, sub } from '../sim/geom';
+import { type TagInput, type TagRect, layoutTags, offscreenLabel } from './labels';
 
 /**
  * What the renderer needs from the UI besides the game state. Kept small so a different
@@ -643,7 +643,7 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
-      const label = `${ac.callsign} ${(dist(ac.pos, this.cam.center) / M_PER_NM).toFixed(1)}NM`;
+      const label = offscreenLabel(ac, game.airport.view.center);
       ctx.font = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
       ctx.fillStyle = color;
       ctx.textAlign = ex > cx ? 'right' : 'left';

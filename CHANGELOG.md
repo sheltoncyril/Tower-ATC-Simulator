@@ -8,6 +8,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+### Fixed
+- The arrow at the map edge for an off-screen aircraft showed its distance from the middle of the
+  screen, so it disagreed with the strip (for example 2.6 NM on the map, 1.7 NM on the strip). It now
+  shows the same figure as the strip for arrivals on final ("1.7NM final": nautical miles along the
+  approach to the runway threshold), and miles from the airport for everyone else ("from field").
+- How to play explains what the distances mean.
+
 ## [0.2.0] - 2026-12-08
 
 ### Taxi routes and changing a taxi clearance
