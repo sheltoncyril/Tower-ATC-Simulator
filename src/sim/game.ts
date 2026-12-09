@@ -11,6 +11,7 @@ import {
   runwayCoords,
 } from './airport';
 import { AIRPORTS } from './airports';
+import { type FinalJoin, isReversal, joinPoint, makeJoin } from './emergency-runway';
 import { AIRLINES, type AircraftType, TYPES, type Wake, spellDigits } from './fleet';
 import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale, sub } from './geom';
 import type { DisruptionKind, EmergencyKind, LevelDef } from './levels';
@@ -126,6 +127,10 @@ export interface Aircraft {
   lineUpBehind?: { id: number; callsign: string } | null;
   /** Told to continue the approach: no landing clearance yet, the pilot stops asking (FAA 3-10-1, ICAO 12.3.4.15 d). */
   continuing?: boolean;
+  /** Runway the crew of an emergency asked for (14 CFR 91.3: the pilot in command decides), if not the one in use. */
+  requestRunway?: string | null;
+  /** Turning onto another runway's final after the controller gave an emergency that runway (emergency-runway.ts). */
+  join?: FinalJoin | null;
   /** Runway exit the controller assigned (FAA 3-10-9 a, ICAO 1.4.20 e); otherwise the pilot picks one. */
   assignedExit?: string | null;
   /** "Expedite vacating" / "exit without delay" (ICAO 1.4.20 c, FAA 3-7-2 ¶10). */
@@ -289,6 +294,18 @@ const DEPARTURE_HANDOFF = 926; // 3-9-3: contact departure about 1/2 mile beyond
 // goes around at about 50 ft if it is not.
 const RUNWAY_CHECK = 80;
 const TOUCHDOWN = 300; // metres past the threshold
+/** An emergency on final can still be given another runway this far out (about 2.2 NM); closer in, only a go-around. */
+export const SWITCH_MIN = 4000;
+/** Where the turn onto the new runway's final ends (about 1.8 NM out). */
+const JOIN_FINAL = 3300;
+/** Lateral offset of the left-hand downwind flown to reverse onto the opposite runway end. */
+const REVERSE_OFFSET = 2200;
+/** Most tailwind a crew accepts for landing, knots (the usual airliner limit). */
+const MAX_LANDING_TAILWIND = 10;
+/** Most crosswind a crew accepts for landing, knots (about the demonstrated value of airliners). */
+const MAX_LANDING_CROSSWIND = 35;
+/** Opposite-direction cutoff (JO 7210.3 2-1-30): no departure toward an arrival on final inside this. */
+const OPPOSITE_CUTOFF = 5 * 1852;
 const TAXI_SPEED = 14;
 const LINEUP_SPEED = 6;
 const EXIT_SPEED = 13;
@@ -300,6 +317,8 @@ const EXIT_STOP_GAP = 50;
  * Real checks take several minutes; compressed a little for the game. A PAN PAN alone never closes a runway.
  */
 const ENGINE_STOP_SECONDS = 180;
+/** An aircraft that cannot taxi off the runway it landed on (no route to the gates) waits this long for a tug. */
+const TOW_SECONDS = 150;
 /** A rejected takeoff (engine fire warning): fire services check the engine and the hot brakes on the runway. */
 const RTO_STOP_SECONDS = 90;
 /** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
@@ -316,6 +335,8 @@ const DELAY_GRACE = 90;
 
 export const PENALTY = {
   noClearance: -150,
+  /** JO 7210.3 2-1-30: a takeoff toward an arrival landing the opposite way on the same runway, inside the cutoff. */
+  oppositeDirection: -200,
   /** A landing, takeoff, line-up or crossing clearance on a runway closed for inspection. */
   clearedClosed: -100,
   /** Kept using a runway that airport operations needed to inspect. */
@@ -698,7 +719,9 @@ export class Game {
     }
     // A new taxi clearance naming an intersection or route always gets a considered answer (amendTaxi says why not).
     const amending = cmd.kind === 'taxi' && ac.phase === 'taxi' && (cmd.intersection !== undefined || !!cmd.via?.length);
-    if (!amending && !this.available(ac).includes(cmd.kind)) {
+    // Another runway for an aircraft on final: a new landing clearance or "runway (number) approved, continue".
+    const switching = (cmd.kind === 'clearLand' || cmd.kind === 'continueApproach') && ac.phase === 'final' && !!cmd.runway && cmd.runway.toUpperCase() !== ac.runway.name;
+    if (!amending && !(switching && ac.emergency) && !this.available(ac).includes(cmd.kind)) {
       if (cmd.kind === 'clearTakeoff' && ac.phase === 'taxi' && ac.kind === 'departure' && !ac.takeoffCleared) {
         const why = this.takeoffWhileTaxiing(ac);
         this.atc(ac, this.phraseFor(ac, cmd.kind));
@@ -733,14 +756,39 @@ export class Game {
         );
       }
     }
+    // An emergency may be given any runway it can use (14 CFR 91.3, 7110.65 10-1-2, emergency-runway.ts).
+    let switched = false;
+    if (switching && ac.emergency) {
+      const refused = this.switchRunway(ac, cmd);
+      if (refused) return refused;
+      switched = true;
+    }
+    // The crew asked for another runway: they will not take the one in use while that one can be had.
+    // Inside about 2 NM it is too late to change: they take the runway they are on.
+    if (
+      (cmd.kind === 'clearLand' || cmd.kind === 'continueApproach') &&
+      this.canSwitchRunway(ac) &&
+      ac.requestRunway &&
+      ac.requestRunway !== ac.runway.name &&
+      this.runwayUsable(ac, ac.requestRunway)
+    ) {
+      this.atc(ac, this.phraseFor(ac, cmd.kind));
+      this.pilot(ac, `Negative, ${ac.spoken}, we need runway ${ac.requestRunway}, the longest runway.`, 'warn');
+      return {
+        ok: false,
+        message: `${ac.callsign} needs runway ${ac.requestRunway}: in an emergency the pilot in command decides (14 CFR 91.3). Give it with "runway ${ac.requestRunway}, cleared to land".`,
+      };
+    }
     // Runway named by the controller must match the situation.
     const expected = this.relevantRunway(ac, cmd.kind);
     if (cmd.runway && expected && cmd.runway.toUpperCase() !== expected) {
       this.atc(ac, this.phraseFor(ac, cmd.kind, cmd.runway.toUpperCase()));
       this.pilot(ac, `Say again the runway? We are ${ac.kind === 'arrival' ? 'landing' : 'departing'} runway ${expected}.`, 'warn');
-      return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.` };
+      const why = switching ? ' Approach sequences normal arrivals to the runway in use; only an emergency can be given another runway on final.' : '';
+      return { ok: false, message: `Wrong runway: ${ac.callsign} expects runway ${expected}.${why}` };
     }
     let phrase = this.arrivalPhrase(ac, cmd) ?? this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind);
+    if (switched && cmd.kind === 'continueApproach') phrase = `${ac.spoken}, runway ${ac.runway.name} approved, ${this.icao ? 'continue approach' : 'continue'}.`;
     // Log the condition the controller actually gave, even if it named the wrong traffic.
     const said = cmd.kind === 'lineUpBehind' && cmd.traffic ? this.byCallsign(cmd.traffic) : undefined;
     if (said) phrase = conditionalLineUpPhrase(ac, said);
@@ -801,7 +849,8 @@ export class Game {
         break;
       case 'continueApproach':
         ac.continuing = true;
-        this.pilot(ac, this.icao ? `Continuing approach, ${ac.spoken}.` : `Continue, ${ac.spoken}.`);
+        if (switched) this.readback(ac, `Runway ${ac.runway.name}, ${this.icao ? 'continuing approach' : 'continue'}, ${ac.spoken}.`);
+        else this.pilot(ac, this.icao ? `Continuing approach, ${ac.spoken}.` : `Continue, ${ac.spoken}.`);
         break;
       case 'exitVia': {
         const err = this.assignExit(ac, cmd);
@@ -953,9 +1002,11 @@ export class Game {
     switch (ac.phase) {
       case 'final': {
         const exit = ac.assignedExit ? `, exit ${ac.assignedExit}` : '';
+        const req = ac.requestRunway && ac.requestRunway !== ac.runway.name ? `, requests ${ac.requestRunway}` : '';
+        if (ac.join) return `${ac.landingCleared ? 'Cleared to land, turning' : 'Turning'} onto final ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM${exit}`;
         return ac.landingCleared
           ? `Cleared to land ${ac.runway.name}${exit}`
-          : `${ac.continuing ? 'Continuing, final' : 'Final'} ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM${exit}`;
+          : `${ac.continuing ? 'Continuing, final' : 'Final'} ${ac.runway.name}, ${(ac.finalDist / 1852).toFixed(1)} NM${exit}${req}`;
       }
       case 'goaround':
         return 'Going around';
@@ -1129,6 +1180,9 @@ export class Game {
       ac.emergency = opts.emergency;
       if (opts.emergency === 'fuel' && ac.fuelLeft === Infinity) ac.fuelLeft = d / ac.speed + 75;
     }
+    ac.join = null;
+    // An engine failure wants the longest runway it can have (stopping distance with less thrust and braking).
+    ac.requestRunway = ac.emergency === 'engine' ? this.preferredRunway(ac) : null;
     this.aircraft.push(ac);
     const nm = Math.round(d / 1852);
     if (ac.emergency === 'medical') {
@@ -1136,7 +1190,7 @@ export class Game {
     } else if (ac.emergency === 'fuel') {
       this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, minimum fuel, declaring emergency, ${nm} mile final runway ${ac.runway.name}. We have fuel for this approach only.`, 'emergency');
     } else if (ac.emergency === 'engine') {
-      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, engine failure, ${nm} mile final runway ${ac.runway.name}, we will stop on the runway, request fire services.`, 'emergency');
+      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, engine failure, ${nm} mile final runway ${ac.runway.name}, ${ac.requestRunway ? `request runway ${ac.requestRunway}, the longest runway, ` : ''}we will stop on the runway, request fire services.`, 'emergency');
     } else {
       this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, established ILS runway ${ac.runway.name}, ${nm} miles.` : `${this.airport.name} tower, ${this.firstContact(ac)}, ${nm} mile final runway ${ac.runway.name}.`);
     }
@@ -1251,7 +1305,8 @@ export class Game {
     if (!due.length) return;
     // Approach holds normal arrivals while the landing runway is closed for an inspection.
     // Approach also stops feeding the old runway once a runway change is planned.
-    const closed = (!!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id)) || this.runwayChange?.state === 'planned';
+    const closed =
+      (!!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id)) || this.runwayChange?.state === 'planned' || !!this.oppositeEmergency(this.arrRunway.id, this.arrEnd);
     const next = due.find((e) => e.priority) ?? (closed ? undefined : due[0]);
     if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
@@ -1520,6 +1575,104 @@ export class Game {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Emergencies: any suitable runway (14 CFR 91.3, 7110.65 10-1-2 / 10-1-3, Doc 4444 15.1; emergency-runway.ts)
+  // -------------------------------------------------------------------------
+
+  /** Every runway end this arrival could land on now, and why not where it cannot. */
+  landingRunwayOptions(ac: Aircraft): { name: string; runwayId: string; length: number; head: number; ok: boolean; why?: string }[] {
+    const need = TOUCHDOWN + (ac.type.vApp * ac.type.vApp - EXIT_SPEED * EXIT_SPEED) / (2 * this.decelFor(ac));
+    const res: { name: string; runwayId: string; length: number; head: number; ok: boolean; why?: string }[] = [];
+    for (const r of this.airport.runways) {
+      for (const end of r.ends) {
+        const c = this.wx.components(end.heading, this.wx.reported);
+        const tail = -Math.min(c.head, c.gustHead);
+        let why: string | undefined;
+        if (this.runwayClosed(r.id)) why = 'it is closed for an inspection';
+        else if (r.length < need) why = 'the runway is too short';
+        else if (tail > MAX_LANDING_TAILWIND) why = `${Math.round(tail)} knots of tailwind`;
+        else if (Math.max(Math.abs(c.cross), Math.abs(c.gustCross)) > MAX_LANDING_CROSSWIND) why = `${Math.round(Math.max(Math.abs(c.cross), Math.abs(c.gustCross)))} knots of crosswind`;
+        res.push({ name: end.name, runwayId: r.id, length: r.length, head: c.head, ok: !why, why });
+      }
+    }
+    return res;
+  }
+
+  /** True when the arrival could land on this runway end now. */
+  runwayUsable(ac: Aircraft, name: string): boolean {
+    return !!this.landingRunwayOptions(ac).find((o) => o.name === name)?.ok;
+  }
+
+  /** The runway an emergency could still be switched to: on final and far enough out to turn onto another final. */
+  canSwitchRunway(ac: Aircraft): boolean {
+    return !!ac.emergency && ac.kind === 'arrival' && ac.phase === 'final' && ac.finalDist >= SWITCH_MIN;
+  }
+
+  /** The longest usable runway (most headwind first), when it is clearly longer (10 %) than the assigned one. */
+  private preferredRunway(ac: Aircraft): string | null {
+    const cur = runwayById(this.airport, ac.runwayId);
+    const best = this.landingRunwayOptions(ac)
+      .filter((o) => o.ok && o.runwayId !== ac.runwayId)
+      .sort((a, b) => b.length - a.length || b.head - a.head)[0];
+    return best && best.length > cur.length * 1.1 ? best.name : null;
+  }
+
+  /** An emergency on final for the opposite end of this runway (JO 7210.3 2-1-30), if any. */
+  oppositeEmergency(runwayId: string, end: RunwayEnd): Aircraft | null {
+    return this.aircraft.find((o) => o.kind === 'arrival' && !!o.emergency && (o.phase === 'final' || o.phase === 'landing') && o.runwayId === runwayId && o.runway !== end) ?? null;
+  }
+
+  /** Give an emergency on final another runway. Returns the refusal, or null once it is turning onto the new final. */
+  private switchRunway(ac: Aircraft, cmd: Command): CommandResult | null {
+    const name = cmd.runway!.toUpperCase();
+    const opt = this.landingRunwayOptions(ac).find((o) => o.name === name);
+    if (!opt) return { ok: false, message: `There is no runway ${name} at ${this.airport.name}.` };
+    const said =
+      cmd.kind === 'clearLand'
+        ? `${ac.spoken}, runway ${name}, cleared to land.`
+        : `${ac.spoken}, runway ${name} approved, ${this.icao ? 'continue approach' : 'continue'}.`;
+    const refuse = (pilot: string, message: string): CommandResult => {
+      this.atc(ac, said);
+      this.pilot(ac, pilot, 'warn');
+      return { ok: false, message };
+    };
+    if (ac.finalDist < SWITCH_MIN) {
+      return refuse(
+        `Unable, ${ac.spoken}, too close in to change runways.`,
+        `${ac.callsign} is too close in (inside about 2 NM) to turn onto another runway: land it on ${ac.runway.name} or send it around.`,
+      );
+    }
+    if (!opt.ok) return refuse(`Unable runway ${name}, ${ac.spoken}, ${opt.why}.`, `${ac.callsign} can't land on runway ${name}: ${opt.why}.`);
+    const { runway, end } = findRunwayEnd(this.airport, name);
+    const join = makeJoin(ac.pos, ac.hdg, end, JOIN_FINAL, ac.alt, REVERSE_OFFSET);
+    const total = JOIN_FINAL + join.len;
+    if (ac.emergency === 'fuel' && total / ac.speed > ac.fuelLeft - 20) {
+      return refuse(
+        `Unable, ${ac.spoken}, we don't have the fuel for the extra miles. We need to land straight in on ${ac.runway.name}.`,
+        `${ac.callsign} has fuel for this approach only: the turn onto runway ${name} adds ${((total - ac.finalDist) / 1852).toFixed(1)} NM.`,
+      );
+    }
+    const reverse = isReversal(ac.hdg, end);
+    ac.join = join;
+    ac.finalDist = total;
+    ac.runway = end;
+    ac.runwayId = runway.id;
+    ac.assignedExit = null;
+    ac.landingCleared = false;
+    ac.continuing = false;
+    const inUse = runway.id === this.arrRunway.id || runway.id === this.depRunway.id;
+    const active = this.activeName.get(runway.id);
+    if (inUse && active !== name) {
+      this.sys(
+        `${ac.callsign} lands runway ${name}, opposite direction to traffic on ${active}. Approach is holding ${active} arrivals. Stop departures on ${active} and keep it clear until ${ac.callsign} has landed (JO 7210.3 2-1-30).`,
+        'warn',
+      );
+    } else if (reverse) {
+      this.sys(`${ac.callsign} turns onto a left-hand downwind to reverse onto runway ${name}.`);
+    }
+    return null;
+  }
+
   finalPos(end: RunwayEnd, d: number): Vec {
     return sub(end.threshold, scale(dirFromHeading(end.heading), d));
   }
@@ -1528,6 +1681,20 @@ export class Game {
     const before = ac.finalDist;
     ac.finalDist -= ac.speed * dt;
     const d = ac.finalDist;
+    if (ac.join) {
+      // Turning onto another runway's final (emergency-runway.ts): fly the join, descending to the glide path.
+      const j = ac.join;
+      if (d > j.endDist) {
+        const s = j.len - (d - j.endDist);
+        const p = joinPoint(j, s);
+        ac.pos = p.pos;
+        ac.hdg = p.hdg;
+        ac.alt = j.alt0 + (j.endDist * GLIDE + 15 - j.alt0) * Math.min(1, Math.max(0, s / j.len));
+        return;
+      }
+      ac.join = null;
+      if (!ac.landingCleared && !ac.continuing) this.pilot(ac, `${ac.spoken}, established final runway ${ac.runway.name}, request landing clearance.`);
+    }
     ac.pos = this.finalPos(ac.runway, d);
     ac.hdg = ac.runway.heading;
     ac.alt = d > 0 ? d * GLIDE + 15 : Math.max(0, 15 * (1 + d / TOUCHDOWN));
@@ -1586,6 +1753,17 @@ export class Game {
       const c = runwayCoords(r, this.airport.nodes.get(id)!.pos).along;
       return fromEnd0 ? c : r.length - c;
     };
+    if (!exits.length) {
+      // An emergency on a runway with no taxi route to the gates (a departure-only runway, one-way
+      // taxiways): it stops on the runway and a tug tows it clear.
+      ac.route = order;
+      ac.seg = 0;
+      while (ac.seg < order.length - 2 && along(order[ac.seg + 1]) < TOUCHDOWN) ac.seg++;
+      ac.pos = add(ac.runway.threshold, scale(dirFromHeading(ac.runway.heading), TOUCHDOWN));
+      ac.flags.add('disabledStop');
+      ac.flags.add('towAfter');
+      return;
+    }
     const free = (e: { hold: string }) =>
       !this.aircraft.some((o) => o !== ac && !this.isAirborne(o) && dist(o.pos, this.airport.nodes.get(e.hold)!.pos) < 60);
     let exit = exits.find((e) => along(e.runwayNode) >= TOUCHDOWN + stopDist && free(e));
@@ -1662,6 +1840,11 @@ export class Game {
       if (ac.speed <= 0) {
         ac.flags.delete('disabledStop');
         ac.phase = 'stopped';
+        if (ac.flags.has('towAfter') && ac.emergency !== 'engine') {
+          ac.stoppedUntil = this.t + TOW_SECONDS;
+          this.pilot(ac, `${ac.spoken}, stopped on the runway, no taxi route to the gates from here, we need a tow.`, 'emergency');
+          return;
+        }
         // Fire services check the aircraft where it stopped before it may taxi (a few minutes in reality).
         ac.stoppedUntil = this.t + ENGINE_STOP_SECONDS;
         ac.flags.add('inspectAfter');
@@ -1714,6 +1897,13 @@ export class Game {
     if (ac.speed > 0) {
       ac.speed = Math.max(0, ac.speed - 3 * dt);
       this.moveAlongRoute(ac, ac.speed * dt);
+      return;
+    }
+    if (this.t >= ac.stoppedUntil && ac.flags.has('towAfter')) {
+      this.sys(`A tug has towed ${ac.callsign} clear of runway ${ac.runway.name} to the gate.`, 'good');
+      this.completeFlight(ac);
+      this.aircraft = this.aircraft.filter((a) => a !== ac);
+      if (ac.flags.has('inspectAfter') && !this.inspection) this.startInspection(ac.runwayId, 'fod', `the engine failure of ${ac.callsign} (possible debris)`);
       return;
     }
     if (this.t >= ac.stoppedUntil) {
@@ -1789,6 +1979,7 @@ export class Game {
 
   private startGoAround(ac: Aircraft, _why: string | null): void {
     ac.phase = 'goaround';
+    ac.join = null;
     ac.landingCleared = false;
     ac.continuing = false;
     ac.assignedExit = null;
@@ -2738,6 +2929,14 @@ export class Game {
     ac.hdg = ac.runway.heading;
     ac.phase = 'takeoff';
     this.checkIntersecting(ac, 'roll');
+    const opp = this.aircraft.find((o) => o.kind === 'arrival' && o.phase === 'final' && o.runwayId === ac.runwayId && o.runway !== ac.runway && o.finalDist < OPPOSITE_CUTOFF);
+    if (opp) {
+      this.penalize(
+        ac,
+        'oppositeDirection',
+        `${ac.callsign} took off toward ${opp.callsign}, landing the opposite way on runway ${opp.runway.name} ${(opp.finalDist / 1852).toFixed(1)} NM out (JO 7210.3 2-1-30: stop departures once an opposite-direction arrival is inside the cutoff)`,
+      );
+    }
     const leader = this.departureAheadTooClose(ac);
     if (leader) {
       this.penalize(
@@ -2957,6 +3156,7 @@ export class Game {
       return r ? this.activeName.get(r) ?? null : null;
     }
     if (kind === 'clearLand' || kind === 'lineUp' || kind === 'lineUpBehind' || kind === 'clearTakeoff') return ac.runway.name;
+    if (kind === 'continueApproach' && ac.phase === 'final') return ac.runway.name;
     // A departure's taxi clearance names its departure runway (FAA 3-7-2 "RUNWAY (number), TAXI VIA").
     if (kind === 'taxi' && ac.kind === 'departure' && ac.waitReason === 'stand') return ac.runway.name;
     return null;

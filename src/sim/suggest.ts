@@ -84,9 +84,14 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
   for (const k of game.available(ac)) {
     if (!roleCan(role, k)) continue;
     switch (k) {
-      case 'clearLand':
-        out.push({ kind: k, phrase: `runway ${rw}, cleared to land` });
+      case 'clearLand': {
+        // An emergency may be given any runway it can use (14 CFR 91.3, 7110.65 10-1-2): the one the crew
+        // asked for first, then the one it is lined up for, then the rest.
+        const names = game.canSwitchRunway(ac) ? game.landingRunwayOptions(ac).filter((o) => o.ok).map((o) => o.name) : [];
+        const order = [...new Set([ac.requestRunway ?? rw, rw, ...names])].filter((n) => n === rw || names.includes(n));
+        for (const n of order) out.push({ kind: k, phrase: `runway ${n}, cleared to land`, hint: n === ac.requestRunway ? 'requested' : n === rw ? undefined : 'other runway' });
         break;
+      }
       case 'clearTakeoff':
         out.push({ kind: k, phrase: `runway ${rw}, cleared for takeoff` });
         break;
