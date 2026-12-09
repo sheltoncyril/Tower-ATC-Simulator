@@ -285,7 +285,7 @@ export class App {
                 <tr><td>Go-around for no clearance</td><td class="num">-150</td></tr>
                 <tr><td>Runway not clear when the arrival reaches the threshold</td><td class="num">-200</td></tr>
                 <tr><td>Loss of separation</td><td class="num">-250</td></tr>
-                <tr><td>Wake turbulence: rolling less than 2 min behind a heavy, 3 min behind an A380 (the strip shows a WAKE timer)</td><td class="num">-100</td></tr>
+                <tr><td>Wake turbulence: departing less than 2 min behind a heavy, 3 min behind an A380, one minute more from an intersection; in the UK a heavy also needs 4 NM behind a heavy (the strip shows a WAKE timer)</td><td class="num">-100</td></tr>
                 <tr><td>Line up and wait over 90 s with an arrival close in</td><td class="num">-60</td></tr>
                 <tr><td>Missing a wrong readback (pilots sometimes drop a hold short or read back the wrong runway: press <kbd>N</kbd> or say "negative" within 20 s)</td><td class="num">-120</td></tr>
               </table>

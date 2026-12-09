@@ -15,7 +15,7 @@ import { AIRLINES, type AircraftType, TYPES, type Wake, spellDigits } from './fl
 import { type Vec, add, dirFromHeading, dist, hdgDiff, headingOf, normHdg, scale, sub } from './geom';
 import type { DisruptionKind, EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
-import { type Region, approachSpacingMetres, departureWakeSeconds, wakeSuffix } from './wake';
+import { type Region, approachSpacingMetres, departureWakeNm, departureWakeSeconds, wakeMeasuredAirborne, wakeSuffix } from './wake';
 import { type Role, roleCan, ROLE_NAMES } from './roles';
 import { CONDITION_REACTION, conditionPassed, conditionTraffic, conditionalLineUpPhrase, conditionalReadback, notInSight } from './conditional';
 import { type Expedite, type HoldShort, type TaxiSequence, type TaxiSuggestions, TaxiRules } from './taxi';
@@ -311,6 +311,8 @@ const SEP_H = 1300; // separation minima (tower environment, simplified)
 const SEP_V = 150;
 const NMAC_H = 250;
 const NMAC_V = 60;
+/** One nautical mile in metres. */
+const NM = 1852;
 const COLLISION_DIST = 35;
 const DELAY_GRACE = 90;
 
@@ -1188,23 +1190,69 @@ export class Game {
     return true;
   }
 
+  /** Wake turbulence rules in force: FAA, ICAO, or the UK's CAP 493 at UK (EG**) airports. */
   get region(): Region {
-    return this.icao ? 'ICAO' : 'FAA';
+    if (!this.icao) return 'FAA';
+    return this.airport.icao.startsWith('EG') ? 'UK' : 'ICAO';
   }
 
   /**
-   * Seconds this departure must still wait for wake turbulence behind aircraft that lifted off from
-   * its runway (0 when it may roll). `behind` names the aircraft that sets the wait.
+   * Seconds this departure must still wait before starting its takeoff roll for wake turbulence behind
+   * aircraft that lifted off from its runway (0 when it may roll). `behind` names the aircraft that sets
+   * the wait; `required` is the interval in seconds, or `nm` the distance (UK heavy behind heavy). Where
+   * the minima are measured airborne (UK, CAP 493 ¶9F.1), the follower's own ground roll counts towards
+   * the interval.
    */
-  wakeWait(ac: Aircraft): { seconds: number; behind: Liftoff | null; required: number } {
-    let best: { seconds: number; behind: Liftoff | null; required: number } = { seconds: 0, behind: null, required: 0 };
+  wakeWait(ac: Aircraft): { seconds: number; behind: Liftoff | null; required: number; nm: number } {
+    let best: { seconds: number; behind: Liftoff | null; required: number; nm: number } = { seconds: 0, behind: null, required: 0, nm: 0 };
+    const airborne = wakeMeasuredAirborne(this.region);
+    const roll = airborne ? ac.type.vR / ac.type.accel : 0;
     for (const l of this.liftoffs) {
       if (l.runwayId !== ac.runwayId) continue;
       const need = departureWakeSeconds(this.region, l.wake, ac.type.wake, !!ac.entry);
-      const left = need - (this.t - l.t);
-      if (left > best.seconds) best = { seconds: left, behind: l, required: need };
+      const left = need - (this.t + roll - l.t);
+      if (left > best.seconds) best = { seconds: left, behind: l, required: need, nm: 0 };
+      const nm = departureWakeNm(this.region, l.wake, ac.type.wake);
+      if (nm) {
+        const left = this.wakeDistanceWait(ac, l, nm);
+        if (left > best.seconds) best = { seconds: left, behind: l, required: 0, nm };
+      }
     }
     return best;
+  }
+
+  /**
+   * Seconds until `ac` could start rolling and still be `nm` behind the departed leader `l` when it
+   * becomes airborne: the leader keeps flying away while the follower runs to rotation.
+   */
+  private wakeDistanceWait(ac: Aircraft, l: Liftoff, nm: number): number {
+    const leader = this.aircraft.find((o) => o.callsign === l.callsign);
+    if (!leader) return 0;
+    const start = this.airport.nodes.get(this.lineUpNode(ac))!.pos;
+    const roll = ac.type.vR / ac.type.accel;
+    const rollDist = (ac.type.vR * ac.type.vR) / (2 * ac.type.accel);
+    const v = Math.max(leader.speed, 1);
+    const sepAtLiftoff = dist(leader.pos, start) + v * roll - rollDist;
+    return Math.max(0, (nm * NM - sepAtLiftoff) / v);
+  }
+
+  /** UK (CAP 493 ¶9F.1): wake minima are checked when the follower becomes airborne. */
+  private checkWakeAirborne(ac: Aircraft): void {
+    for (const l of this.liftoffs) {
+      if (l.runwayId !== ac.runwayId) continue;
+      const need = departureWakeSeconds(this.region, l.wake, ac.type.wake, !!ac.entry);
+      const gap = this.t - l.t;
+      if (need && gap < need) {
+        this.penalize(ac, 'wake', `Wake turbulence: airborne ${Math.round(gap)} s behind ${l.callsign} (${l.type}), ${need / 60} min required (CAP 493 9F)`);
+        return;
+      }
+      const nm = departureWakeNm(this.region, l.wake, ac.type.wake);
+      const leader = nm ? this.aircraft.find((o) => o.callsign === l.callsign) : undefined;
+      if (leader && dist(leader.pos, ac.pos) < nm * NM) {
+        this.penalize(ac, 'wake', `Wake turbulence: airborne ${(dist(leader.pos, ac.pos) / NM).toFixed(1)} NM behind ${l.callsign} (${l.type}), ${nm} NM required (CAP 493 9F)`);
+        return;
+      }
+    }
   }
 
   private spawnLogic(): void {
@@ -2748,7 +2796,7 @@ export class Game {
           : `${ac.callsign} rolled with ${leader.callsign} less than 6,000 ft ahead and not past the runway end (7110.65 3-9-6)`,
       );
     }
-    const w = this.wakeWait(ac);
+    const w = wakeMeasuredAirborne(this.region) ? { behind: null, seconds: 0, required: 0 } : this.wakeWait(ac);
     if (w.behind && w.seconds > 0) {
       const mins = w.required / 60;
       this.penalize(ac, 'wake', `Wake turbulence: rolled ${Math.round(this.t - w.behind.t)} s behind ${w.behind.callsign} (${w.behind.type}), ${mins} min required`);
@@ -2774,6 +2822,7 @@ export class Game {
       ac.targetAlt = 1500;
       ac.targetSpeed = 110;
       ac.targetHdg = ac.runway.heading;
+      if (wakeMeasuredAirborne(this.region)) this.checkWakeAirborne(ac);
       if (ac.type.wake !== 'M') {
         this.liftoffs.push({ t: this.t, runwayId: ac.runwayId, wake: ac.type.wake, callsign: ac.callsign, type: ac.type.icao });
         // Only the last few minutes matter.
