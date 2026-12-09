@@ -19,6 +19,8 @@ import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeNm, departureWakeSeconds, wakeMeasuredAirborne, wakeSuffix } from './wake';
 import { type Role, roleCan, ROLE_NAMES } from './roles';
 import { CONDITION_REACTION, conditionPassed, conditionTraffic, conditionalLineUpPhrase, conditionalReadback, notInSight } from './conditional';
+import { type Pushback, PushRules } from './pushback';
+import { PULL_WINDOW, groundConflictChance, pushbackInUse } from './traffic';
 import { type Expedite, type HoldShort, type TaxiSequence, type TaxiSuggestions, TaxiRules } from './taxi';
 import { type Cell, WeatherSim, type WeatherState } from './weather';
 
@@ -177,6 +179,8 @@ export interface Aircraft {
   expediteVacate?: boolean;
   /** Intersection departure: where it enters the runway and the take-off run available from there. */
   entry?: { name: string; hold: string; runwayNode: string; tora: number } | null;
+  /** Pushback from a nose-in stand (pushback.ts). Absent at stands the aircraft taxis out of. */
+  push?: Pushback | null;
   flags: Set<string>;
 }
 
@@ -248,7 +252,8 @@ export type CommandKind =
   | 'behind'
   | 'expedite'
   | 'continueApproach'
-  | 'exitVia';
+  | 'exitVia'
+  | 'pushback';
 
 export interface Command {
   callsign: string;
@@ -296,6 +301,7 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   expedite: 'Expedite / without delay',
   continueApproach: 'Continue approach (landing clearance later)',
   exitVia: 'Exit the runway at (taxiway)',
+  pushback: 'Pushback approved',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -318,6 +324,7 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   expedite: 'E',
   continueApproach: 'A',
   exitVia: 'R',
+  pushback: 'P',
 };
 
 // ---------------------------------------------------------------------------
@@ -465,6 +472,17 @@ export const PENALTY = {
    * first to pass, or not seen by controller and pilot (ICAO Doc 4444 12.2.7 / SERA.8015(ec)).
    */
   conditionalMisuse: -60,
+  /**
+   * Taxi sequencing that leaves aircraft waiting for each other (A gives way to B, B to A). The pilot
+   * queries it (14 CFR 91.123(a), SERA.8015(b)(2)) and does not comply; a small penalty.
+   */
+  conflictingInstruction: -20,
+  /**
+   * A taxiing aircraft had to stop on its own to avoid another (see and avoid, AIM 4-3-18 ¶2): met
+   * head-on, or a push back across its path that it was not told about. Preventing that is the
+   * controller's job (7110.65 2-1-1; Doc 4444 7.1.1.1 b).
+   */
+  groundConflict: -30,
   /**
    * FAA intersecting runways: a departure rolling (3-9-8 ¶2) or an arrival crossing the threshold
    * (3-10-4 ¶1) while a preceding aircraft on the crossing runway has not yet met the conditions
@@ -624,6 +642,8 @@ export class Game {
     // Random rejected takeoffs too (one draw per takeoff roll).
     this.rtoRng = new Rng((seed * 2246822519 + 3266489917) >>> 0 || 1);
     this.climbRng = new Rng((seed * 3266489917 + 668265263) >>> 0 || 1);
+    this.sceneRng = new Rng((seed * 2654435769 + 374761393) >>> 0 || 1);
+    this.pushbackInUse = pushbackInUse(level);
     this.similarAt = this.rareRng.chance(this.chanceOf('similarCallsignChance')) ? this.rareRng.int(3, Math.max(4, Math.floor(level.goal * 0.6))) : -1;
     const a = findRunwayEnd(this.airport, level.arrivalRunway);
     const d = findRunwayEnd(this.airport, level.departureRunway);
@@ -741,12 +761,15 @@ export class Game {
           res.push('lineUp');
           if (this.icao && !ac.lineUpBehind && conditionTraffic(this, ac)) res.push('lineUpBehind');
           res.push('clearTakeoff');
+        } else if (ac.waitReason === 'stand' && ac.push && ac.push.state !== 'ready') {
+          if (ac.push.state === 'request') res.push('pushback');
         } else res.push('taxi');
         break;
       case 'taxi':
         if (this.nextCrossing(ac)) res.push('cross');
         // Resume: FAA "continue taxiing", ICAO re-issued taxi instruction (taxi.ts).
-        if (ac.heldByAtc || this.taxi.needsInstruction(ac)) res.push(this.taxi.resumeKind());
+        // Also cancels a follow / give way / behind the aircraft is stopped for (taxi.ts header).
+        if (ac.heldByAtc || this.taxi.needsInstruction(ac) || this.taxi.waitingForTraffic(ac)) res.push(this.taxi.resumeKind());
         if (!ac.heldByAtc) res.push('holdPosition');
         // A new taxi clearance replacing the one being followed (another route or intersection).
         if (!res.includes('taxi') && this.canAmendTaxi(ac)) res.push('taxi');
@@ -817,7 +840,19 @@ export class Game {
     pilot: (ac, text, tone) => this.pilot(ac, text, tone),
     call: (ac, text, tone) => this.call(ac, text, tone),
     readback: (ac, text) => this.readback(ac, text),
+    conflicting: (ac, reason) => this.penalize(ac, 'conflictingInstruction', reason),
+    groundConflict: (ac, reason) => this.penalize(ac, 'groundConflict', reason),
   });
+  private readonly push = new PushRules({
+    game: this,
+    pilot: (ac, text, tone) => this.pilot(ac, text, tone),
+    call: (ac, text, tone) => this.call(ac, text, tone),
+    routeFromStand: (ac) => findTaxiRoute(this.airport, ac.stand!, this.holdFor(ac), undefined, this.closedTaxiways),
+  });
+  /** Departures push back from nose-in stands (pushback.ts); otherwise they taxi straight out. */
+  readonly pushbackInUse: boolean;
+  /** Draws for the traffic director (gate choice, departure timing) only, so the traffic stream is unchanged without it. */
+  private readonly sceneRng: Rng;
   inspection: Inspection | null = null;
   private pendingDisruptions: { at: number; kind: DisruptionKind }[];
   /** A disruption that will happen to the next suitable aircraft. */
@@ -965,6 +1000,11 @@ export class Game {
         phrase = p.phrase;
         break;
       }
+      case 'pushback':
+        this.push.approve(ac);
+        // SERA App 1 1.4.4 b "PUSHBACK APPROVED": acknowledged by the pilot.
+        this.pilot(ac, this.icao ? `Pushback approved, ${ac.spoken}.` : `Push back approved, ${ac.spoken}.`);
+        break;
       case 'holdPosition':
         ac.heldByAtc = true;
         // ICAO 1.4.8 e: "HOLDING" (ROGER / WILCO is not enough).
@@ -1145,7 +1185,7 @@ export class Game {
       case 'holding':
         switch (ac.waitReason) {
           case 'stand':
-            return `Ready to taxi at ${this.airport.nodes.get(ac.stand!)?.stand ?? 'gate'}`;
+            return this.push.status(ac) ?? `Ready to taxi at ${this.airport.nodes.get(ac.stand!)?.stand ?? 'gate'}`;
           case 'vacated':
             return 'Runway vacated, request taxi';
           case 'holdingPoint':
@@ -1353,6 +1393,7 @@ export class Game {
     ac.hdg = headingOf(sub(this.airport.nodes.get(lane.to)!.pos, node.pos));
     ac.phase = 'holding';
     ac.waitReason = 'stand';
+    if (this.pushbackInUse) this.push.init(ac);
     if (opts.emergency === 'rejectedTakeoff') {
       // Scripted: an engine fire warning at about 90 kt, a high-energy stop.
       ac.rejectAt = ac.type.vR * 0.65;
@@ -1360,7 +1401,9 @@ export class Game {
     }
     if (opts.emergency === 'departureEngine') ac.engineFailAt = 320;
     this.aircraft.push(ac);
-    this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, ${node.stand}, information ${this.wx.atisWord}, request taxi.` : `Tower, ${this.firstContact(ac)}, ${node.stand}, ready to taxi, information ${this.wx.atisWord}.`);
+    // SERA App 1 1.4.4 a: "[aircraft location] REQUEST PUSHBACK".
+    if (ac.push) this.pilot(ac, this.icao ? `${this.towerName} Ground, ${this.firstContact(ac)}, ${node.stand}, information ${this.wx.atisWord}, request pushback.` : `Ground, ${this.firstContact(ac)}, ${node.stand}, request push back, information ${this.wx.atisWord}.`);
+    else this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, ${node.stand}, information ${this.wx.atisWord}, request taxi.` : `Tower, ${this.firstContact(ac)}, ${node.stand}, ready to taxi, information ${this.wx.atisWord}.`);
     ac.requested = true;
     return ac;
   }
@@ -1368,7 +1411,19 @@ export class Game {
   private freeStand(): string | null {
     const taken = new Set(this.aircraft.map((a) => a.stand).filter(Boolean));
     const free = this.airport.stands.filter((s) => !taken.has(s));
-    return free.length ? this.rng.pick(free) : null;
+    if (!free.length) return null;
+    const pick = this.rng.pick(free);
+    // Traffic director (traffic.ts): a gate on the way of an arrival taxiing in.
+    if (this.sceneRng.chance(this.groundConflicts)) {
+      const busy = free.filter((s) => this.aircraft.some((a) => a.kind === 'arrival' && a.phase === 'taxi' && this.push.routeDistanceTo(a, this.push.laneNode(s)) !== null));
+      if (busy.length) return this.sceneRng.pick(busy);
+    }
+    return pick;
+  }
+
+  /** Chance the traffic director arranges a ground conflict (traffic.ts). */
+  get groundConflicts(): number {
+    return groundConflictChance(this.level);
   }
 
   /** Approach control only feeds an arrival in with the in-trail and wake spacing for its category. */
@@ -1781,6 +1836,7 @@ export class Game {
         return this.updateStopped(ac, dt);
       case 'holding':
       case 'lined':
+        if (ac.push && ac.phase === 'holding' && ac.waitReason === 'stand') this.push.update(ac, dt);
         if (ac.lineUpBehind) this.updateConditional(ac);
         this.checkLuaw(ac);
         this.maybeRemind(ac);
@@ -1795,7 +1851,11 @@ export class Game {
       if (ac.phase === 'lined') this.pilot(ac, `${ac.spoken}, still lined up runway ${ac.runway.name}, waiting for takeoff clearance.`, 'warn');
       else if (ac.waitReason === 'holdingPoint') this.pilot(ac, `${ac.spoken}, still holding short runway ${ac.runway.name}, ready.`, 'warn');
       else if (ac.waitReason === 'vacated') this.pilot(ac, `${ac.spoken}, clear of the runway, still waiting for taxi.`, 'warn');
-      else if (ac.waitReason === 'stand') this.pilot(ac, `${ac.spoken}, still waiting for taxi clearance.`, 'warn');
+      else if (ac.waitReason === 'stand' && ac.push) {
+        const r = this.push.reminder(ac);
+        if (r) this.pilot(ac, r, 'warn');
+        else ac.lastCall = this.t;
+      } else if (ac.waitReason === 'stand') this.pilot(ac, `${ac.spoken}, still waiting for taxi clearance.`, 'warn');
       else if (ac.waitReason === 'runway') this.pilot(ac, `${ac.spoken}, still on the runway, request taxi.`, 'warn');
 
     }
@@ -1956,7 +2016,9 @@ export class Game {
         return;
       }
     }
-    if (ac.landingCleared && before > 300 && d <= 300 && this.rng.chance(this.windshearChance())) {
+    // A random, unpenalised windshear go-around never decides the shift: a low-fuel emergency (which
+    // must land on its first approach) is spared it.
+    if (ac.landingCleared && before > 300 && d <= 300 && this.rng.chance(this.windshearChance()) && ac.emergency !== 'fuel') {
       this.pilot(ac, `${ac.spoken}, windshear, going around.`, 'warn');
       this.sys(`${ac.callsign} went around for windshear (not your fault).`);
       this.startGoAround(ac, 'windshear');
@@ -2834,7 +2896,8 @@ export class Game {
     let prefix: string[] = [];
     let avoid: string | undefined;
     if (ac.phase === 'holding' && ac.waitReason === 'stand') {
-      start = ac.stand!;
+      start = this.departFrom(ac);
+      if (start !== ac.stand) avoid = ac.stand!;
     } else if (ac.waitReason === 'vacated') {
       avoid = ac.route[ac.route.length - 2];
 
@@ -2851,7 +2914,12 @@ export class Game {
     }
     let dest: string;
     if (ac.kind === 'arrival') {
-      if (!ac.stand) ac.stand = this.freeStandFor(ac);
+      if (!ac.stand) {
+        ac.stand = this.freeStandFor(ac, start, avoid);
+        // Traffic director: a departure due soon calls now, while this arrival taxis in (traffic.ts).
+        const L = this.level;
+        if (!L.tutorial && this.spawned < L.goal && this.nextDeparture - this.t < PULL_WINDOW && this.sceneRng.chance(this.groundConflicts)) this.nextDeparture = this.t + 10;
+      }
       dest = ac.stand!;
     } else {
       // Full length unless an intersection is named (FAA 3-9-10 ¶2; ICAO / SERA 1.4.10 m).
@@ -2993,6 +3061,7 @@ export class Game {
         rto: a.rto ? { ...a.rto } : a.rto,
         expedite: a.expedite ? { ...a.expedite } : a.expedite,
         lineUpBehind: a.lineUpBehind ? { ...a.lineUpBehind } : a.lineUpBehind,
+        push: a.push ? { ...a.push } : a.push,
         entry: a.entry ? { ...a.entry } : a.entry,
         readbackError: a.readbackError ? { ...a.readbackError } : a.readbackError,
       })),
@@ -3105,10 +3174,33 @@ export class Game {
     return this.wx.cellOnPath(ac.pos, ac.runway.threshold);
   }
 
-  private freeStandFor(ac: Aircraft): string {
+  /** Taxiing traffic that will pass behind this aircraft's stand (where a push would block it), if any. */
+  pushCrossingTraffic(ac: Aircraft): Aircraft | null {
+    return this.push.crossingTraffic(ac);
+  }
+
+  /** Where a departure's taxi starts: its stand, or the taxilane spot it was pushed back to. */
+  departFrom(ac: Aircraft): string {
+    return ac.push && ac.push.state !== 'request' ? ac.push.node : ac.stand!;
+  }
+
+  private freeStandFor(ac: Aircraft, start: string, avoid?: string): string {
     const taken = new Set(this.aircraft.filter((a) => a !== ac).map((a) => a.stand).filter(Boolean));
     const free = this.airport.stands.filter((s) => !taken.has(s));
-    return free.length ? this.rng.pick(free) : this.airport.stands[0];
+    if (!free.length) return this.airport.stands[0];
+    const pick = this.rng.pick(free);
+    // Traffic director (traffic.ts): a gate whose route passes a departure about to push or on the taxilane.
+    if (this.sceneRng.chance(this.groundConflicts)) {
+      const lanes = new Set(this.aircraft.filter((a) => a.kind === 'departure' && a.phase === 'holding' && a.waitReason === 'stand' && a.stand).map((a) => this.push.laneNode(a.stand!)));
+      const busy = lanes.size
+        ? free.filter((s) => {
+            const r = findTaxiRoute(this.airport, start, s, avoid, this.closedTaxiways);
+            return !!r && r.slice(0, -2).some((n) => lanes.has(n));
+          })
+        : [];
+      if (busy.length) return this.sceneRng.pick(busy);
+    }
+    return pick;
   }
 
   private startLineup(ac: Aircraft, takeoff: boolean): void {
@@ -3650,6 +3742,8 @@ export class Game {
           return `${cs}, fire services alerted, on their way.`;
         case 'taxi':
           return ac.kind === 'arrival' ? `${cs}, taxi to stand.` : `${cs}, taxi to holding point runway ${rw}.`;
+        case 'pushback':
+          return `${cs}, pushback approved.`;
       }
     }
     switch (kind) {
@@ -3661,6 +3755,9 @@ export class Game {
         return ac.kind === 'arrival' ? `${cs}, taxi to the gate.` : `${cs}, runway ${rw}, taxi via the published route.`;
       case 'holdPosition':
         return `${cs}, hold position.`;
+      case 'pushback':
+        // Ramp-control wording at US airports (the gate area is a non-movement area; pushback.ts).
+        return `${cs}, push back approved.`;
       case 'continueTaxi':
         // 7110.65 3-7-2 ¶1: "TAXI/CONTINUE TAXIING/PROCEED VIA (route)".
         return `${cs}, continue taxiing.`;
@@ -3767,7 +3864,10 @@ export class Game {
 
   /** Where a new taxi route would begin: the stand, the end of the exit, or a node ahead the pilot can still turn at. */
   private taxiStart(ac: Aircraft): { node: string; avoid?: string; prefix: string[] } | null {
-    if (ac.phase === 'holding' && ac.waitReason === 'stand') return { node: ac.stand!, prefix: [] };
+    if (ac.phase === 'holding' && ac.waitReason === 'stand') {
+      const node = this.departFrom(ac);
+      return { node, avoid: node !== ac.stand ? ac.stand! : undefined, prefix: [] };
+    }
     if (ac.phase === 'holding' && ac.waitReason === 'vacated') return { node: ac.route[ac.route.length - 1], avoid: ac.route[ac.route.length - 2], prefix: [] };
     if (ac.phase !== 'taxi') return null;
     // Turns happen at nodes. The next one is usable if the pilot can still slow for the turn; otherwise the one after.
@@ -3916,7 +4016,7 @@ export class Game {
       seen.add(name);
       const tora = r.length - this.alongFrom(ac.runway, this.airport.nodes.get(e.runwayNode)!.pos);
       if (tora < 600) continue; // the far end: nobody departs from there
-      const from = ac.stand ?? ac.route[ac.route.length - 1];
+      const from = ac.stand ? this.departFrom(ac) : ac.route[ac.route.length - 1];
       const ok = tora >= need && !!from && !!findTaxiRoute(this.airport, from, e.hold, undefined, this.closedTaxiways);
       res.push({ name, hold: e.hold, runwayNode: e.runwayNode, tora, ok });
     }

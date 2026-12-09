@@ -56,6 +56,8 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   // Crash alarm after a rejected takeoff: "fire services alerted", "emergency equipment is on the way".
   { kind: 'alertFire', patterns: [/\bfire (?:services?|crews?|trucks?|brigade|rescue)\b/, /\bcrash alarm\b/, /\bemergency (?:services|equipment|vehicles)\b/, /\b(?:arff|rffs)\b/] },
   { kind: 'cancelTakeoff', patterns: [/cancel (?:your )?take[ -]?off/, /stop immediately/, /abort/, /reject/] },
+  // SERA App 1 1.4.4 b "PUSHBACK APPROVED" (US ramp wording "push back approved").
+  { kind: 'pushback', patterns: [/\bpush ?-?back\b/, /\bpush (?:approved|at your discretion)\b/] },
   { kind: 'clearTakeoff', patterns: [/clear(?:ed)? (?:for )?take[ -]?off/, /take ?off clear/] },
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
   { kind: 'goAround', patterns: [/go ?around/, /missed approach/] },

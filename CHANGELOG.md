@@ -8,6 +8,28 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Busier ramps: pushbacks and ground conflicts
+- From Medium up, departures start nose-in at the gate and ask for pushback. Approve it with **P**
+  (ICAO "pushback approved", US "push back approved"). The tug pushes the aircraft onto the taxilane,
+  where it starts its engines for 45 s before asking for taxi, blocking the lane all that time.
+- The ground crew won't push into an aircraft taxiing past behind: the push waits and the crew tells
+  you. The strip warns you before you approve ("Request pushback at Gate 23, DAL123 taxiing behind").
+- A taxiing aircraft that meets a push across its path stops short and reports it. Pilots stop rather
+  than collide (AIM 4-3-18), but it costs you 30 points (7110.65 2-1-1, Doc 4444 7.1.1.1). The same goes
+  for two aircraft meeting head-on. Give way / behind / follow can now name an aircraft that is pushing.
+- Busier traffic by difficulty, not more failures: arrivals get gates past aircraft about to push,
+  departures call while arrivals taxi in next to them, and new departures park on an arrival's way in.
+  Easy shifts keep taxi-out gates.
+
+### Fixed
+- A give way to traffic that had come round behind on the same taxiway could leave both waiting for
+  ever (or let one drive through the other). The give way now lapses.
+- Heathrow gate C64 sat on the Terminal 4 link, so an aircraft at that gate blocked the link.
+- A low-fuel emergency could be lost to a random windshear go-around marked "not your fault". It no
+  longer meets random windshear.
+
 ## [0.5.0] - 2026-12-09
 
 ### Emergencies after takeoff
@@ -40,6 +62,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - The scripted reject in the hard levels is now a high-speed fire warning (about 90 kt) that needs the
   fire services and a tow.
 
+## [0.3.2] - 2026-12-09
+
+### Fixed
+- Two aircraft told to give way to each other waited for ever. Now the second pilot queries it ("confirm give
+  way to the …? We understood it was told to give way to us", 14 CFR 91.123(a), SERA.8015(b)(2)) and does not
+  obey, with a small penalty (-20) for the conflicting instruction. The same goes for follow and behind.
+- A give way, follow or behind can always be cancelled: "continue taxiing" (key C) at FAA airports, or the
+  re-issued taxi instruction (key T) at ICAO airports, is offered whenever an aircraft is stopped for one.
+- A shift already stuck this way recovers: the pilots report it and ask for instructions, and the resume
+  instruction gets one of them moving while the other keeps giving way.
+
 ## [0.3.1] - 2026-12-09
 
 ### Fixed
@@ -50,6 +83,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - Audited every wake interval and distance against FAA JO 7110.65BB (3-9-6, 3-9-7, 5-5-4), ICAO
   Doc 4444 (5.8.3, 8.7.3.4) and CAP 493; the FAA and ICAO values were already right and are now pinned
   by tests with their sources.
+
 ## [0.3.0] - 2026-12-09
 
 ### Emergencies may land on any suitable runway
