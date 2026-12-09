@@ -28,15 +28,18 @@ import { dist, hdgDiff, headingOf, lerp, normHdg, sub } from './geom';
  * waits behind it unless the controller holds the push until the arrival has passed.
  */
 
-export type PushState = 'request' | 'approved' | 'pushing' | 'starting' | 'ready';
+export type PushState = 'request' | 'approved' | 'pushing' | 'held' | 'starting' | 'ready';
 
 export interface Pushback {
   /**
    * request: at the stand asking for pushback. approved: the tug is connecting or waiting for traffic
-   * behind to pass. pushing: moving backwards onto the taxilane. starting: engine start on the
-   * taxilane. ready: asking for taxi.
+   * behind to pass. pushing: moving backwards onto the taxilane. held: stopped by the controller
+   * ("hold position") before or during the push. starting: engine start on the taxilane. ready:
+   * asking for taxi.
    */
   state: PushState;
+  /** Conditional push: wait for this aircraft (callsign) to pass behind first. */
+  after?: string | null;
   /** Taxilane node the push ends on: the taxi route starts here. */
   node: string;
   /** 0..1 along the stand -> node push. */
@@ -75,7 +78,7 @@ export function pushing(ac: Aircraft): boolean {
 
 /** The aircraft is physically moving backwards behind a tug. */
 export function onTug(ac: Aircraft): boolean {
-  return ac.push?.state === 'pushing' && ac.phase === 'holding';
+  return (ac.push?.state === 'pushing' || (ac.push?.state === 'held' && ac.push.progress > 0)) && ac.phase === 'holding';
 }
 
 export class PushRules {
@@ -103,11 +106,21 @@ export class PushRules {
     ac.push = { state: 'request', node, progress: 0, endHdg: ac.hdg, since: this.g.t };
   }
 
-  /** "Pushback approved": the tug connects and the push starts once the lane behind is clear. */
-  approve(ac: Aircraft): void {
+  /**
+   * "Pushback approved": the tug connects and the push starts once the lane behind is clear. Also
+   * resumes a held push (the tug is already connected then). `after`: a conditional push that
+   * waits for that aircraft to pass behind first.
+   */
+  approve(ac: Aircraft, after: Aircraft | null = null): void {
     const p = ac.push!;
+    const resuming = p.state === 'held';
     p.state = 'approved';
-    p.since = this.g.t;
+    // A resumed push needs no new tug connection.
+    p.since = resuming ? this.g.t - TUG_CONNECT : this.g.t;
+    p.after = after?.callsign ?? null;
+    p.toldWaiting = false;
+    ac.waitTime = 0;
+    if (resuming) return;
     // Tail towards where the taxi will not go: the nose ends up pointing along the route.
     const route = this.host.routeFromStand(ac);
     const lane = this.ap.nodes.get(p.node)!.pos;
@@ -122,7 +135,7 @@ export class PushRules {
     for (const o of this.g.aircraft) {
       if (o === ac || o.phase === 'parked' || this.g.isAirborne(o)) continue;
       // Another aircraft already on (or pushing onto) the same spot.
-      if (o.push && pushing(o) && o.push.node === p.node && (o.push.state === 'pushing' || o.push.state === 'starting' || o.push.state === 'ready')) return o;
+      if (o.push && pushing(o) && o.push.node === p.node && (o.push.state === 'pushing' || o.push.state === 'held' || o.push.state === 'starting' || o.push.state === 'ready')) return o;
       if (o.phase !== 'taxi') continue;
       // Taxiing traffic told to give way to / follow this aircraft holds for it: push.
       if (o.sequence?.cs === ac.callsign) continue;
@@ -155,6 +168,36 @@ export class PushRules {
     return best;
   }
 
+  /** `x` has yet to pass behind the stand: the spot is on its route ahead, or it is still close to it. */
+  stillToPass(x: Aircraft, node: string): boolean {
+    if (x.phase !== 'taxi') return false;
+    return this.routeDistanceTo(x, node) !== null || dist(x.pos, this.ap.nodes.get(node)!.pos) < 40;
+  }
+
+  /** "Hold position" to an aircraft whose push is approved or under way: the tug stops. */
+  hold(ac: Aircraft): void {
+    const p = ac.push!;
+    p.state = 'held';
+    p.since = this.g.t;
+    p.after = null;
+    ac.speed = 0;
+    ac.waitTime = 0;
+  }
+
+  /** The push is approved but not finished: the controller may still stop it. */
+  canHold(ac: Aircraft): boolean {
+    return ac.push?.state === 'approved' || ac.push?.state === 'pushing';
+  }
+
+  /**
+   * The crew is waiting for the controller (counts on the strip's wait timer): asking for push,
+   * held by the controller, or ready to taxi. Not while the tug connects, pushes or engines start.
+   */
+  waitingForAtc(ac: Aircraft): boolean {
+    const s = ac.push?.state;
+    return s === undefined || s === 'request' || s === 'held' || s === 'ready';
+  }
+
   /** Route distance from `o` to `node` if it lies on its route ahead. */
   routeDistanceTo(o: Aircraft, node: string): number | null {
     let acc = 0;
@@ -179,8 +222,17 @@ export class PushRules {
       case 'request':
       case 'ready':
         return;
+      case 'held':
+        ac.speed = 0;
+        return;
       case 'approved': {
         if (t - p.since < TUG_CONNECT) return;
+        // Conditional push: the named aircraft first passes behind.
+        if (p.after) {
+          const x = this.g.byCallsign(p.after);
+          if (x && this.stillToPass(x, p.node)) return;
+          p.after = null;
+        }
         const o = this.blockingTraffic(ac);
         if (o) {
           if (!p.toldWaiting && t - p.since > TUG_CONNECT + 5) {
@@ -234,7 +286,11 @@ export class PushRules {
         return `Request pushback at ${gate}${o ? `, ${o.callsign} taxiing behind` : ''}`;
       }
       case 'approved':
-        return this.g.t - p.since < TUG_CONNECT ? 'Pushback approved, tug connecting' : 'Push waiting for traffic behind';
+        if (p.after) return `Push after ${p.after} has passed behind`;
+        if (this.g.t - p.since < TUG_CONNECT) return 'Pushback approved, tug connecting';
+        return 'Push waiting for traffic behind';
+      case 'held':
+        return p.progress > 0 ? `Push stopped, holding at ${gate}` : `Push approval held at ${gate}`;
       case 'pushing':
         return `Pushing back from ${gate}`;
       case 'starting':
@@ -249,6 +305,7 @@ export class PushRules {
     const p = ac.push;
     if (!p) return null;
     if (p.state === 'request') return `${ac.spoken}, still waiting for pushback.`;
+    if (p.state === 'held') return `${ac.spoken}, still holding on the push.`;
     if (p.state === 'ready') return `${ac.spoken}, still waiting for taxi clearance.`;
     return '';
   }

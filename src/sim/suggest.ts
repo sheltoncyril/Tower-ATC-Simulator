@@ -52,6 +52,7 @@ const ABBREVIATIONS: Partial<Record<CommandKind, string[]>> = {
   continueApproach: ['ca', 'cont'],
   exitVia: ['ex', 'vac', 'tl', 'tr'],
   pushback: ['pb', 'push'],
+  pushbackBehind: ['pbb', 'pushb'],
 };
 
 const words = (s: string) =>
@@ -123,6 +124,11 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
       case 'pushback':
         out.push({ kind: k, phrase: game.icao ? 'pushback approved' : 'push back approved' });
         break;
+      case 'pushbackBehind': {
+        const t = game.pushCrossingTraffic(ac);
+        if (t) out.push({ kind: k, phrase: game.icao ? `behind ${t.callsign}, pushback approved behind` : `behind ${t.callsign}, push back approved` });
+        break;
+      }
       case 'holdPosition':
         out.push({ kind: k, phrase: 'hold position' });
         break;

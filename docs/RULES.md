@@ -486,6 +486,27 @@ Simulator rules:
 - **P7.** A give way / follow whose traffic has come round behind on the aircraft's own taxiway lapses:
   that traffic can only pass once the aircraft moves (before, the two either waited for ever or one
   drove through the other).
+- **P8 (hold a push, added in v0.8.0).** A push that is approved (tug connecting, or waiting for traffic)
+  or under way can be stopped with "hold position" (key **H**; ICAO 1.4.8 e reply "HOLDING", FAA
+  "holding position"): the tug stops where it is. "Pushback approved" (**P**) again resumes it; the tug is
+  already connected, so the push goes on within a second. A held push still blocks its taxilane spot.
+- **P9 (conditional push).** "Behind the (traffic) passing behind, pushback approved behind" (ICAO) /
+  "behind the (traffic), push back approved" (US ramp wording), key **Y**, typed "DAL45 behind UAL12 push
+  back approved". It follows the order of a conditional clearance in Doc 4444 12.2.7 / SERA.8015(ec)
+  (callsign, condition, clearance, brief reiteration of the condition) and is read back in full
+  (Doc 4444 4.5.7.5.1.1). The runway-only restriction of 12.2.7 is about line-up and does not apply to a
+  push; at US airports this is ramp wording, as P1. The crew waits for the named aircraft however far
+  away it still is, then pushes. Offered only while traffic will pass behind; a typed one naming traffic
+  that will not pass behind is refused.
+- **P10 (wait timer).** The strip's wait timer counts only while the crew waits for the controller:
+  asking for push, push held, ready to taxi. It does not run while the tug connects, pushes, the
+  engines start, or a conditional push waits for its traffic (before, it ran from the approval and
+  turned red before the engines were even started).
+- **P11 (hold short anywhere ahead).** "Hold short of (taxiway)" (FAA 3-7-2, ICAO / SERA App 1 1.4.8 d)
+  works for any taxiway the route turns onto **or crosses** at an intersection, as long as the aircraft
+  can still stop 30 m before it. The popup lists every such taxiway, nearest first; Left / Right pick one
+  (Shift + Left / Right for a departure whose plain arrows pick the runway entry) and **O** sends it. The
+  unnamed apron lane and NOTAM-closed taxiways are not offered.
 
 Measured with the test bot (6 seeds of every level): a controller who holds pushes for traffic behind
 and gives way to pushing aircraft meets 15 to 31 push decisions per 6 Medium-to-Expert shifts and no

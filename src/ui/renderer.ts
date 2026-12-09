@@ -876,6 +876,8 @@ function pushLabel(ac: Aircraft): string {
     case 'approved':
     case 'pushing':
       return 'PUSH';
+    case 'held':
+      return 'PUSH HOLD';
     case 'starting':
       return 'START';
     case 'ready':

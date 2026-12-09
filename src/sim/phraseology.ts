@@ -57,6 +57,8 @@ const INTENTS: { kind: CommandKind; patterns: RegExp[] }[] = [
   { kind: 'alertFire', patterns: [/\bfire (?:services?|crews?|trucks?|brigade|rescue)\b/, /\bcrash alarm\b/, /\bemergency (?:services|equipment|vehicles)\b/, /\b(?:arff|rffs)\b/] },
   { kind: 'cancelTakeoff', patterns: [/cancel (?:your )?take[ -]?off/, /stop immediately/, /abort/, /reject/] },
   // SERA App 1 1.4.4 b "PUSHBACK APPROVED" (US ramp wording "push back approved").
+  // Conditional push: "behind the 737 passing behind, pushback approved behind" (condition first, Doc 4444 12.2.7 order).
+  { kind: 'pushbackBehind', patterns: [/\b(?:behind|after)\b.*\bpush ?-?back\b/, /\bpush ?-?back\b.*\b(?:behind|after)\b/] },
   { kind: 'pushback', patterns: [/\bpush ?-?back\b/, /\bpush (?:approved|at your discretion)\b/] },
   { kind: 'clearTakeoff', patterns: [/clear(?:ed)? (?:for )?take[ -]?off/, /take ?off clear/] },
   { kind: 'clearLand', patterns: [/clear(?:ed)? (?:to )?land/, /clear(?:ed)? for (?:the )?landing/] },
@@ -301,7 +303,7 @@ export function parseCommand(text: string, game: Game, selected?: string): Parse
         command.kind = 'holdShortOf';
         command.taxiway = twy;
       }
-      if (command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind' || command.kind === 'lineUpBehind') {
+      if (command.kind === 'follow' || command.kind === 'giveWay' || command.kind === 'behind' || command.kind === 'lineUpBehind' || command.kind === 'pushbackBehind') {
         const traffic = findCallsigns(words.slice(seqAt), game).find((h) => h.callsign !== callsign);
         if (traffic) command.traffic = traffic.callsign;
       }
