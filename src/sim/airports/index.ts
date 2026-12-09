@@ -551,7 +551,8 @@ export function buildEGLL(): Airport {
     ['A10', 1], ['A18', 2], ['A22', 3], ['B32', 4], ['B36', 5], ['B42', 6], ['C54', 7], ['C64', 8], ['B30', 9], ['B34', 10],
   ];
   gates.forEach(([g, li]) => {
-    b.stand(`G${g}`, lx[li], ly - 110, `Stand ${g}`);
+    // C64 hangs off L8, where the Terminal 4 link leaves the lane southbound: set it to the west of the link.
+    b.stand(`G${g}`, g === 'C64' ? lx[li] - 150 : lx[li], ly - 110, `Stand ${g}`);
     b.taxi('_stand', [`L${li}`, `G${g}`]);
   });
   ['401', '403', '405'].forEach((g, i) => {

@@ -13,6 +13,14 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Lined up in front of landing traffic',
     tip: 'ICAO (Doc 4444 7.6.3.1.3.2): no line-up until the landing aircraft has passed the point where the departure lines up. FAA (7110.65 3-9-4): no line up and wait once another aircraft is cleared to land on that runway. Line up behind the lander once it has passed, or hold the departure.',
   },
+  conflictingInstruction: {
+    title: 'Conflicting taxi instructions',
+    tip: 'Two aircraft told to give way to (or follow, or hold for) each other would wait for ever, so the pilot queries it (14 CFR 91.123(a), SERA.8015(b)(2)). Decide who goes first: give that one "continue taxiing" (FAA 3-7-2) or re-issue its taxi instruction (ICAO Doc 4444 12.3.4.7), which cancels its give way, and keep the other one giving way.',
+  },
+  groundConflict: {
+    title: 'Pilots had to stop for traffic on the ground',
+    tip: 'Pilots stop rather than collide (AIM 4-3-18 ¶2), but keeping aircraft apart on the ground is your job (7110.65 2-1-1, Doc 4444 7.1.1.1 b). Before two routes meet head-on, or before an aircraft pushes back across a taxilane, decide who goes first: hold the push until the taxiing aircraft has passed (P only when the lane behind is clear), or tell the taxiing aircraft to hold position (H) or give way / pass behind (W/B) before it gets there.',
+  },
   conditionalMisuse: {
     title: 'Conditional line-up used wrongly',
     tip: 'ICAO (Doc 4444 12.2.7, SERA.8015(ec)): "behind the landing A320, line up and wait behind" only when pilot and controller both see the traffic, and it must be the first aircraft to pass in front. Never in low visibility. The US has no conditional line-up (7110.65 3-9-4 ¶1): wait until the runway is free, then "line up and wait".',

@@ -868,6 +868,23 @@ function niceLength(m: number): number {
   return 10 * p;
 }
 
+/** Data-block word at the stand: asking for push, pushing, engines starting, or ready to taxi. */
+function pushLabel(ac: Aircraft): string {
+  switch (ac.push?.state) {
+    case 'request':
+      return 'REQ PUSH';
+    case 'approved':
+    case 'pushing':
+      return 'PUSH';
+    case 'starting':
+      return 'START';
+    case 'ready':
+      return 'RDY TAXI';
+    default:
+      return 'GATE';
+  }
+}
+
 export function shortStatus(game: Game, ac: Aircraft): string {
   switch (ac.phase) {
     case 'taxi':
@@ -878,7 +895,7 @@ export function shortStatus(game: Game, ac: Aircraft): string {
       if (ac.sequence && ac.speed < 0.5) return ac.sequence.kind === 'follow' ? 'FOLLOW' : 'GIVE WAY';
       return ac.expedite ? 'TAXI EXP' : 'TAXI';
     case 'holding':
-      return ac.waitReason === 'holdingPoint' ? `RDY ${ac.runway.name}` : ac.waitReason === 'vacated' ? 'CLR RWY' : ac.waitReason === 'runway' ? 'ON RWY' : 'GATE';
+      return ac.waitReason === 'holdingPoint' ? `RDY ${ac.runway.name}` : ac.waitReason === 'vacated' ? 'CLR RWY' : ac.waitReason === 'runway' ? 'ON RWY' : pushLabel(ac);
     case 'lineup':
       return 'LINE UP';
     case 'lined':

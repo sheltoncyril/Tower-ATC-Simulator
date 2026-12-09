@@ -51,6 +51,7 @@ const ABBREVIATIONS: Partial<Record<CommandKind, string[]>> = {
   expedite: ['exp', 'wd'],
   continueApproach: ['ca', 'cont'],
   exitVia: ['ex', 'vac', 'tl', 'tr'],
+  pushback: ['pb', 'push'],
 };
 
 const words = (s: string) =>
@@ -118,6 +119,9 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
         break;
       case 'correctReadback':
         out.push({ kind: k, phrase: 'negative, verify readback' });
+        break;
+      case 'pushback':
+        out.push({ kind: k, phrase: game.icao ? 'pushback approved' : 'push back approved' });
         break;
       case 'holdPosition':
         out.push({ kind: k, phrase: 'hold position' });
