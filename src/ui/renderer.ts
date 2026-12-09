@@ -888,7 +888,10 @@ export function shortStatus(game: Game, ac: Aircraft): string {
     case 'landing':
       return `ROLL ${Math.round(ac.speed * KT_PER_MS)}kt${ac.assignedExit ? ` X${ac.assignedExit}` : ''}`;
     case 'stopped':
-      return 'STOPPED';
+      if (ac.rto && ac.speed > 0) return `RTO ${Math.round(ac.speed * KT_PER_MS)}kt`;
+      if (ac.rto?.fire === 'needed') return 'RTO NEEDS FIRE';
+      if (ac.rto?.fire) return 'RTO FIRE SVC';
+      return ac.rto ? 'RTO STOPPED' : 'STOPPED';
     case 'parked':
       return 'PARKED';
     default:

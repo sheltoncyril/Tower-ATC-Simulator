@@ -1369,7 +1369,9 @@ export class App {
       case 'clearTakeoff':
         return `Cleared for takeoff ${ac.runway.name}`;
       case 'cancelTakeoff':
-        return ac.phase === 'takeoff' ? 'STOP immediately' : 'Cancel takeoff clearance';
+        return ac.phase === 'takeoff' ? (g.icao ? 'STOP immediately' : 'Cancel takeoff clearance (rolling)') : 'Cancel takeoff clearance';
+      case 'alertFire':
+        return 'Alert fire services';
       case 'holdShortOf':
         return `Hold short of ${g.suggestions(ac).holdShort ?? 'taxiway'}`;
       case 'follow':
