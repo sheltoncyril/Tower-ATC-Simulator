@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-09
+## [0.7.0] - 2026-12-09
 
 ### Re-taxi departures after a runway change
 - When the wind swings and the runway changes, departures already taxiing or waiting at the old runway
