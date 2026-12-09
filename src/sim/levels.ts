@@ -63,6 +63,12 @@ export interface LevelDef {
   similarCallsignChance?: number;
   /** Chance per takeoff roll of a rejected takeoff (default the real rate, about 1 in 3,000; never in tutorials). */
   rejectedTakeoffChance?: number;
+  /** Chance per departure of a bird strike on the climb-out (default the real rate, about 1 in 3,000). */
+  birdStrikeChance?: number;
+  /** Share of those bird strikes after which the crew returns to land (default 0.1). */
+  birdReturnShare?: number;
+  /** Chance per departure of an engine failure on the climb-out (default about 1 in 250,000). */
+  engineFailureChance?: number;
   /** Star thresholds as a fraction of the maximum score. */
   seed: number;
 }

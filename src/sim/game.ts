@@ -57,7 +57,8 @@ export interface RunwayChange {
 /** FAA 7110.65 3-5-1: most nearly into a wind of 5 kt or more. A tailwind above this triggers a change. */
 export const RUNWAY_CHANGE_TAILWIND = 5;
 
-export type Emergency = 'medical' | 'fuel' | 'engine' | null;
+/** 'bird': a departure returning after a bird strike (PAN PAN, precautionary landing). */
+export type Emergency = 'medical' | 'fuel' | 'engine' | 'bird' | null;
 
 /**
  * Why a takeoff was rejected. Low-speed rejects (most of them) are for warnings and cautions; the
@@ -130,6 +131,14 @@ export interface Aircraft {
   /** What the runway inspection after this aircraft leaves the runway is for ("the engine failure of X"). */
   inspectWhy?: string;
   engineFailAt: number | null; // altitude (m) at which a departure loses an engine
+  /** Altitude (m) at which a departure hits birds, and whether the crew then returns to land. */
+  birdStrikeAt?: number | null;
+  birdReturn?: boolean;
+  /**
+   * A departure that declared an emergency after takeoff and is coming back: the tower alerts the fire
+   * services (calledAt: the declaration; late: penalised once).
+   */
+  returnFire?: { calledAt: number; alerted: boolean; late: boolean } | null;
   // Bookkeeping
   waitTime: number; // current wait, for display
   totalWait: number; // all waiting over the flight, for scoring
@@ -376,6 +385,29 @@ export const FIRE_RESPONSE = 90;
 /** The controller should press the crash alarm within this many seconds of the crew's request. */
 export const FIRE_ALERT_GRACE = 30;
 const KT = 1.94384;
+/**
+ * Bird strikes on the climb-out. FAA/USDA Wildlife Strike Report 1990–2025: 47.2 strikes per 100,000
+ * movements at Part 139 airports in 2025, 34% of bird strikes during departure, 71% below 500 ft: about
+ * one departure in 3,000.
+ */
+export const BIRD_STRIKE_RATE = 1 / 3000;
+/**
+ * Share of those that come back. The report counts precautionary or emergency landings in 3% of all strike
+ * reports, many of which are carcasses found later; of strikes a climbing crew notices, more return. Game estimate.
+ */
+export const BIRD_RETURN_SHARE = 0.1;
+/**
+ * An engine failure on the climb-out. Modern turbofans shut down in flight roughly once per 100,000 to
+ * 1,000,000 engine hours, concentrated at high power; about one twin-engine departure in 250,000. Game estimate.
+ */
+export const ENGINE_FAILURE_RATE = 1 / 250000;
+/** The crew must be told fire services are alerted within this many seconds of an after-takeoff emergency. */
+export const RETURN_ALERT_GRACE = 60;
+/**
+ * Time with approach before the aircraft is back on final: checklists, and for a heavy a fuel dump to the
+ * landing weight; a narrow-body usually lands overweight instead. Compressed from 10–30 min in reality.
+ */
+const RETURN_DELAY = { engine: 180, engineHeavy: 300, bird: 180 };
 /** Firmest braking a pilot accepts to make an assigned exit, as a multiple of normal (else "unable"). */
 const MAX_EXIT_BRAKE = 1.5;
 /** A taxiing departure this close to its holding point (metres of route) may be cleared for take-off. */
@@ -591,6 +623,7 @@ export class Game {
     this.rareRng = new Rng((seed * 2654435761) >>> 0 || 1);
     // Random rejected takeoffs too (one draw per takeoff roll).
     this.rtoRng = new Rng((seed * 2246822519 + 3266489917) >>> 0 || 1);
+    this.climbRng = new Rng((seed * 3266489917 + 668265263) >>> 0 || 1);
     this.similarAt = this.rareRng.chance(this.chanceOf('similarCallsignChance')) ? this.rareRng.int(3, Math.max(4, Math.floor(level.goal * 0.6))) : -1;
     const a = findRunwayEnd(this.airport, level.arrivalRunway);
     const d = findRunwayEnd(this.airport, level.departureRunway);
@@ -669,6 +702,7 @@ export class Game {
     if (this.wx.update(dt)) this.onAtisChange();
     this.spawnLogic();
     this.updateDisruptions(dt);
+    this.updateReturnFire();
     this.updateRunwayChange();
     for (const ac of [...this.aircraft]) this.updateAircraft(ac, dt);
     this.aircraft = this.aircraft.filter((a) => !(a.phase === 'parked' && a.doneAt !== null && this.t - a.doneAt > 6));
@@ -686,6 +720,8 @@ export class Game {
     const res: CommandKind[] = [];
     // "Negative ..." is possible for a while after any readback, so the button gives nothing away.
     if (ac.readbackAt !== undefined && this.t - ac.readbackAt < READBACK_WINDOW && ac.phase !== 'parked') res.push('correctReadback');
+    // A departure coming back with an emergency: acknowledge it and alert the fire services.
+    if (ac.returnFire && !ac.returnFire.alerted && ac.phase !== 'parked') res.push('alertFire');
     switch (ac.phase) {
       case 'final':
         if (!ac.landingCleared) res.push('clearLand');
@@ -790,6 +826,7 @@ export class Game {
   readonly closedTaxiways: ReadonlySet<string>;
   private readonly rareRng: Rng;
   private readonly rtoRng: Rng;
+  private readonly climbRng: Rng;
   /** Spawn number at which a similar callsign joins (-1: not this shift). */
   private readonly similarAt: number;
   similarPair: [string, string] | null = null;
@@ -1008,7 +1045,8 @@ export class Game {
         this.pilot(ac, this.icao ? `Holding, ${ac.spoken}.` : `Holding in position, ${ac.spoken}.`);
         break;
       case 'alertFire':
-        this.alertFire(ac);
+        if (ac.rto) this.alertFire(ac);
+        else this.alertReturnFire(ac);
         break;
     }
     ac.requested = true;
@@ -1126,6 +1164,7 @@ export class Game {
       case 'takeoff':
         return 'Takeoff roll';
       case 'climb':
+        if (ac.flags.has('returning')) return ac.returnFire?.alerted ? 'Returning to land, fire services alerted' : `Returning to land (${ac.emergency === 'bird' ? 'PAN' : 'MAYDAY'}): alert fire services`;
         return 'Departing';
       case 'stopped':
         if (ac.emergency === 'engine' && ac.kind === 'arrival') return 'Disabled on runway (fire crews)';
@@ -1286,8 +1325,10 @@ export class Game {
       this.pilot(ac, `PAN PAN, PAN PAN, PAN PAN, ${this.airport.name} tower, ${this.firstContact(ac)}, medical emergency on board, ${nm} mile final runway ${ac.runway.name}, request priority and medical services at the gate.`, 'emergency');
     } else if (ac.emergency === 'fuel') {
       this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, minimum fuel, declaring emergency, ${nm} mile final runway ${ac.runway.name}. We have fuel for this approach only.`, 'emergency');
+    } else if (ac.emergency === 'bird') {
+      this.pilot(ac, `PAN PAN, ${this.firstContact(ac)}, returning after a bird strike, ${nm} mile final runway ${ac.runway.name}, request priority.`, 'emergency');
     } else if (ac.emergency === 'engine') {
-      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, engine failure, ${nm} mile final runway ${ac.runway.name}, ${ac.requestRunway ? `request runway ${ac.requestRunway}, the longest runway, ` : ''}we will stop on the runway, request fire services.`, 'emergency');
+      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${this.firstContact(ac)}, ${ac.flags.has('returned') ? 'returning with an ' : ''}engine failure, ${nm} mile final runway ${ac.runway.name}, ${ac.requestRunway ? `request runway ${ac.requestRunway}, the longest runway, ` : ''}we will stop on the runway, request fire services.`, 'emergency');
     } else {
       this.pilot(ac, this.icao ? `${this.towerName} Tower, ${this.firstContact(ac)}, established ILS runway ${ac.runway.name}, ${nm} miles.` : `${this.airport.name} tower, ${this.firstContact(ac)}, ${nm} mile final runway ${ac.runway.name}.`);
     }
@@ -1478,7 +1519,9 @@ export class Game {
       this.runwayChange?.state === 'planned' ||
       !!this.oppositeEmergency(this.arrRunway.id, this.arrEnd) ||
       !!this.disabledOn(this.arrRunway.id);
-    const next = due.find((e) => e.priority) ?? (closed ? undefined : due[0]);
+    // An emergency waits only while the inspection vehicle is actually on the landing runway.
+    const vehicleOn = this.inspection?.state === 'active' && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id);
+    const next = (vehicleOn ? undefined : due.find((e) => e.priority)) ?? (closed ? undefined : due[0]);
     if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
     // Emergencies get a shorter final when approach can squeeze them in.
@@ -2119,20 +2162,20 @@ export class Game {
     if (ac.alt > 180) ac.targetHdg = this.headings().departure ?? ac.runway.heading;
     if (ac.engineFailAt !== null && ac.alt >= ac.engineFailAt) {
       ac.engineFailAt = null;
-      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, engine failure, request immediate return to land.`, 'emergency');
-      this.sys(`${ac.callsign} will return as an emergency arrival. Make room for it on final.`, 'warn');
-      this.aircraft = this.aircraft.filter((a) => a !== ac);
-      // Becomes an arrival for the arrival runway.
-      ac.kind = 'arrival';
-      ac.runway = this.arrEnd;
-      ac.runwayId = this.arrRunway.id;
-      ac.emergency = 'engine';
-      ac.takeoffCleared = false;
-      ac.stand = null;
-      ac.route = [];
-      ac.seg = 0;
-      ac.crossCleared.clear();
-      this.inbound.unshift({ at: this.t + 60, priority: true, ac, emergency: 'engine' });
+      this.declareAfterTakeoff(ac, 'engine');
+    }
+    if (ac.birdStrikeAt != null && ac.alt >= ac.birdStrikeAt) {
+      ac.birdStrikeAt = null;
+      if (ac.birdReturn) this.declareAfterTakeoff(ac, 'bird');
+      else {
+        this.pilot(ac, `${ac.spoken}, we hit some birds on the climb out, engines look normal, continuing.`, 'warn');
+        this.startInspection(ac.runwayId, 'birdStrike');
+      }
+    }
+    if (ac.flags.has('returning')) {
+      // Straight ahead to a safe altitude on the departure route, then approach vectors it back.
+      ac.targetAlt = Math.min(ac.targetAlt, 900);
+      if (dist(ac.pos, this.airport.view.center) > HANDOFF_DIST) this.handReturnToApproach(ac);
       return;
     }
     if (!ac.flags.has('handedOff') && ac.engineFailAt === null && this.pastRunwayEnd(ac) > DEPARTURE_HANDOFF) {
@@ -3238,6 +3281,88 @@ export class Game {
     this.sys(`Crash alarm: fire services are on their way to ${ac.callsign} on runway ${ac.runway.name}, about ${Math.round(FIRE_RESPONSE / 60 * 2) / 2} minutes.`, 'warn');
   }
 
+  /**
+   * Bird strikes and engine failures on the climb-out, drawn once at lift-off at their real (rare) rates.
+   * Never in tutorials, and not on top of a scripted event.
+   */
+  private planClimbEvents(ac: Aircraft): void {
+    if (this.level.tutorial || ac.engineFailAt !== null || ac.rto || ac.emergency) return;
+    const L = this.level;
+    if (this.climbRng.chance(L.engineFailureChance ?? ENGINE_FAILURE_RATE)) {
+      ac.engineFailAt = this.climbRng.range(60, 400);
+      return;
+    }
+    if (this.climbRng.chance(L.birdStrikeChance ?? BIRD_STRIKE_RATE)) {
+      // 71% of strikes are below 500 ft (150 m).
+      ac.birdStrikeAt = this.climbRng.chance(0.71) ? this.climbRng.range(15, 150) : this.climbRng.range(150, 450);
+      ac.birdReturn = this.climbRng.chance(L.birdReturnShare ?? BIRD_RETURN_SHARE);
+    }
+  }
+
+  /**
+   * A departure declares an emergency after takeoff and wants to come back (7110.65 10-1-1, 10-2-1;
+   * Doc 4444 15.1.2). It keeps climbing on the departure route to a safe altitude while the crew runs its
+   * checklists; the tower acknowledges, alerts the fire services and has the runway inspected for debris.
+   */
+  private declareAfterTakeoff(ac: Aircraft, kind: 'engine' | 'bird'): void {
+    const heavy = ac.type.wake === 'H' || ac.type.wake === 'J';
+    ac.emergency = kind;
+    ac.flags.add('returning');
+    ac.returnFire = { calledAt: this.t, alerted: false, late: false };
+    if (!ac.flags.has('emergencyCounted')) {
+      ac.flags.add('emergencyCounted');
+      this.stats.emergencies++;
+    }
+    if (kind === 'engine') {
+      const weight = heavy ? 'we will need to dump fuel first' : 'we will land overweight';
+      this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, engine failure, climbing to 3,000 feet, request return to land, ${weight}.`, 'emergency');
+      this.startInspection(ac.runwayId, 'fod', `the engine failure of ${ac.callsign} after takeoff (possible debris)`);
+    } else {
+      this.pilot(ac, `PAN PAN, PAN PAN, PAN PAN, ${ac.spoken}, bird strike, vibration on the left engine, request return to land.`, 'emergency');
+      this.startInspection(ac.runwayId, 'birdStrike');
+    }
+    this.sys(`${ac.callsign} is coming back. Acknowledge it and alert the fire services (M); approach will vector it back to final in a few minutes.`, 'warn');
+  }
+
+  /** Out of the tower's area: approach vectors the returning aircraft back to final. */
+  private handReturnToApproach(ac: Aircraft): void {
+    const heavy = ac.type.wake === 'H' || ac.type.wake === 'J';
+    const delay = ac.emergency === 'bird' ? RETURN_DELAY.bird : heavy ? RETURN_DELAY.engineHeavy : RETURN_DELAY.engine;
+    this.atc(ac, `${ac.spoken}, contact departure, they will vector you back.`);
+    this.aircraft = this.aircraft.filter((a) => a !== ac);
+    // Becomes an arrival for the arrival runway.
+    ac.kind = 'arrival';
+    ac.runway = this.arrEnd;
+    ac.runwayId = this.arrRunway.id;
+    ac.takeoffCleared = false;
+    ac.stand = null;
+    ac.route = [];
+    ac.seg = 0;
+    ac.crossCleared.clear();
+    ac.flags.delete('returning');
+    ac.flags.add('returned');
+    this.inbound.unshift({ at: this.t + delay, priority: true, ac, emergency: ac.emergency });
+  }
+
+  /** "Roger MAYDAY, fire services alerted": they stand by at the runway for the landing. */
+  private alertReturnFire(ac: Aircraft): void {
+    if (!ac.returnFire) return;
+    ac.returnFire.alerted = true;
+    this.pilot(ac, `Roger, ${ac.spoken}.`);
+    this.sys(`Crash alarm: fire services are taking up positions by runway ${ac.runway.name} for ${ac.callsign}.`, 'warn');
+  }
+
+  /** Fire services not alerted in time for a returning emergency (also while it is with approach). */
+  private updateReturnFire(): void {
+    const all = [...this.aircraft, ...this.inbound.map((e) => e.ac).filter((a): a is Aircraft => !!a)];
+    for (const ac of all) {
+      const f = ac.returnFire;
+      if (!f || f.alerted || f.late || this.t - f.calledAt <= RETURN_ALERT_GRACE) continue;
+      f.late = true;
+      this.penalize(ac, 'fireLate', `Fire services not alerted within ${RETURN_ALERT_GRACE} s of ${ac.callsign}'s ${ac.emergency === 'bird' ? 'PAN' : 'MAYDAY'} after takeoff`);
+    }
+  }
+
   /** The aircraft has come to a stop after a rejected takeoff: what the crew needs now. */
   private rtoStopped(ac: Aircraft): void {
     const rto = ac.rto!;
@@ -3301,6 +3426,7 @@ export class Game {
     this.moveAlongRoute(ac, ac.speed * dt);
     if (ac.speed >= ac.type.vR) {
       ac.phase = 'climb';
+      this.planClimbEvents(ac);
       ac.alt = 1;
       ac.targetAlt = 1500;
       ac.targetSpeed = 110;
@@ -3520,6 +3646,7 @@ export class Game {
           // Doc 4444 12.3.4.11: "(call sign) STOP IMMEDIATELY [(repeat call sign) STOP IMMEDIATELY]".
           return ac.phase === 'takeoff' ? `${cs}, stop immediately, I say again, ${cs} stop immediately.` : `${cs}, hold position, cancel take-off, I say again, cancel take-off.`;
         case 'alertFire':
+          if (ac.returnFire) return `${cs}, roger ${ac.emergency === 'bird' ? 'PAN' : 'MAYDAY'}, fire services alerted, runway ${rw} available.`;
           return `${cs}, fire services alerted, on their way.`;
         case 'taxi':
           return ac.kind === 'arrival' ? `${cs}, taxi to stand.` : `${cs}, taxi to holding point runway ${rw}.`;
@@ -3559,6 +3686,7 @@ export class Game {
         return `${cs}, cancel takeoff clearance${why ? `, ${why}` : ''}.`;
       }
       case 'alertFire':
+        if (ac.returnFire) return `${cs}, roger, emergency equipment will be standing by, runway ${rw} available.`;
         return `${cs}, emergency equipment is on the way.`;
       case 'correctReadback': {
         const err = ac.readbackError;

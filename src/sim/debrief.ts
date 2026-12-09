@@ -51,7 +51,7 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
   },
   fireLate: {
     title: 'Fire services alerted late',
-    tip: 'When a crew stops with a fire warning or hot brakes and asks for fire services, the tower raises the crash alarm at once (key M). Fire crews must reach the runway within 3 minutes of the alarm (ICAO Annex 14 9.2, 14 CFR 139.319), so every second you wait adds to theirs.',
+    tip: 'When a crew stops with a fire warning or hot brakes and asks for fire services, the tower raises the crash alarm at once (key M). The same goes for a departure that declares MAYDAY or PAN PAN after takeoff and wants to come back: acknowledge it and alert them within a minute. Fire crews must reach the runway within 3 minutes of the alarm (ICAO Annex 14 9.2, 14 CFR 139.319), so every second you wait adds to theirs.',
   },
   inspectionDelayed: {
     title: 'Runway inspection delayed',
