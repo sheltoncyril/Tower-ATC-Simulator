@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.3.1] - 2026-12-09
+## [0.3.2] - 2026-12-09
 
 ### Fixed
 - Two aircraft told to give way to each other waited for ever. Now the second pilot queries it ("confirm give
@@ -18,6 +18,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   re-issued taxi instruction (key T) at ICAO airports, is offered whenever an aircraft is stopped for one.
 - A shift already stuck this way recovers: the pilots report it and ask for instructions, and the resume
   instruction gets one of them moving while the other keeps giving way.
+
+## [0.3.1] - 2026-12-09
+
+### Fixed
+- Wake turbulence at Heathrow and Gatwick now follows the UK rules (CAA CAP 493 Section 1 Chapter 3
+  ¶9F, Table 4) instead of plain ICAO: a heavy departing behind a heavy needs 4 NM, and the departure
+  intervals are measured to the moment the following aircraft is airborne, so its own take-off run
+  counts towards the 2 or 3 minutes. The strip's WAKE timer shows when you can clear it to roll.
+- Audited every wake interval and distance against FAA JO 7110.65BB (3-9-6, 3-9-7, 5-5-4), ICAO
+  Doc 4444 (5.8.3, 8.7.3.4) and CAP 493; the FAA and ICAO values were already right and are now pinned
+  by tests with their sources.
 
 ## [0.3.0] - 2026-12-09
 
