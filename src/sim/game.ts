@@ -660,6 +660,8 @@ export interface TutorialStep {
   text: string;
   /** Show a "Next" button instead of waiting for a condition. */
   manual?: boolean;
+  /** Guide page the step's "Open the guide" button opens (ui/guide.ts GuideTab; default the start page). */
+  guide?: string;
   onStart?: (g: Game) => void;
   done?: (g: Game) => boolean;
 }

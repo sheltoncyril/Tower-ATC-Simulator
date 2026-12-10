@@ -42,6 +42,17 @@
 .seg .btn:focus-visible, .zoom .btn:focus-visible, .popup .cmd:focus-visible { outline-offset: -2px; }
 .zoom .btn:hover { background: var(--surface-3); color: var(--text-1); }
 .zoom svg { width: 16px; height: 16px; }
+.map-key { position: absolute; right: var(--s-2); top: calc(var(--s-2) + 3 * 34px + 2px + var(--s-2)); height: 28px; padding: 0 var(--s-2); gap: var(--s-1); background: rgb(16 20 24 / 0.94); border: 1px solid var(--rule-strong); box-shadow: var(--shadow-float); font-size: var(--fs-xs); color: var(--text-2); }
+.home-pill:not(.hidden) + .map-key { top: calc(var(--s-2) + 3 * 34px + 2px + var(--s-2) + var(--control-h) + var(--s-2)); }
+.map-key:hover { color: var(--text-1); background: var(--surface-3); }
+.map-key svg { width: 14px; height: 14px; }
+.metar .m-decode { pointer-events: auto; height: 20px; padding: 0 var(--s-2); font-size: var(--fs-2xs); color: var(--text-2); border: 1px solid var(--rule-strong); }
+.metar .m-decode:hover { color: var(--text-1); }
+.strip-key { display: flex; gap: var(--s-1); margin: var(--s-3) auto var(--s-1); color: var(--text-3); font-size: var(--fs-xs); }
+.strip-key:hover { color: var(--text-1); }
+.strip-key svg { width: 14px; height: 14px; }
+.tut-actions { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.tut-actions svg { width: 14px; height: 14px; }
 
 /* Inbound rail: arrivals on final as big, labelled targets on the map's left edge (nearest at the bottom). */
 .inbound { position: absolute; left: var(--s-2); bottom: var(--s-2); display: flex; flex-direction: column-reverse; gap: var(--s-1); z-index: 2; max-height: 50%; overflow: hidden; }

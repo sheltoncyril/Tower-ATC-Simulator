@@ -87,7 +87,8 @@ export class Camera {
   }
 }
 
-const C = {
+/** Map colours, shared with the guide's map key so the key matches the map. */
+export const MAP_COLORS = {
   bg: '#131b18',
   grass: '#17221e',
   water: '#0f1f2e',
@@ -111,6 +112,7 @@ const C = {
   closed: '#ff5a4f',
   vehicle: '#ffb000',
 };
+const C = MAP_COLORS;
 
 export class Canvas2DRenderer implements GameRenderer {
   readonly cam = new Camera();

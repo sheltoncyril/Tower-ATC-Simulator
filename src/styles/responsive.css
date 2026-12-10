@@ -27,6 +27,8 @@
 @media (pointer: coarse) {
   :root { --control-h: 40px; --control-h-sm: 34px; }
   .zoom .btn { width: 44px; height: 44px; }
+  .map-key { top: calc(var(--s-2) + 3 * 44px + 2px + var(--s-2)); height: 36px; }
+  .home-pill:not(.hidden) + .map-key { top: calc(var(--s-2) + 3 * 44px + 2px + var(--s-2) + var(--control-h) + var(--s-2)); }
   .popup .cmd { height: 44px; }
   .popup .pp-exits .cmd { height: 40px; min-width: 44px; }
   .home-pill { top: calc(var(--s-2) + 3 * 44px + var(--s-2)); }
