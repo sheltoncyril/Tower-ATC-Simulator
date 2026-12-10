@@ -114,6 +114,7 @@ const ICON = {
   alert: svg('<path d="M12 3l10 18H2zM12 10v4M12 17.5v.5"/>'),
   cube: svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
   send: svg('<path d="M4 12l16-8-6 16-2.5-6.5z"/>'),
+  down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 011-1h10"/>'),
@@ -165,6 +166,9 @@ export class App {
   private resizeObs: ResizeObserver | null = null;
   /** Radio messages that arrived while the phone layout showed the Strips tab. */
   private unread = 0;
+  /** The radio log follows new messages until the player scrolls back; then it holds still and counts what they missed. */
+  private logFollow = true;
+  private logMissed = 0;
   private endShown = false;
   /** The last two minutes, for the after-shift replay. */
   private rec = new ReplayRecorder(0.5, 120);
@@ -193,6 +197,7 @@ export class App {
     mic: HTMLButtonElement;
     home: HTMLElement;
     inbound: HTMLElement;
+    logJump: HTMLElement;
   };
 
   constructor(root: HTMLElement) {
@@ -830,7 +835,8 @@ export class App {
         <button type="button" role="tab" id="tab-radio" aria-controls="panel-radio" data-tab="radio" aria-selected="false" tabindex="-1">Radio <span class="mt-badge" title="New messages"></span></button>
       </nav>
       <footer class="radio">
-        <div class="log" id="panel-radio" role="log" aria-label="Radio" aria-live="polite"></div>
+        <div class="log" id="panel-radio" role="log" aria-label="Radio log (Page Up / Page Down to scroll, End for the latest)" aria-live="polite" tabindex="0"></div>
+        <button type="button" class="btn log-jump hidden" data-act="logjump" title="Jump to the latest messages (End)">${ICON.down}<span>Latest</span></button>
         <form class="tx">
           <span class="freq">${this.role === 'ground' ? 'GND' : `TWR ${freqFor(g.airport.icao)}`}</span>
           <input type="text" aria-label="Radio instruction" placeholder="Type an instruction, e.g. ${AIRLINES[g.level.airlines[0]]?.icao ?? 'SWA'}123 runway ${g.arrEnd.name} cleared to land  (Enter to focus)" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="tx-suggest" />
@@ -857,7 +863,11 @@ export class App {
       mic: q('.mic'),
       home: q('.home-pill'),
       inbound: q('.inbound'),
+      logJump: q('.log-jump'),
     };
+    this.dom.log.addEventListener('scroll', () => this.onLogScroll(), { passive: true });
+    this.logFollow = true;
+    this.logMissed = 0;
     this.metarSig = '';
     this.updateMetar();
     this.renderer = new Canvas2DRenderer(this.dom.canvas);
@@ -1024,6 +1034,8 @@ export class App {
         this.goHome();
       } else if (t.dataset.act === 'tower3d') {
         void this.toggleTower3D();
+      } else if (t.dataset.act === 'logjump') {
+        this.logToEnd();
       } else if (t.dataset.act === 'help') {
         this.showHelp();
       } else if (t.dataset.act === 'info') {
@@ -1138,8 +1150,52 @@ export class App {
     if (tab === 'radio') {
       this.unread = 0;
       this.setBadge('radio', '');
-      this.dom.log.scrollTop = this.dom.log.scrollHeight;
+      this.logToEnd();
     }
+  }
+
+  /** True when the radio log shows its last line (a few pixels of slack for rounding). */
+  private logAtEnd(): boolean {
+    const log = this.dom.log;
+    return log.scrollHeight - log.scrollTop - log.clientHeight < 16;
+  }
+
+  /** The player scrolled the radio log: back at the end it follows new messages again. */
+  private onLogScroll(): void {
+    // A hidden log (phone, Strips tab) reports no size: leave its state alone.
+    if (!this.dom.log.clientHeight) return;
+    const atEnd = this.logAtEnd();
+    if (atEnd === this.logFollow) return;
+    this.logFollow = atEnd;
+    if (atEnd) this.logMissed = 0;
+    this.updateLogJump();
+  }
+
+  /** Shows the latest radio messages and follows new ones again. */
+  private logToEnd(): void {
+    this.dom.log.scrollTop = this.dom.log.scrollHeight;
+    this.logFollow = true;
+    this.logMissed = 0;
+    this.updateLogJump();
+  }
+
+  /** Page Up / Page Down move the radio log by most of a screen. */
+  private scrollLog(dir: 1 | -1): void {
+    const log = this.dom.log;
+    // Phone layout on the Strips tab: show the radio first.
+    const tabs = this.root.querySelector<HTMLElement>('.game:not(.tab-radio) .mtabs');
+    if (!log.clientHeight && tabs && getComputedStyle(tabs).display !== 'none') return this.showTab('radio');
+    log.scrollTop += dir * Math.max(40, log.clientHeight - 40);
+    this.onLogScroll();
+  }
+
+  private updateLogJump(): void {
+    const b = this.dom.logJump;
+    b.classList.toggle('hidden', this.logFollow);
+    const text = this.logMissed ? `${Math.min(this.logMissed, 99)} new` : 'Latest';
+    const span = b.querySelector('span');
+    if (span && span.textContent !== text) span.textContent = text;
+    b.setAttribute('aria-label', this.logMissed ? `${this.logMissed} new radio messages: jump to the latest` : 'Jump to the latest radio messages');
   }
 
   private setBadge(tab: 'strips' | 'radio', text: string): void {
@@ -1186,6 +1242,12 @@ export class App {
       this.deselect();
       return;
     }
+    // Page Up / Page Down scroll back through the radio log, even while typing; End (below) returns to the latest.
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault();
+      this.scrollLog(e.key === 'PageUp' ? -1 : 1);
+      return;
+    }
     if (typing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1206,6 +1268,11 @@ export class App {
       this.goHome();
       return;
     }
+    if (e.key === 'End' && !(document.activeElement instanceof HTMLElement && document.activeElement.matches('[role=tab]'))) {
+      e.preventDefault();
+      this.logToEnd();
+      return;
+    }
     if ((e.key === 'v' || e.key === 'V') && this.speech.available()) {
       e.preventDefault();
       this.listen();
@@ -1217,7 +1284,7 @@ export class App {
       return;
     }
     // Down / ] and Up / [ step through the aircraft in strip order. Tab stays free for moving focus.
-    const arrowsBusy = document.activeElement instanceof HTMLElement && document.activeElement.matches('[role=tab], select, input, textarea');
+    const arrowsBusy = document.activeElement instanceof HTMLElement && document.activeElement.matches('[role=tab], select, input, textarea, .log');
     const step = e.key === ']' || (e.key === 'ArrowDown' && !arrowsBusy) ? 1 : e.key === '[' || (e.key === 'ArrowUp' && !arrowsBusy) ? -1 : 0;
     if (step) {
       e.preventDefault();
@@ -2037,7 +2104,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route, the runway for an emergency on final (it may land on any suitable runway), or after a runway change the runway <kbd>T</kbd> re-taxis a departure to · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · <kbd>I</kbd> game info (version, connection, diagnostics) · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route, the runway for an emergency on final (it may land on any suitable runway), or after a runway change the runway <kbd>T</kbd> re-taxis a departure to · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · <kbd>I</kbd> game info (version, connection, diagnostics) · <kbd>PgUp</kbd> / <kbd>PgDn</kbd> scroll the radio log, <kbd>End</kbd> back to the latest · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -2283,12 +2350,19 @@ export class App {
     if (g.log.length < this.logCount) {
       // A replay was scrubbed backwards: rebuild the recent log quietly.
       log.innerHTML = '';
-      this.logCount = Math.max(0, g.log.length - 200);
+      this.logFollow = true;
+      this.logMissed = 0;
+      this.updateLogJump();
+      this.logCount = Math.max(0, g.log.length - 300);
     }
+    if (this.logCount === g.log.length) return;
     const quiet = !!this.replay && (this.replay.scrubbing || g.log.length - this.logCount > 2 || this.speedIdx === 0);
+    // A hidden log (phone, Strips tab) can't be scrolled back: it catches up when shown.
+    const follow = this.logFollow || !log.clientHeight;
     while (this.logCount < g.log.length) {
       const m = g.log[this.logCount++];
       log.appendChild(this.logLine(m));
+      if (!follow && m.who !== 'sys') this.logMissed++;
       if (m.who === 'pilot' && !this.root.querySelector('.game.tab-radio')) this.unread++;
       if (quiet) continue;
       if (m.who === 'pilot') {
@@ -2300,8 +2374,17 @@ export class App {
       if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
     }
     this.setBadge('radio', this.unread ? String(Math.min(this.unread, 99)) : '');
-    while (log.childElementCount > 200) log.firstElementChild?.remove();
-    log.scrollTop = log.scrollHeight;
+    // Keep the last 300 lines. While the player reads back, trimming the top must not move what they see.
+    let trimmed = 0;
+    while (log.childElementCount > 300 && log.firstElementChild) {
+      if (!follow) trimmed += (log.firstElementChild as HTMLElement).offsetHeight;
+      log.firstElementChild.remove();
+    }
+    if (follow) log.scrollTop = log.scrollHeight;
+    else {
+      if (trimmed) log.scrollTop -= trimmed;
+      this.updateLogJump();
+    }
   }
 
   private logLine(m: RadioMsg): HTMLElement {
@@ -2395,6 +2478,7 @@ export class App {
     this.selected = null;
     this.speedIdx = 1;
     this.dom.log.innerHTML = '';
+    this.logToEnd();
     this.logCount = Math.max(0, player.mirror.log.length - 40);
     this.stripSig = '';
     this.metarSig = '';
@@ -2445,6 +2529,7 @@ export class App {
     this.dom.map.querySelector('.replay-bar')?.remove();
     this.root.querySelector('.game')?.classList.remove('replaying');
     this.dom.log.innerHTML = '';
+    this.logToEnd();
     this.logCount = Math.max(0, r.orig.log.length - 60);
     this.stripSig = '';
     this.metarSig = '';

@@ -137,7 +137,10 @@
 
 /* ---------- Radio ---------- */
 .radio { display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--surface-0); border-top: 1px solid var(--rule); min-height: 0; }
-.log { overflow-y: auto; padding: var(--s-2) var(--s-3); mask-image: linear-gradient(transparent, black 14px); font-size: var(--fs-sm); line-height: 1.5; }
+.log { grid-row: 1; grid-column: 1; overscroll-behavior: contain; overflow-y: auto; padding: var(--s-2) var(--s-3); mask-image: linear-gradient(transparent, black 14px); font-size: var(--fs-sm); line-height: 1.5; }
+/* Shown while the player reads back through the log: jumps to the latest message (End). */
+.log-jump { grid-row: 1; grid-column: 1; align-self: end; justify-self: end; margin: var(--s-2) var(--s-3); z-index: 1; display: inline-flex; align-items: center; gap: var(--s-1); height: var(--control-h-sm); font-family: var(--font-data); font-size: var(--fs-xs); box-shadow: var(--shadow-float); }
+.log-jump svg { width: 14px; height: 14px; }
 .msg { display: grid; grid-template-columns: 44px 84px minmax(0, 1fr); gap: var(--s-2); padding: 1px 0; border-radius: var(--radius-1); }
 .msg[data-strip]:hover { background: var(--surface-1); }
 .msg .ts { color: var(--text-3); font-family: var(--font-data); font-size: var(--fs-xs); padding-top: 1px; }
