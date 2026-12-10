@@ -387,6 +387,23 @@ export class Canvas2DRenderer implements GameRenderer {
       this.cross(p, Math.max(6, (r.width / 2) * k), on ? C.closed : C.vehicle);
     }
     const ctx = this.ctx;
+    // The section to be checked: a band along the centreline.
+    const along = (m: number) => {
+      const [a, b] = r.ends;
+      const f = Math.max(0, Math.min(1, m / r.length));
+      return this.cam.toScreen({ x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f });
+    };
+    const p0 = along(insp.from);
+    const p1 = along(insp.to);
+    ctx.save();
+    ctx.strokeStyle = on ? C.closed : C.vehicle;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = Math.max(4, r.width * k);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.stroke();
+    ctx.restore();
     const s = this.cam.toScreen(insp.pos);
     const sz = Math.max(4, 8 * k);
     ctx.save();

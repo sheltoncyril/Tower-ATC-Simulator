@@ -8,6 +8,16 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-10
+
+### Changed
+- Runway inspections now check only the part of the runway the report points to, as airport operations do,
+  not always the whole length. A bird strike on the climb-out is checked where the aircraft lifted off, a
+  debris report from a landing aircraft around midfield, and a stop on the runway along the stretch where
+  it braked. The vehicle names the section ("request to proceed on runway 27 from B7 to B2"), goes on at
+  that taxiway, and the section is shaded on the map. Shorter checks give the runway back sooner. The
+  whole runway is still closed while the vehicle is on it.
+
 ## [0.16.0] - 2026-12-10
 
 ### Added
