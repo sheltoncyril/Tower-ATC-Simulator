@@ -72,7 +72,7 @@ describe('runway inspections', () => {
     expect(g.log.some((m) => m.callsign === d.callsign && /flock of birds/.test(m.text))).toBe(true);
     expect(g.inspection!.reason).toBe('birdStrike');
     expect(g.inspection!.state).toBe('request');
-    expect(g.log.some((m) => m.callsign === 'OPS1' && m.who === 'pilot' && /Tower, Ops 1, holding short of runway 27, request to proceed on runway 27/.test(m.text))).toBe(true);
+    expect(g.log.some((m) => m.callsign === 'OPS1' && m.who === 'pilot' && /Tower, Ops 1, holding short of runway 27, request to proceed on runway 27 from the 09 threshold to B4 for a runway inspection/.test(m.text))).toBe(true);
     expect(g.runwayClosed(g.depRunway.id)).toBe(true);
     // Nothing happens until the controller lets it on, however long it waits.
     runUntil(g, () => false, 30);
@@ -87,10 +87,39 @@ describe('runway inspections', () => {
     expect(g.vehicleOnRunway()).toBe(true);
     expect(g.opsAvailable()).toEqual(['opsVacate']);
     expect(runUntil(g, () => g.inspection === null, 400)).toBe(true);
-    expect(g.log.some((m) => m.callsign === 'OPS1' && /is clear of runway 27, inspection complete, bird remains removed, runway is open/.test(m.text))).toBe(true);
+    expect(g.log.some((m) => m.callsign === 'OPS1' && /is clear of runway 27, inspection from the 09 threshold to B4 complete, bird remains removed, runway is open/.test(m.text))).toBe(true);
     expect(g.runwayClosed(g.depRunway.id)).toBe(false);
     expect(g.scoreEvents.some((e) => e.rule === 'vehicleIncursion' || e.rule === 'inspectionDelayed')).toBe(false);
     expect(g.over).toBeNull();
+  });
+
+  it('a bird strike on the climb-out is checked where the aircraft lifted off, not the whole runway', () => {
+    const g = birdGame();
+    departAndReport(g);
+    const insp = g.inspection!;
+    // Departing 27, it lifts off toward the 09 end: from that threshold up to the taxiway B4.
+    expect([insp.from, insp.fromName, insp.toName]).toEqual([0, 'the 09 threshold', 'B4']);
+    expect(insp.to).toBeLessThan(g.depRunway.length * 0.8);
+    expect(g.opsStatus()).toBe('Requesting runway 27 for an inspection from the 09 threshold to B4');
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    const t0 = g.t;
+    expect(runUntil(g, () => !g.inspection, 400)).toBe(true);
+    // Shorter than driving the full length at 20 m/s.
+    expect(g.t - t0).toBeLessThan(g.depRunway.length / 20);
+  });
+
+  it('a debris report from a landing aircraft is checked around midfield, entering at a taxiway', () => {
+    const g = quietGame('san-day', { disruptions: [{ at: 0, kind: 'fod' }] });
+    const a = g.spawnArrival({ dist: 4000, force: true })!;
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    expect(runUntil(g, () => !!g.inspection, 400)).toBe(true);
+    const insp = g.inspection!;
+    expect(insp.fromName).toBe('B7');
+    expect(insp.toName).toBe('B2');
+    expect(g.log.some((m) => m.callsign === 'OPS1' && /request to proceed on runway 27 from B7 to B2/.test(m.text))).toBe(true);
+    runUntil(g, () => g.inspectionRunwayFree(), 300);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsEnter' }).message).toBe('Ops 1, proceed on runway 27 at B7, report clear of the runway.');
+    expect(runUntil(g, () => !g.inspection, 400)).toBe(true);
   });
 
   it('clearing an aircraft onto the closed runway is penalised', () => {

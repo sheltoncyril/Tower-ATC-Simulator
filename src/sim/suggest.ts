@@ -219,7 +219,8 @@ export function opsCandidates(game: Game, role: Role = 'solo'): Candidate[] {
   const out: Candidate[] = [];
   for (const k of game.opsAvailable()) {
     if (!roleCan(role, k)) continue;
-    if (k === 'opsEnter') out.push({ kind: k, phrase: game.icao ? `enter runway ${rw}, report vacated` : `proceed on runway ${rw}` });
+    const at = insp.progress === 0 && insp.from > 1 ? ` at ${insp.fromName}` : '';
+    if (k === 'opsEnter') out.push({ kind: k, phrase: game.icao ? `enter runway ${rw}${at}, report vacated` : `proceed on runway ${rw}${at}` });
     if (k === 'opsHold') out.push({ kind: k, phrase: `hold short of runway ${rw}` });
     if (k === 'opsVacate') out.push({ kind: k, phrase: game.icao ? `vacate runway ${rw} immediately, report vacated` : `exit runway ${rw} without delay` });
   }

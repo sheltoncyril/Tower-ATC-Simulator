@@ -12,12 +12,12 @@ test('the inspection vehicle asks for the runway and goes on only when cleared, 
     const app = (window as any).__atc;
     const g = app.game;
     g.aircraft.length = 0;
-    g.startInspection(g.depRunway.id, 'fod');
+    g.startInspection(g.depRunway.id, 'fod', undefined, [1300, 2100]);
     app.speedIdx = 1;
   });
   const strip = page.locator('.strip.vehicle');
   await expect(strip).toContainText('OPS1');
-  await expect(strip).toContainText('Requesting runway');
+  await expect(strip).toContainText('Requesting runway 27 for an inspection from B5 to B2');
   await expect(page.locator('.m-notam')).toContainText('INSPECTION DUE');
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('ArrowDown');
