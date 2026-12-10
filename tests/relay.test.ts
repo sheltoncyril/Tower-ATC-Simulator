@@ -134,6 +134,18 @@ describe('relay Worker', () => {
     expect(upstream).toHaveBeenCalledTimes(1);
   });
 
+  it("answers the game's own domain and the old GitHub Pages address, not lookalikes", async () => {
+    vi.stubGlobal('fetch', async () => json(CF, 201));
+    for (const o of ['https://twr.h0ld.me', 'https://sheltoncyril.github.io']) {
+      const res = await worker.fetch(req(o), env);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBe(o);
+    }
+    for (const o of ['https://twr.h0ld.me.evil.example', 'http://twr.h0ld.me', 'https://evil.h0ld.me', 'null', '']) {
+      expect((await worker.fetch(req(o), env)).status).toBe(403);
+    }
+  });
+
   it('reports an upstream failure as 502', async () => {
     vi.stubGlobal('fetch', async () => json({ error: 'bad key' }, 401));
     expect((await worker.fetch(req('https://sheltoncyril.github.io'), env)).status).toBe(502);

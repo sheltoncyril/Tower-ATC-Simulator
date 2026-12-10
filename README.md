@@ -137,7 +137,13 @@ npm run build:single # also produce dist-single/index.html, the whole game in on
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the code is organised and how to add
 airports, levels, commands, renderers and voice input.
 
-### Deploying to GitHub Pages
+### Deploying
+
+The game is moving to **https://twr.h0ld.me** on Cloudflare: `.github/workflows/deploy-cloudflare.yml`
+publishes `master` there after CI passes (config in `wrangler.jsonc`, setup in
+[docs/RELAY.md](docs/RELAY.md)). GitHub Pages keeps running at the old address during the move.
+
+#### GitHub Pages
 
 CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests with coverage, both builds and the
 browser smoke tests on every push and pull request. `.github/workflows/deploy.yml` deploys `master`

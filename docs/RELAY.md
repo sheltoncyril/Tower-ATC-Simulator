@@ -28,8 +28,9 @@ browser ◀════ WebRTC, direct if possible, else via turn.cloudflare.com
   in Cloudflare (Worker secrets) and in the repository's encrypted Actions secrets. Players get
   credentials that expire on their own after 4 hours (they must outlive a shift, because the relay
   will not renew a connection with expired credentials).
-- **Only the game may ask.** The Worker answers browsers on `https://sheltoncyril.github.io` and
-  `localhost` (development) only.
+- **Only the game may ask.** The Worker answers browsers on `https://twr.h0ld.me` (the game),
+  `https://sheltoncyril.github.io` (the old address, during the move) and `localhost`
+  (development) only. Origins are compared exactly, so lookalike domains are refused.
 - **Rate limited.** Each IP address may ask 10 times a minute (a player needs one per code), so a
   script cannot farm credentials. The limit is a Workers rate-limit binding (`relay/wrangler.jsonc`).
 - **Errors say nothing.** Failures return a plain status, never the key or Cloudflare's answer.
@@ -53,11 +54,32 @@ You need a free Cloudflare account. Nothing here asks for a card.
    and variables → Actions → New repository secret** and add
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`.
 5. **Deploy.** Run **Actions → Deploy relay → Run workflow**. It also runs on every change to
-   `relay/` merged to master. The log shows the Worker's address,
-   `https://tower-atc-relay.<your-subdomain>.workers.dev`; put that in `RELAY_URL` in `src/net/ice.ts`.
+   `relay/` merged to master. The Worker is served at `https://jetway.h0ld.me` (Wrangler creates that
+   DNS record itself) and at `https://tower-atc-relay.<your-subdomain>.workers.dev` as a fallback.
+   Once it answers, set `RELAY_URL` in `src/net/ice.ts` to `https://jetway.h0ld.me/`.
 
-To rotate a leaked or old key: create a new TURN key, update the two `TURN_KEY_*` secrets, run the
-workflow again, then delete the old key in the dashboard.
+The deploy token needs to manage the `twr` and `jetway` records on `h0ld.me`. Create it from the
+**Edit Cloudflare Workers** template and add **Zone → DNS → Edit** for the `h0ld.me` zone. If a deploy
+fails with an authentication or permission error on the route, edit the token (**My Profile → API
+Tokens → Edit**) and check those two.
+
+## Domains
+
+| Address | What | Where it runs |
+| --- | --- | --- |
+| `twr.h0ld.me` | the game | Cloudflare Workers static assets (`wrangler.jsonc`, `dist/`) |
+| `jetway.h0ld.me` | relay credential Worker | Cloudflare Workers (`relay/wrangler.jsonc`) |
+| `sheltoncyril.github.io/Tower-ATC-Simulator/` | the game, old address | GitHub Pages (still deployed during the move) |
+
+The site deploys from `.github/workflows/deploy-cloudflare.yml` after CI passes on master, with the
+same `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Wrangler creates the `twr` DNS record
+itself, so there is nothing to add by hand; there must not already be a `twr` record in the zone.
+`public/_headers` adds security headers (no framing, no sniffing, HSTS, microphone only for the
+game's own voice input).
+
+Browsers keep saved progress and settings per address, so progress saved on the GitHub Pages address
+does not carry over to `twr.h0ld.me`. Once everyone has moved, GitHub Pages can be switched off in
+**Settings → Pages** and `deploy.yml` removed.
 
 ## Your own relay
 
