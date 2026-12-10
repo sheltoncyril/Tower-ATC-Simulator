@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.12.0] - 2026-12-10
+## [0.13.0] - 2026-12-10
 
 ### Changed
 - Runway inspections now need your clearance, as in real life. After a bird strike or a debris report the
@@ -21,6 +21,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - Letting the vehicle onto a runway that is not free (traffic on it, lined up, or cleared to land, take
   off or cross) costs 150 points, and a takeoff or landing reaching it ends the shift. Leaving it waiting
   with the runway free for 45 seconds counts as a delayed inspection.
+
+## [0.12.0] - 2026-12-10
+
+### Added
+- A **Game info** screen for debugging and bug reports: the version and commit, where the game is
+  served from, the multiplayer link (your position, direct or through the relay, relay-only test mode,
+  candidate types, round-trip time, data sent), a one-press relay test, frame rate and frame times, the
+  shift's seed and sim time, what is saved in this browser, 3D (WebGL) and other browser support, and any
+  recent errors. Open it with the info button (or `I`) during a shift, or **Game info** at the foot of
+  the menu. **Copy diagnostics** puts it all on the clipboard as plain text. Passwords, relay credentials
+  and network addresses are never shown or copied.
 
 ## [0.11.1] - 2026-12-10
 
