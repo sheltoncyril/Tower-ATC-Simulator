@@ -454,6 +454,14 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
   runs (up to 1,000 s within 30 m per shift); after it, none.
 - **Expedite.** FAA "taxi without delay" / ICAO "expedite taxi" (pilot "Without delay" / "Expediting"):
   1.3 × taxi speed until the next stop. Not offered to an aircraft stopped for an instruction.
+- **Expedite overuse (added in v0.20.0).** FAA Pilot/Controller Glossary, EXPEDITE: *"Used by ATC when
+  prompt compliance is required to avoid the development of an imminent situation."* Simulator rule: an
+  expedite (taxi, crossing or vacating, alone or inside a clearance) is justified by traffic on final
+  within 6 NM for the runway vacated or crossed, a departure lined up, rolling or waiting at that
+  runway, or (taxi) an aircraft taxiing within 400 m behind on the same route, told to give way to /
+  follow / pass behind it, or waiting to push for it. The first two unjustified ones in a shift only get
+  a note; each one after costs **-5** (`expediteOveruse`). Neither FAA nor ICAO sets a limit: this is an
+  interpretation of "prompt compliance is required", kept light on purpose.
 
 ### (f) Pushback and ramp conflicts (added 2026-12-09; src/sim/pushback.ts, src/sim/traffic.ts)
 
