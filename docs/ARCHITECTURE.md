@@ -67,8 +67,10 @@ windshear chance, LVP spacing and the ILS sensitive area rule, cells on the depa
 
 ## Multiplayer
 
-Host-authoritative. The host's browser runs `Game` and sends `game.snapshot(logFrom)` twenty
-times a second, stamped with its clock, and skips a snapshot while the channel still has 64 KB
+Host-authoritative. The host's browser runs `Game` and sends `game.snapshot(logFrom)` ten
+times a second, stamped with its clock and encoded by `net/delta.ts` as only the fields that changed
+since the last one sent, numbers rounded (a busy level: about 0.8 KB instead of 6.5 KB, some 30 MB
+an hour). It skips a snapshot while the channel still has 64 KB
 queued (a slow relay), so lag never builds up. The guest builds the same level locally (for the
 airport and renderer) and never steps it: `net/smooth.ts` holds snapshots in a small jitter buffer,
 plays them back a little in the past (one send interval plus the recent spread of arrival delays),

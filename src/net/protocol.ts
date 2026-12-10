@@ -1,5 +1,6 @@
 import type { Command, CommandResult, GameSnapshot } from '../sim/game';
 import type { Role } from '../sim/roles';
+import type { SnapDelta } from './delta';
 
 /** Host to guest. */
 export type HostMsg =
@@ -7,6 +8,8 @@ export type HostMsg =
   | { t: 'welcome'; levelId: string; role: Role; hostRole: Role; version?: string }
   /** `w`: the host's clock when sent (ms), so the guest can play snapshots back smoothly (src/net/smooth.ts). */
   | { t: 'snap'; s: GameSnapshot; w?: number }
+  /** A compact snapshot: only what changed since the last one (src/net/delta.ts). */
+  | { t: 'snapd'; d: SnapDelta; w: number }
   | { t: 'result'; r: CommandResult; callsign?: string }
   | { t: 'speed'; idx: number };
 
