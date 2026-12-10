@@ -203,6 +203,44 @@ describe('runway inspections', () => {
     expect(g.scoreEvents.some((e) => e.rule === 'vehicleIncursion')).toBe(false);
   });
 
+  it('the vehicle may go on behind a departure once it is past the entry point, not before', () => {
+    const g = birdGame();
+    const d1 = g.spawnDeparture()!;
+    const d2 = g.spawnDeparture()!;
+    g.issue({ callsign: d1.callsign, kind: 'taxi' });
+    g.issue({ callsign: d2.callsign, kind: 'taxi' });
+    runUntil(g, () => g.available(d1).includes('clearTakeoff'), 600);
+    g.issue({ callsign: d1.callsign, kind: 'clearTakeoff' });
+    runUntil(g, () => g.available(d2).includes('lineUp'), 120);
+    g.issue({ callsign: d2.callsign, kind: 'lineUp' });
+    expect(runUntil(g, () => !!g.inspection, 300)).toBe(true);
+    runUntil(g, () => g.available(d2).includes('clearTakeoff'), 120);
+    g.issue({ callsign: d2.callsign, kind: 'clearTakeoff' });
+    expect(runUntil(g, () => d2.phase === 'takeoff', 60)).toBe(true);
+    // Rolling toward the vehicle's entry point: the runway is not free.
+    expect(g.inspectionRunwayFree()).toBe(false);
+    expect(runUntil(g, () => g.departedPast(d2, g.inspection!.holdPos), 120)).toBe(true);
+    expect(g.inspectionRunwayFree()).toBe(true);
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    expect(g.scoreEvents.some((e) => e.rule === 'vehicleIncursion')).toBe(false);
+    runUntil(g, () => false, 60);
+    expect(g.over).toBeFalsy();
+    expect(g.scoreEvents.some((e) => e.rule === 'vehicleCloseCall' || e.rule === 'clearedClosed')).toBe(false);
+  });
+
+  it('holding Ops 1 short does not reopen the runway', () => {
+    const g = birdGame();
+    departAndReport(g);
+    g.issue({ callsign: 'OPS1', kind: 'opsHold' });
+    expect(g.runwayClosed(g.depRunway.id)).toBe(true);
+    expect(g.log.some((m) => /stays closed while Ops 1 holds short/.test(m.text))).toBe(true);
+    const d = g.spawnDeparture()!;
+    g.issue({ callsign: d.callsign, kind: 'taxi' });
+    runUntil(g, () => g.available(d).includes('clearTakeoff'), 600);
+    g.issue({ callsign: d.callsign, kind: 'clearTakeoff' });
+    expect(g.scoreEvents.some((e) => e.rule === 'clearedClosed')).toBe(true);
+  });
+
   it('leaving the vehicle waiting with the runway free delays the inspection', () => {
     const g = birdGame();
     departAndReport(g);
