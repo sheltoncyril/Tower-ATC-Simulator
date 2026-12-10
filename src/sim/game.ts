@@ -146,6 +146,8 @@ export interface Aircraft {
   rto?: RejectedTakeoff | null;
   /** What the runway inspection after this aircraft leaves the runway is for ("the engine failure of X"). */
   inspectWhy?: string;
+  /** The runway section the inspection after this aircraft should cover (metres from the ends[0] threshold). */
+  inspectSpan?: [number, number];
   engineFailAt: number | null; // altitude (m) at which a departure loses an engine
   /** Altitude (m) at which a departure hits birds, and whether the crew then returns to land. */
   birdStrikeAt?: number | null;
@@ -618,8 +620,17 @@ export interface Inspection {
   freeFor: number;
   /** Where the vehicle waits beside the runway. */
   holdPos: Vec;
-  /** Metres driven along the runway. */
+  /** Metres driven along the inspected section. */
   progress: number;
+  /**
+   * The section to inspect, in metres from the ends[0] threshold, widened to the taxiways either side:
+   * operations check where the debris or birds can be, not always the whole runway.
+   */
+  from: number;
+  to: number;
+  /** Where the section starts and ends, for the radio: a taxiway ("B2") or a threshold ("the 09 threshold"). */
+  fromName: string;
+  toName: string;
   pos: Vec;
   hdg: number;
   delayed: boolean;
@@ -1922,7 +1933,7 @@ export class Game {
     const disabled = this.aircraft.find((a) => a.flags.has('inspectAfter') && a.phase !== 'stopped' && !inRunwayStrip(runwayById(this.airport, a.runwayId), a.pos));
     if (disabled && !this.inspection) {
       disabled.flags.delete('inspectAfter');
-      this.startInspection(disabled.runwayId, 'fod', disabled.inspectWhy ?? `the engine failure of ${disabled.callsign} (possible debris)`);
+      this.startInspection(disabled.runwayId, 'fod', disabled.inspectWhy ?? `the engine failure of ${disabled.callsign} (possible debris)`, disabled.inspectSpan);
     }
     while (this.pendingDisruptions.length && this.pendingDisruptions[0].at <= this.t) {
       this.armedDisruption = this.pendingDisruptions.shift()!.kind;
@@ -1932,7 +1943,7 @@ export class Game {
         const ac = this.aircraft.find((a) => a.kind === 'departure' && a.phase === 'climb' && a.alt > 60 && a.alt < 400 && !a.emergency);
         if (ac) {
           this.pilot(ac, `${ac.spoken}, we hit a flock of birds on the climb out, engines look normal, continuing.`, 'warn');
-          this.startInspection(ac.runwayId, 'birdStrike');
+          this.startInspection(ac.runwayId, 'birdStrike', undefined, this.spanFor(runwayById(this.airport, ac.runwayId), 'liftoff', ac));
         }
       } else {
         const ac = this.aircraft.find(
@@ -1941,7 +1952,7 @@ export class Game {
         if (ac) {
           ac.flags.delete('fodWitness');
           this.pilot(ac, `Tower, ${ac.spoken}, be advised, there's debris on runway ${ac.runway.name}, looks like a piece of metal around midfield.`, 'warn');
-          this.startInspection(ac.runwayId, 'fod');
+          this.startInspection(ac.runwayId, 'fod', undefined, this.spanFor(runwayById(this.airport, ac.runwayId), 'midfield'));
         }
       }
     }
@@ -1962,7 +1973,7 @@ export class Game {
       if (this.t - insp.calledAt > (insp.state === 'held' ? OPS_REMIND_HELD : OPS_REMIND)) {
         insp.state = 'request';
         insp.calledAt = this.t;
-        this.opsSay(`Tower, ${OPS_SPOKEN}, still holding short of runway ${name}, ${this.opsRequestWords(name)} for the inspection.`, 'warn');
+        this.opsSay(`Tower, ${OPS_SPOKEN}, still holding short of runway ${name}, ${this.opsRequestWords(name, insp)} for the inspection.`, 'warn');
       }
       return;
     }
@@ -1983,18 +1994,17 @@ export class Game {
       } else insp.pos = { x: insp.pos.x + (d.x / len) * step, y: insp.pos.y + (d.y / len) * step };
       return;
     }
-    insp.progress += INSPECTION_SPEED * dt;
-    const [a, b] = r.ends;
-    const f = Math.min(1, insp.progress / r.length);
-    insp.pos = { x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f };
-    if (f >= 1) {
+    insp.progress = Math.min(insp.to - insp.from, insp.progress + INSPECTION_SPEED * dt);
+    insp.pos = this.runwayPoint(r, insp.from + insp.progress);
+    if (insp.progress >= insp.to - insp.from) {
       this.inspection = null;
       // Debris is not always found (a reported "piece of metal" may have blown off); bird remains usually are.
       const found = insp.reason === 'birdStrike' ? 'bird remains removed' : Math.floor(this.t) % 3 === 0 ? 'nothing found' : 'debris found and removed';
+      const sect = this.inspectionSection(insp);
       this.opsSay(
         this.icao
-          ? `${OPS_SPOKEN}, runway ${name} vacated, inspection complete, ${found}, runway is available.`
-          : `Tower, ${OPS_SPOKEN} is clear of runway ${name}, inspection complete, ${found}, runway is open.`,
+          ? `${OPS_SPOKEN}, runway ${name} vacated, inspection ${sect ? `${sect} ` : ''}complete, ${found}, runway is available.`
+          : `Tower, ${OPS_SPOKEN} is clear of runway ${name}, inspection ${sect ? `${sect} ` : ''}complete, ${found}, runway is open.`,
         'good',
       );
       this.sys(`Inspection complete. Runway ${name} is open again.`, 'good');
@@ -2002,8 +2012,87 @@ export class Game {
   }
 
   /** How the vehicle asks for the runway: ICAO "request enter runway", FAA "request to proceed on runway". */
-  private opsRequestWords(name: string | undefined): string {
-    return this.icao ? `request enter runway ${name}` : `request to proceed on runway ${name}`;
+  private opsRequestWords(name: string | undefined, insp: Inspection): string {
+    const sect = this.inspectionSection(insp);
+    return `${this.icao ? `request enter runway ${name}` : `request to proceed on runway ${name}`}${sect ? ` ${sect}` : ''}`;
+  }
+
+  /** "from B2 to B4", or '' for the full length. */
+  inspectionSection(insp: Inspection): string {
+    const r = runwayById(this.airport, insp.runwayId);
+    if (insp.from <= 1 && insp.to >= r.length - 1) return '';
+    return `from ${insp.fromName} to ${insp.toName}`;
+  }
+
+  /** The point on the centreline `s` metres from the ends[0] threshold. */
+  private runwayPoint(r: Runway, s: number): Vec {
+    const [a, b] = r.ends;
+    const f = Math.max(0, Math.min(1, s / r.length));
+    return { x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f };
+  }
+
+  /** Metres from the ends[0] threshold along the centreline. */
+  private runwayAlong(r: Runway, p: Vec): number {
+    return this.alongFrom(r.ends[0], p);
+  }
+
+  private accessCache = new Map<string, { s: number; name: string; side: Vec }[]>();
+
+  /** Where taxiways join the runway, in metres from the ends[0] threshold, with the taxiway's name. */
+  runwayAccess(r: Runway): { s: number; name: string; side: Vec }[] {
+    const hit = this.accessCache.get(r.id);
+    if (hit) return hit;
+    const onRunway = new Set(r.nodes);
+    const out: { s: number; name: string; side: Vec }[] = [];
+    for (const id of r.nodes) {
+      const e = this.airport.edges.find((x) => (x.from === id || x.to === id) && !x.runway && !x.name.startsWith('_') && !onRunway.has(x.from === id ? x.to : x.from));
+      const n = this.airport.nodes.get(id);
+      const other = e && this.airport.nodes.get(e.from === id ? e.to : e.from);
+      if (!e || !n || !other) continue;
+      const s = this.runwayAlong(r, n.pos);
+      if (s > 30 && s < r.length - 30) out.push({ s, name: e.name, side: other.pos });
+    }
+    out.sort((p, q) => p.s - q.s);
+    this.accessCache.set(r.id, out);
+    return out;
+  }
+
+  /**
+   * The section operations will check, from a rough span of where the debris or birds may be (metres from
+   * the ends[0] threshold): widened to the taxiway joining the runway on either side, or to the threshold.
+   */
+  private inspectionSpan(r: Runway, span?: [number, number]): Pick<Inspection, 'from' | 'to' | 'fromName' | 'toName'> {
+    const full = { from: 0, to: r.length, fromName: `the ${r.ends[0].name} threshold`, toName: `the ${r.ends[1].name} threshold` };
+    if (!span) return full;
+    const lo = Math.max(0, Math.min(span[0], span[1]));
+    const hi = Math.min(r.length, Math.max(span[0], span[1]));
+    const acc = this.runwayAccess(r);
+    const before = [...acc].reverse().find((x) => x.s <= lo);
+    const after = acc.find((x) => x.s >= hi);
+    const res = {
+      from: before ? before.s : 0,
+      fromName: before ? before.name : full.fromName,
+      to: after ? after.s : r.length,
+      toName: after ? after.name : full.toName,
+    };
+    // Too short to be worth naming (or nothing between): check the whole runway.
+    return res.to - res.from < 200 ? full : res;
+  }
+
+  /**
+   * Where to look, from what happened (a game simplification of a targeted check: the area the report points
+   * to, not always the whole runway). A strike on the climb-out leaves remains around rotation and lift-off.
+   */
+  private spanFor(r: Runway, kind: 'liftoff' | 'midfield' | 'stop', ac?: Aircraft): [number, number] {
+    // Direction of travel: +1 along ends[0] -> ends[1].
+    const dir = ac && ac.runway === r.ends[1] ? -1 : 1;
+    const L = r.length;
+    const fromStart = (a: number, b: number): [number, number] => (dir > 0 ? [a, b] : [L - b, L - a]);
+    if (kind === 'liftoff') return fromStart(0.4 * L, L);
+    if (kind === 'midfield') return [0.3 * L, 0.7 * L];
+    const s = ac ? this.runwayAlong(r, ac.pos) : L / 2;
+    // A stop: debris (tyre, engine parts) lies along the deceleration, up to where it stopped.
+    return dir > 0 ? [s - 1100, s + 100] : [s - 100, s + 1100];
   }
 
   /** A transmission from the inspection vehicle. */
@@ -2045,11 +2134,11 @@ export class Game {
     const name = this.activeName.get(insp.runwayId);
     switch (insp.state) {
       case 'request':
-        return `Requesting runway ${name} for an inspection`;
+        return `Requesting runway ${name} for an inspection ${this.inspectionSection(insp) || 'full length'}`;
       case 'held':
         return `Holding short of runway ${name}`;
       case 'active':
-        return `Inspecting runway ${name} (${Math.round((100 * insp.progress) / runwayById(this.airport, insp.runwayId).length)}%)`;
+        return `Inspecting runway ${name}${this.inspectionSection(insp) ? ` ${this.inspectionSection(insp)}` : ''} (${Math.round((100 * insp.progress) / Math.max(1, insp.to - insp.from))}%)`;
       case 'vacating':
         return `Vacating runway ${name}`;
     }
@@ -2107,15 +2196,15 @@ export class Game {
         const free = this.runwayFreeForInspection(insp.runwayId);
         const blocker = free ? '' : this.inspectionBlocker(insp.runwayId);
         // FAA 7110.65 3-7-1 b 2: "PROCEED ON RUNWAY (number)"; ICAO: "ENTER RUNWAY (number), REPORT VACATED".
-        const phrase = this.icao ? `${cs}, enter runway ${name}, report vacated.` : `${cs}, proceed on runway ${name}, report clear of the runway.`;
+        // Where it goes on: the taxiway at the start of its section (first time only; after vacating it resumes where it left).
+        const at = insp.progress === 0 && insp.from > 1 ? ` at ${insp.fromName}` : '';
+        const phrase = this.icao ? `${cs}, enter runway ${name}${at}, report vacated.` : `${cs}, proceed on runway ${name}${at}, report clear of the runway.`;
         this.opsAtc(phrase);
-        this.opsSay(this.icao ? `Entering runway ${name}, report vacated, ${cs}.` : `Proceeding on runway ${name}, ${cs}.`);
+        this.opsSay(this.icao ? `Entering runway ${name}${at}, report vacated, ${cs}.` : `Proceeding on runway ${name}${at}, ${cs}.`);
         if (!free) this.penalize(null, 'vehicleIncursion', `Let Ops 1 onto runway ${name} with ${blocker}`);
         insp.state = 'active';
-        const [a, b] = r.ends;
-        const f = Math.min(1, insp.progress / r.length);
-        insp.pos = { x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f };
-        insp.hdg = headingOf(sub(b.threshold, a.threshold));
+        insp.pos = this.runwayPoint(r, insp.from + insp.progress);
+        insp.hdg = headingOf(sub(r.ends[1].threshold, r.ends[0].threshold));
         this.sys(`Ops 1 is on runway ${name}. Runway ${name} is closed until it reports vacated.`, 'warn');
         return { ok: true, message: phrase };
       }
@@ -2133,34 +2222,39 @@ export class Game {
         this.opsAtc(phrase);
         this.opsSay(this.icao ? `Vacating runway ${name}, ${cs}.` : `Exiting runway ${name}, ${cs}.`);
         insp.state = 'vacating';
-        insp.holdPos = this.opsSidePoint(r, insp.pos);
+        const here = insp.from + insp.progress;
+        const near = [...this.runwayAccess(r)].sort((p, q) => Math.abs(p.s - here) - Math.abs(q.s - here))[0];
+        insp.holdPos = this.opsSidePoint(r, insp.pos, near?.side);
         return { ok: true, message: phrase };
       }
     }
   }
 
   /** A point beside the runway, off the strip, level with `p`. */
-  private opsSidePoint(r: Runway, p: Vec): Vec {
+  private opsSidePoint(r: Runway, p: Vec, toward?: Vec): Vec {
     const [a, b] = r.ends;
     const d = sub(b.threshold, a.threshold);
     const len = Math.hypot(d.x, d.y) || 1;
-    const off = r.width / 2 + OPS_STANDOFF;
-    return { x: p.x + (-d.y / len) * off, y: p.y + (d.x / len) * off };
+    const n = { x: -d.y / len, y: d.x / len };
+    // The side the taxiway is on, when there is one.
+    const sign = toward && (toward.x - p.x) * n.x + (toward.y - p.y) * n.y < 0 ? -1 : 1;
+    const off = (r.width / 2 + OPS_STANDOFF) * sign;
+    return { x: p.x + n.x * off, y: p.y + n.y * off };
   }
 
-  private startInspection(runwayId: string, reason: DisruptionKind, cause?: string): void {
+  private startInspection(runwayId: string, reason: DisruptionKind, cause?: string, span?: [number, number]): void {
     if (this.inspection) return;
     this.armedDisruption = null;
     const exempt = this.aircraft.filter((o) => (o.phase === 'lineup' || o.phase === 'lined') && this.runwaysConflict(o.runwayId, runwayId)).map((o) => o.callsign);
     const r = runwayById(this.airport, runwayId);
-    const [a, b] = r.ends;
-    const d = sub(b.threshold, a.threshold);
-    const len = Math.hypot(d.x, d.y) || 1;
-    const holdPos = this.opsSidePoint(r, { x: a.threshold.x + (d.x / len) * 60, y: a.threshold.y + (d.y / len) * 60 });
-    this.inspection = { runwayId, reason, state: 'request', since: this.t, calledAt: this.t, freeFor: 0, holdPos, progress: 0, pos: { ...holdPos }, hdg: headingOf(d), delayed: false, exempt };
+    const d = sub(r.ends[1].threshold, r.ends[0].threshold);
+    const sect = this.inspectionSpan(r, span);
+    const entry = this.runwayAccess(r).find((x) => x.s === sect.from);
+    const holdPos = this.opsSidePoint(r, this.runwayPoint(r, Math.max(sect.from, 60)), entry?.side);
+    this.inspection = { runwayId, reason, state: 'request', since: this.t, calledAt: this.t, freeFor: 0, holdPos, progress: 0, ...sect, pos: { ...holdPos }, hdg: headingOf(d), delayed: false, exempt };
     const name = this.activeName.get(runwayId);
     const why = cause ?? (reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris');
-    this.opsSay(`Tower, ${OPS_SPOKEN}, holding short of runway ${name}, ${this.opsRequestWords(name)} for a runway inspection after ${why}.`, 'warn');
+    this.opsSay(`Tower, ${OPS_SPOKEN}, holding short of runway ${name}, ${this.opsRequestWords(name, this.inspection)} for a runway inspection after ${why}.`, 'warn');
     this.sys(
       `Airport operations need runway ${name} inspected. Stop clearing aircraft onto it. Select OPS 1 (top of the strips): X lets it on once the runway is free, H holds it short. Approach is holding new arrivals.`,
       'warn',
@@ -2559,6 +2653,7 @@ export class Game {
         // Fire services check the aircraft where it stopped before it may taxi (a few minutes in reality).
         ac.stoppedUntil = this.t + ENGINE_STOP_SECONDS;
         ac.flags.add('inspectAfter');
+        ac.inspectSpan = this.spanFor(runwayById(this.airport, ac.runwayId), 'stop', ac);
         this.pilot(ac, `${ac.spoken}, stopped on the runway, fire services inspecting.`, 'emergency');
       }
       return;
@@ -2616,7 +2711,7 @@ export class Game {
       this.sys(`A tug has towed ${ac.callsign} clear of runway ${ac.runway.name} to the ${ac.kind === 'departure' ? 'stand' : 'gate'}.`, 'good');
       this.completeFlight(ac);
       this.aircraft = this.aircraft.filter((a) => a !== ac);
-      if (ac.flags.has('inspectAfter') && !this.inspection) this.startInspection(ac.runwayId, 'fod', ac.inspectWhy ?? `the engine failure of ${ac.callsign} (possible debris)`);
+      if (ac.flags.has('inspectAfter') && !this.inspection) this.startInspection(ac.runwayId, 'fod', ac.inspectWhy ?? `the engine failure of ${ac.callsign} (possible debris)`, ac.inspectSpan);
       return;
     }
     if (this.t >= ac.stoppedUntil) {
@@ -2654,7 +2749,7 @@ export class Game {
       if (ac.birdReturn) this.declareAfterTakeoff(ac, 'bird');
       else {
         this.pilot(ac, `${ac.spoken}, we hit some birds on the climb out, engines look normal, continuing.`, 'warn');
-        this.startInspection(ac.runwayId, 'birdStrike');
+        this.startInspection(ac.runwayId, 'birdStrike', undefined, this.spanFor(runwayById(this.airport, ac.runwayId), 'liftoff', ac));
       }
     }
     if (ac.flags.has('returning')) {
@@ -3836,10 +3931,10 @@ export class Game {
     if (kind === 'engine') {
       const weight = heavy ? 'we will need to dump fuel first' : 'we will land overweight';
       this.pilot(ac, `MAYDAY, MAYDAY, MAYDAY, ${ac.spoken}, engine failure, climbing to 3,000 feet, request return to land, ${weight}.`, 'emergency');
-      this.startInspection(ac.runwayId, 'fod', `the engine failure of ${ac.callsign} after takeoff (possible debris)`);
+      this.startInspection(ac.runwayId, 'fod', `the engine failure of ${ac.callsign} after takeoff (possible debris)`, this.spanFor(runwayById(this.airport, ac.runwayId), 'liftoff', ac));
     } else {
       this.pilot(ac, `PAN PAN, PAN PAN, PAN PAN, ${ac.spoken}, bird strike, vibration on the left engine, request return to land.`, 'emergency');
-      this.startInspection(ac.runwayId, 'birdStrike');
+      this.startInspection(ac.runwayId, 'birdStrike', undefined, this.spanFor(runwayById(this.airport, ac.runwayId), 'liftoff', ac));
     }
     this.sys(`${ac.callsign} is coming back. Acknowledge it and alert the fire services (M); approach will vector it back to final in a few minutes.`, 'warn');
   }
@@ -3891,6 +3986,7 @@ export class Game {
       // Possible debris, tyre fragments or bird remains: operations inspect the runway once it is clear.
       ac.flags.add('inspectAfter');
       ac.inspectWhy = `the rejected takeoff of ${ac.callsign} (${rto.cause === 'bird' ? 'bird remains' : 'possible debris'})`;
+      ac.inspectSpan = this.spanFor(runwayById(this.airport, ac.runwayId), 'stop', ac);
     }
     if (rto.highEnergy || rto.cause === 'fire') {
       if (rto.fire === null) {

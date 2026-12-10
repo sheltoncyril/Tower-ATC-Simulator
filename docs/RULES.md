@@ -777,6 +777,14 @@ free. That is not how it works: a vehicle needs a clearance for every runway.
   - `clearedClosed` (−100) is unchanged: no new landing, takeoff, line-up or crossing clearances on the
     runway while the inspection is due, except a departure already lined up when it was called.
   - On finishing it reports the result (bird remains removed, debris found and removed, or nothing found).
+  - Partial inspections (v0.18.0): operations check where the report points, widened to the taxiway joining
+    the runway on either side (or the threshold): a bird strike or engine failure on the climb-out from 40%
+    of the runway in the direction of departure to its far end (rotation and lift-off); a debris report from
+    a landing aircraft 30–70% of the length ("around midfield"); a stop on the runway (engine failure on
+    landing, rejected takeoff) the last 1,100 m of the deceleration. Sections under 200 m become full
+    length. The request and clearance name it: "request to proceed on runway 27 from B7 to B2", "proceed on
+    runway 27 at B7". These spans are **game estimates**, not published figures: real inspections are scoped
+    by the airport operator from the report. The whole runway stays closed while the vehicle is on it.
 
 ## 9. Go-around
 
