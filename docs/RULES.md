@@ -452,7 +452,7 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
 - **Head-on.** Two taxiing aircraft whose routes use the same taxiway in opposite directions (within
   800 m) both stop clear of the other's path (SERA.3210(d)(1)(i) "each shall stop") and call "(Airport)
   Ground, (callsign), traffic head-on on B, (traffic), request instructions". Resolve with give way /
-  behind / follow to one (the other then proceeds) or "continue taxiing" / re-issued taxi to one (the
+  behind to one (not follow: head-on traffic can't be followed) (the other then proceeds) or "continue taxiing" / re-issued taxi to one (the
   other then holds for it). An aircraft already on the shared taxiway refuses to give way ("unable, we
   are already on B …"). If both are already nose to nose the give-way is accepted and they pass (the game
   cannot reverse aircraft); this did not happen in any bot run of every level with three seeds.
@@ -504,8 +504,8 @@ Simulator rules:
 - **P4.** A taxiing aircraft that meets a push across its path stops 60 m short of it rather than
   collide (AIM 4-3-18 ¶2) and reports it. A conflict the pilots had to resolve themselves costs the
   controller **-30** (`groundConflict`, 7110.65 2-1-1 / Doc 4444 7.1.1.1 b), once per pair. No penalty when
-  the aircraft was told to hold position or to give way to / pass behind / follow the pushing aircraft
-  (follow / give way / behind may name an aircraft that is pushing). The same penalty applies when two
+  the aircraft was told to hold position or to give way to / pass behind the pushing aircraft
+  (give way / behind may name an aircraft that is pushing; follow may not, as it crosses the route). The same penalty applies when two
   aircraft meet head-on on a taxiway and have to stop and ask (§5 e).
 - **P5.** Before approving, the strip warns of traffic that will pass behind ("Request pushback at Gate
   23, DAL123 taxiing behind"). The game decides nothing: hold the push, or sequence the taxiing aircraft.
