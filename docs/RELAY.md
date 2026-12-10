@@ -56,7 +56,7 @@ You need a free Cloudflare account. Nothing here asks for a card.
 5. **Deploy.** Run **Actions → Deploy relay → Run workflow**. It also runs on every change to
    `relay/` merged to master. The Worker is served at `https://jetway.h0ld.me` (Wrangler creates that
    DNS record itself) and at `https://tower-atc-relay.<your-subdomain>.workers.dev` as a fallback.
-   Once it answers, set `RELAY_URL` in `src/net/ice.ts` to `https://jetway.h0ld.me/`.
+   `RELAY_URL` in `src/net/ice.ts` is `https://jetway.h0ld.me/`.
 
 The deploy token needs to manage the `twr` and `jetway` records on `h0ld.me`. Create it from the
 **Edit Cloudflare Workers** template and add **Zone → DNS → Edit** for the `h0ld.me` zone. If a deploy
@@ -80,6 +80,14 @@ game's own voice input).
 Browsers keep saved progress and settings per address, so progress saved on the GitHub Pages address
 does not carry over to `twr.h0ld.me`. Once everyone has moved, GitHub Pages can be switched off in
 **Settings → Pages** and `deploy.yml` removed.
+
+## Testing the relay
+
+Add `?relay=force` to the game's address (`https://twr.h0ld.me/?relay=force`) on one side. That side
+then connects only through the relay, and the Host or Join dialog says "Relay-only test mode". You can
+test alone with two windows on one computer (one normal, one private, so they don't share saved
+data): host in one with `?relay=force`, join from the other. After connecting, the radio log says
+"Connected to the other controller through the relay".
 
 ## Your own relay
 

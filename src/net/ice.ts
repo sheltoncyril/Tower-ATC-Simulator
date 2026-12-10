@@ -13,8 +13,8 @@
  * a direct connection fails. Traffic through it is encrypted end to end (DTLS).
  */
 
-/** The Cloudflare Worker that returns `{ iceServers }`. Empty until the Worker is deployed. */
-export const RELAY_URL = '';
+/** The Cloudflare Worker that returns `{ iceServers }` (relay/worker.js). */
+export const RELAY_URL = 'https://jetway.h0ld.me/';
 
 export const STUN: RTCIceServer[] = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
@@ -34,6 +34,13 @@ export interface IceConfig {
   relay: RelaySource;
   /** Why the game relay is missing, for the status line. */
   note?: string;
+  /** Use only relayed paths (testing: add ?relay=force to the address). */
+  forceRelay?: boolean;
+}
+
+/** `?relay=force` in the page address makes this side connect only through the relay, to test it. */
+export function relayForcedByUrl(search: string = globalThis.location?.search ?? ''): boolean {
+  return new URLSearchParams(search).get('relay') === 'force';
 }
 
 /**
@@ -100,7 +107,7 @@ export function saveCustomRelay(r: CustomRelay | null, storage: Pick<Storage, 's
  * still work.
  */
 export async function iceConfig(
-  opts: { url?: string; fetchFn?: typeof fetch; timeoutMs?: number; custom?: CustomRelay | null } = {},
+  opts: { url?: string; fetchFn?: typeof fetch; timeoutMs?: number; custom?: CustomRelay | null; forceRelay?: boolean } = {},
 ): Promise<IceConfig> {
   const url = opts.url ?? RELAY_URL;
   const custom = opts.custom === undefined ? loadCustomRelay() : opts.custom;
@@ -127,5 +134,8 @@ export async function iceConfig(
   } else {
     note = 'No relay is set up for this site, so only a direct connection will be tried.';
   }
-  return { servers, relay: game ? 'game' : custom ? 'custom' : 'none', note: game || custom ? undefined : note };
+  const relay: RelaySource = game ? 'game' : custom ? 'custom' : 'none';
+  const wantForce = opts.forceRelay ?? relayForcedByUrl();
+  if (relay === 'none') return { servers, relay, note: wantForce ? `${note} Relay-only test mode is off because there is no relay.` : note, forceRelay: false };
+  return { servers, relay, note: wantForce ? 'Relay-only test mode: this side connects only through the relay.' : undefined, forceRelay: wantForce };
 }

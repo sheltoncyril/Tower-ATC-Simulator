@@ -8,6 +8,7 @@
   // The workers.dev address stays on as a fallback.
   "routes": [{ "pattern": "jetway.h0ld.me", "custom_domain": true }],
   "workers_dev": true,
+  "preview_urls": false,
   "ratelimits": [
     {
       // At most 10 credential requests per minute from one IP address. A player needs one per code.
