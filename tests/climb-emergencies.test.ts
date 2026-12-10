@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Aircraft, BIRD_RETURN_SHARE, BIRD_STRIKE_RATE, ENGINE_FAILURE_RATE, Game, PENALTY, RETURN_ALERT_GRACE } from '../src/sim/game';
 import { TYPES } from '../src/sim/fleet';
-import { quietGame, quietLevel, runUntil } from './helpers';
+import { quietGame, quietLevel, runUntil, runUntilOps } from './helpers';
 
 /** Taxi a departure out and clear it for takeoff. */
 function depart(g: Game, ac: Aircraft): void {
@@ -29,13 +29,14 @@ describe('engine failure after takeoff', () => {
     expect(g.log.some((m) => m.who === 'atc' && /roger, emergency equipment will be standing by, runway 27 available/.test(m.text))).toBe(true);
     expect(g.available(ac)).not.toContain('alertFire');
     // Approach takes it, then it is back on final a few minutes later.
-    expect(runUntil(g, () => !g.aircraft.includes(ac), 300)).toBe(true);
+    // The tower lets the inspection vehicle on as soon as the runway is free.
+    expect(runUntilOps(g, () => !g.aircraft.includes(ac), 300)).toBe(true);
     const gone = g.t;
-    expect(runUntil(g, () => g.aircraft.includes(ac) && ac.phase === 'final', 600)).toBe(true);
+    expect(runUntilOps(g, () => g.aircraft.includes(ac) && ac.phase === 'final', 600)).toBe(true);
     expect(g.t - gone).toBeGreaterThanOrEqual(170);
     expect(ac.kind).toBe('arrival');
     expect(g.log.some((m) => /returning with an engine failure/.test(m.text))).toBe(true);
-    expect(runUntil(g, () => !g.inspection, 600)).toBe(true);
+    expect(runUntilOps(g, () => !g.inspection, 600)).toBe(true);
     g.issue({ callsign: ac.callsign, kind: 'clearLand' });
     expect(runUntil(g, () => ac.phase === 'stopped', 400)).toBe(true);
     expect(penalties(g, 'fireLate')).toBe(0);
@@ -91,8 +92,8 @@ describe('bird strikes on the climb-out', () => {
     expect(g.log.some((m) => /PAN PAN, PAN PAN, PAN PAN, .*bird strike/.test(m.text))).toBe(true);
     g.issue({ callsign: ac.callsign, kind: 'alertFire' });
     expect(g.log.some((m) => m.who === 'atc' && /roger, emergency equipment will be standing by/.test(m.text))).toBe(true);
-    expect(runUntil(g, () => g.aircraft.includes(ac) && ac.phase === 'final', 900)).toBe(true);
-    expect(runUntil(g, () => !g.inspection, 600)).toBe(true);
+    expect(runUntilOps(g, () => g.aircraft.includes(ac) && ac.phase === 'final', 900)).toBe(true);
+    expect(runUntilOps(g, () => !g.inspection, 600)).toBe(true);
     g.issue({ callsign: ac.callsign, kind: 'clearLand' });
     expect(runUntil(g, () => ac.phase === 'holding' && ac.waitReason === 'vacated', 400)).toBe(true);
     g.issue({ callsign: ac.callsign, kind: 'taxi' });

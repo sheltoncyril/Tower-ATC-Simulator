@@ -47,7 +47,7 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
   },
   clearedClosed: {
     title: 'Clearances onto a closed runway',
-    tip: 'Once airport operations need a runway for an inspection, no landing, takeoff, line-up or crossing clearances on it until they report it clear. Send close-in arrivals around and hold departures at the holding point.',
+    tip: 'Once airport operations need a runway for an inspection, no landing, takeoff, line-up or crossing clearances on it until the vehicle reports it vacated. Send close-in arrivals around and hold departures at the holding point.',
   },
   unnecessaryStop: {
     title: 'Rolling departure stopped without a reason',
@@ -67,7 +67,11 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
   },
   inspectionDelayed: {
     title: 'Runway inspection delayed',
-    tip: 'After a bird strike or debris report the runway must be checked before the next aircraft uses it. Give it up promptly: stop clearing aircraft onto it and let the vehicle in.',
+    tip: 'After a bird strike or debris report the runway must be checked before the next aircraft uses it. Give it up promptly: stop clearing aircraft onto it, and as soon as it is free let the vehicle on (select OPS 1, press X: "Ops 1, proceed on runway 27" in the US, "enter runway 27, report vacated" elsewhere).',
+  },
+  vehicleIncursion: {
+    title: 'Vehicle let onto a busy runway',
+    tip: 'A vehicle needs the tower\'s clearance to go onto any runway (FAA 7110.65 3-7-2 ¶5), and the runway must be free of vehicles before a takeoff or landing (3-1-5 a). Before letting Ops 1 on, check nothing is on the runway, lined up, cleared to land, cleared for takeoff or cleared to cross. If traffic needs the runway, hold the vehicle short (H), or tell it to vacate (R) if it is already on.',
   },
   noClearance: {
     title: 'Landing clearances too late',

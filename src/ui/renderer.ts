@@ -1,5 +1,5 @@
 import type { Airport, Runway } from '../sim/airport';
-import type { Aircraft, Game } from '../sim/game';
+import { type Aircraft, type Game, OPS_CALLSIGN } from '../sim/game';
 import { FT_PER_M, KT_PER_MS, M_PER_NM, type Vec, dirFromHeading, headingOf, sub } from '../sim/geom';
 import { type TagInput, type TagRect, layoutTags, offscreenLabel } from './labels';
 
@@ -17,6 +17,8 @@ export interface GameRenderer {
   draw(game: Game, view: ViewState): void;
   /** Aircraft under a screen point, if any. */
   pick(game: Game, sx: number, sy: number, radius?: number): Aircraft | null;
+  /** The runway inspection vehicle under a screen point. */
+  pickVehicle(game: Game, sx: number, sy: number, radius?: number): boolean;
   resize(w: number, h: number, dpr: number): void;
 }
 
@@ -184,7 +186,7 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.fillStyle = `rgba(150,160,170,${(0.28 * (1 - vis / 3000)).toFixed(3)})`;
       ctx.fillRect(0, 0, this.cam.w, this.cam.h);
     }
-    this.drawInspection(game, view.now);
+    this.drawInspection(game, view);
     this.layoutDataTags(game, view);
     for (const ac of game.aircraft) if (!game.isAirborne(ac)) this.drawAircraft(game, ac, view);
     for (const ac of game.aircraft) if (game.isAirborne(ac)) this.drawAircraft(game, ac, view);
@@ -366,19 +368,22 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.restore();
   }
 
-  /** Runway closed for an inspection: X markings near each end, and the ops vehicle. */
-  private drawInspection(game: Game, now: number): void {
+  /**
+   * Runway inspection: X markings near each end (amber while the vehicle waits, red once it is on and the
+   * runway is closed), and the ops vehicle itself, waiting beside the runway or driving along it.
+   */
+  private drawInspection(game: Game, view: ViewState): void {
     const insp = game.inspection;
     if (!insp) return;
     const r = game.airport.runways.find((x) => x.id === insp.runwayId);
     if (!r) return;
     const k = this.cam.scale;
+    const on = game.vehicleOnRunway();
     for (const end of r.ends) {
       const d = dirFromHeading(end.heading);
       const p = this.cam.toScreen({ x: end.threshold.x + d.x * 300, y: end.threshold.y + d.y * 300 });
-      this.cross(p, Math.max(6, (r.width / 2) * k), insp.state === 'active' ? C.closed : C.vehicle);
+      this.cross(p, Math.max(6, (r.width / 2) * k), on ? C.closed : C.vehicle);
     }
-    if (insp.state !== 'active') return;
     const ctx = this.ctx;
     const s = this.cam.toScreen(insp.pos);
     const sz = Math.max(4, 8 * k);
@@ -389,7 +394,7 @@ export class Canvas2DRenderer implements GameRenderer {
     ctx.fillRect(-sz / 2, -sz, sz, sz * 2);
     ctx.restore();
     // Rotating beacon.
-    if (Math.floor(now / 400) % 2 === 0) {
+    if (Math.floor(view.now / 400) % 2 === 0) {
       ctx.fillStyle = C.vehicle;
       ctx.beginPath();
       ctx.arc(s.x, s.y, sz * 1.4, 0, Math.PI * 2);
@@ -397,11 +402,29 @@ export class Canvas2DRenderer implements GameRenderer {
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = C.vehicle;
+    const sel = view.selected === OPS_CALLSIGN || view.hover === OPS_CALLSIGN;
+    if (sel) {
+      ctx.strokeStyle = view.selected === OPS_CALLSIGN ? C.selected : 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, sz * 2 + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const waiting = insp.state === 'request' || insp.state === 'held';
+    const tag = insp.state === 'request' ? 'OPS 1 REQ RWY' : insp.state === 'held' ? 'OPS 1 HOLD' : insp.state === 'vacating' ? 'OPS 1 VACATING' : 'OPS 1';
+    ctx.fillStyle = waiting && insp.state === 'request' && Math.floor(view.now / 600) % 2 === 0 ? C.selected : C.vehicle;
     ctx.font = `bold ${Math.max(10, Math.min(12, 30 * k))}px system-ui, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('OPS 1', s.x + sz + 4, s.y);
+    ctx.fillText(tag, s.x + sz + 6, s.y);
+  }
+
+  /** True when a screen point is on the inspection vehicle (or its label). */
+  pickVehicle(game: Game, sx: number, sy: number, radius = 22): boolean {
+    const insp = game.inspection;
+    if (!insp) return false;
+    const s = this.cam.toScreen(insp.pos);
+    return Math.hypot(s.x - sx, s.y - sy) < radius || (sx > s.x && sx < s.x + 110 && Math.abs(sy - s.y) < 9);
   }
 
   private drawRunway(r: Runway, game: Game): void {

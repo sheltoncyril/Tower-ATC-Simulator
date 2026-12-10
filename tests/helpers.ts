@@ -22,4 +22,21 @@ export function runUntil(g: Game, pred: () => boolean, maxSeconds = 600): boolea
   return pred();
 }
 
+/** Plays the tower's part for the runway inspection vehicle: lets it on as soon as the runway is free. */
+export function letOpsOn(g: Game): void {
+  if (g.opsAvailable().includes('opsEnter') && g.inspectionRunwayFree()) g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+}
+
+/** runUntil, letting the inspection vehicle on whenever it is waiting for a free runway. */
+export function runUntilOps(g: Game, pred: () => boolean, maxSeconds = 600): boolean {
+  return runUntil(
+    g,
+    () => {
+      letOpsOn(g);
+      return pred();
+    },
+    maxSeconds,
+  );
+}
+
 export { LEVELS };

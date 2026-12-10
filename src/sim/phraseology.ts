@@ -1,5 +1,5 @@
 import { AIRLINES } from './fleet';
-import type { Command, CommandKind, Game } from './game';
+import { type Command, type CommandKind, type Game, OPS_CALLSIGN } from './game';
 
 /*
  * Text command parser. Accepts controller phraseology typed by the player, e.g.
@@ -268,9 +268,42 @@ function findRunway(words: string[], own = false): string | undefined {
   return rw.length === 1 ? `0${rw}` : rw;
 }
 
+/** Where "Ops 1" / "Operations 1" / "OPS1" starts in the transmission, and how many words it takes. */
+function findOps(words: string[]): { at: number; used: number } | null {
+  for (let k = 0; k < words.length; k++) {
+    if (words[k] === 'ops1') return { at: k, used: 1 };
+    if ((words[k] === 'ops' || words[k] === 'operations' || words[k] === 'op') && words[k + 1] === '1') return { at: k, used: 2 };
+  }
+  return null;
+}
+
+/**
+ * An instruction to the runway inspection vehicle: addressed "Ops 1, ...", or to the selected vehicle.
+ * FAA 7110.65 3-7-1 b 2 "PROCEED ON RUNWAY (number)", 3-7-2 ¶1 "HOLD SHORT OF (runway)", ¶10 "EXIT (runway)
+ * WITHOUT DELAY"; ICAO "ENTER RUNWAY (number), REPORT VACATED", "VACATE RUNWAY".
+ */
+function parseOps(words: string[], game: Game, selected?: string): ParseResult | null {
+  const found = findOps(words);
+  // Addressed to an aircraft first ("SWA12 hold short, ops 1 on the runway" is for the aircraft).
+  if (found && found.at > 1) return null;
+  if (!found && (selected !== OPS_CALLSIGN || findCallsign(words, game) || unknownCallsign(words))) return null;
+  if (found && !game.inspection) return { ok: false, error: 'Ops 1 is not on frequency: no runway inspection is under way.' };
+  const rest = words.slice(found ? found.at + found.used : 0);
+  const phrase = rest.join(' ');
+  const runway = findRunway(rest);
+  const command: Command = { callsign: OPS_CALLSIGN, kind: 'opsEnter' };
+  if (runway) command.runway = runway;
+  if (/\b(?:enter|entering|proceed|proceeding|cross|go ahead|approved)\b/.test(phrase)) return { ok: true, command };
+  if (/\b(?:vacate|exit|leave|get off)\b/.test(phrase)) return { ok: true, command: { ...command, kind: 'opsVacate' } };
+  if (/\bhold\b/.test(phrase)) return { ok: true, command: { ...command, kind: 'opsHold' } };
+  return { ok: false, error: 'Didn\'t understand the instruction for Ops 1. Try "Ops 1, proceed on runway 27" (ICAO: "enter runway 27, report vacated"), "hold short of runway 27" or "vacate runway 27".' };
+}
+
 export function parseCommand(text: string, game: Game, selected?: string): ParseResult {
   const words = normalize(text);
   if (!words.length) return { ok: false, error: 'Say again? (empty transmission)' };
+  const ops = parseOps(words, game, selected);
+  if (ops) return ops;
   // "follow / give way to / behind (traffic)": a callsign after the keyword is the traffic, not the addressee.
   const seqAt = words.findIndex((w, k) => w === 'follow' || w === 'behind' || w === 'after' || ((w === 'give' || w === 'giving') && words[k + 1] === 'way'));
   const found = findCallsign(words, game, seqAt < 0 ? Infinity : seqAt);
