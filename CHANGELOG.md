@@ -22,6 +22,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   off or cross) costs 150 points, and a takeoff or landing reaching it ends the shift. Leaving it waiting
   with the runway free for 45 seconds counts as a delayed inspection.
 
+## [0.12.2] - 2026-12-10
+
+### Fixed
+- Holding a push (H) before taxiing traffic reached it still cost 30 points when that traffic stopped
+  for the tug standing in the taxilane. A held push is a known, stationary obstruction: the taxiing
+  aircraft now stops short and asks for instructions, with no penalty, and resuming the push (P) with it
+  already stopped is not a conflict either.
+
 ## [0.12.1] - 2026-12-10
 
 ### Changed

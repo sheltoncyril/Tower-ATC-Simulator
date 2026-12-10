@@ -603,10 +603,19 @@ export class TaxiRules {
       this.seeAndAvoid(ac, o, `${ac.callsign} and ${o.callsign} met head-on on ${twy} and had to stop (sequence them before their routes meet)`);
     }
     const pu = this.pendingPush.get(ac.id);
-    if (pu && !ac.heldByAtc && !this.conflictReported.has(`${Math.min(ac.id, pu.id)}-${Math.max(ac.id, pu.id)}`)) {
+    const puKey = pu ? `${Math.min(ac.id, pu.id)}-${Math.max(ac.id, pu.id)}` : '';
+    if (pu && !ac.heldByAtc && !this.conflictReported.has(puKey)) {
       const gate = this.ap.nodes.get(pu.stand ?? '')?.stand ?? 'the gate';
-      this.host.call(ac, `${this.station()}, ${ac.spoken}, holding, ${this.describe(pu)} across our path.`, 'warn');
-      this.seeAndAvoid(ac, pu, `${ac.callsign} had to stop for ${pu.callsign} pushing back from ${gate} across its path (hold the push, or tell ${ac.callsign} to hold or give way)`);
+      if (pu.push?.state === 'held') {
+        // The controller stopped the push before we got there: the tug is standing still, partly in
+        // the taxilane, so we stop short of a known, stationary obstruction and ask (no see-and-avoid
+        // conflict, no penalty). Resuming the push later, with us already stopped, is not one either.
+        this.conflictReported.add(puKey);
+        this.host.call(ac, `${this.station()}, ${ac.spoken}, holding short of ${this.describe(pu)}, request instructions.`);
+      } else {
+        this.host.call(ac, `${this.station()}, ${ac.spoken}, holding, ${this.describe(pu)} across our path.`, 'warn');
+        this.seeAndAvoid(ac, pu, `${ac.callsign} had to stop for ${pu.callsign} pushing back from ${gate} across its path (hold the push before ${ac.callsign} gets there, or tell ${ac.callsign} to hold or give way)`);
+      }
     }
     const loop = ac.sequence ? this.circularWait(ac) : null;
     if (!loop) this.deadlockReported.delete(ac.id);
@@ -788,7 +797,9 @@ export class TaxiRules {
     const airline = AIRLINES[o.callsign.replace(/\d+$/, '')]?.tel;
     const type = TYPE_NAMES[o.type.icao] ?? o.type.icao;
     let where = '';
-    if (atStandPushing(o) && o.push!.state !== 'request') where = ` pushing back from ${this.ap.nodes.get(o.stand ?? '')?.stand ?? 'the gate'}`;
+    const gate = this.ap.nodes.get(o.stand ?? '')?.stand ?? 'the gate';
+    if (atStandPushing(o) && o.push!.state === 'held' && o.push!.progress > 0) where = ` stopped on its push from ${gate}`;
+    else if (atStandPushing(o) && o.push!.state !== 'request') where = ` pushing back from ${gate}`;
     else if (forAc) {
       const h = this.headOnWith(forAc, o);
       const twy = h?.twy ?? this.currentTaxiway(o);
