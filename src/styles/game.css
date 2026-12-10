@@ -81,6 +81,7 @@ button.role-badge { cursor: pointer; }
 .pp-head span { color: var(--text-3); font-weight: 400; font-family: var(--font-ui); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-status { padding: 0 var(--s-3) var(--s-2); font-size: var(--fs-xs); color: var(--text-2); border-bottom: 1px solid var(--rule); }
 .pp-none { padding: var(--s-2) var(--s-3); font-size: var(--fs-xs); color: var(--text-3); }
+.pp-why { padding: var(--s-2) var(--s-3); font-size: var(--fs-xs); line-height: 1.35; color: var(--text-2); border-top: 1px solid var(--rule); }
 .popup .cmd { justify-content: space-between; height: 32px; border: 0; border-radius: 0; border-left: 3px solid transparent; background: transparent; padding: 0 var(--s-3) 0 calc(var(--s-3) - 3px); font-size: var(--fs-sm); text-align: left; }
 .popup .cmd + .cmd { border-top: 1px solid var(--rule); }
 .popup .cmd:hover { background: var(--surface-3); }

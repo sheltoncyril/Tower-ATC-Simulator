@@ -48,7 +48,7 @@ export const COMMAND_HELP: Record<CommandKind, string> = {
   continueTaxi: 'Cancels a stop you gave earlier and lets the aircraft carry on along its route.',
   cross: 'Lets a taxiing aircraft that is waiting at a hold line drive across a runway. Only when nobody is landing or taking off on that runway.',
   lineUp: 'The departure drives onto the runway and waits there, lined up, for its takeoff clearance. It saves time, but never leave it there long with an arrival coming.',
-  lineUpBehind: 'Outside the US: line up, but only after a named aircraft (landing or taking off) has passed. The pilot must be able to see that traffic.',
+  lineUpBehind: 'Outside the US: line up, but only after a named aircraft (landing, or already cleared for takeoff) has passed. The pilot must be able to see that traffic. One aircraft that is just lined up and waiting is not a condition: clear it for takeoff first.',
   clearTakeoff: 'Lets the departure take off. Only when the runway ahead is clear and any wake timer on its strip has run out.',
   cancelTakeoff: 'Stops a departure: before it starts rolling, or in a real emergency during the roll. Stopping a fast aircraft is risky, so use it only to prevent a collision.',
   alertFire: 'Calls the airport fire and rescue crews to an aircraft that has stopped on the runway after an emergency.',

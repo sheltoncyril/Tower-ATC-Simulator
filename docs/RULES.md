@@ -337,6 +337,21 @@ Pilot: "BEHIND THE LANDING (type), LINING UP BEHIND, (call sign)." FAA: none.
 - C4: a readback can drop the condition. "Negative" within 8 s earns the hearback; otherwise the
   pilot lines up at once and `missedReadback` applies.
 - A take-off clearance replaces the condition (T3: take-off clearances are never conditional).
+- C1 (i) edge cases (v0.18.1, src/sim/conditional.ts `conditionBlocked`):
+  - A departure lined up and waiting **without** a take-off clearance is not "departing" traffic:
+    nothing will pass in front until it is cleared, and it may never go. The option is withheld
+    until it is cleared for take-off (then "behind the departing (type)").
+  - One condition, one movement: while an aircraft at a holding point holds a conditional line-up,
+    another aircraft at the same line-up point gets no condition, line-up or take-off clearance
+    (it would jump the queue). SKYbrary *Conditional Clearance*: "only one aircraft in the vicinity
+    should match the description"; CAP 413 (as quoted on PPRuNe): a conditional clearance relates
+    to one movement only. (Normally the next departure queues on the taxiway anyway.)
+  - C2 safety net: if the condition is met but someone is in position at the line-up point, the
+    pilot holds short and reports it; the condition lapses.
+  - The instruction popup (and key Y) explains why the option is missing, including in FAA mode.
+- FAA note: there is no conditional line-up, but 3-9-4 does allow LUAW for more than one aircraft
+  (e.g. at different intersections) under its own limits (¶6 night, ¶8 local assist); the game
+  penalises two LUAW aircraft on one runway (`luawMultiple`).
 
 ---
 

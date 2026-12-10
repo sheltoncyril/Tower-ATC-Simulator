@@ -1688,6 +1688,13 @@ export class App {
         if (kind === 'taxi') return this.command(ac.callsign, kind, this.taxiIntersection(ac, this.pickedEntry(ac)), this.taxiVia(ac));
         const arg = kind === 'exitVia' ? this.pickedExit(ac) : kind === 'holdShortOf' ? this.pickedHoldShort(ac) : undefined;
         this.command(ac.callsign, kind, arg);
+      } else if (kind === 'lineUpBehind' && roleCan(this.role, kind)) {
+        // Y with no conditional line-up possible: say why instead of doing nothing.
+        const why = this.game.lineUpBehindUnavailable(ac);
+        if (why) {
+          e.preventDefault();
+          this.feedback(why, 'info');
+        }
       }
     }
   }
@@ -1734,7 +1741,9 @@ export class App {
     // An emergency that can still be given another runway always shows the runway choice (with L).
     const cmds = this.runwayChoices(ac).length > 1 && roleCan(this.role, 'clearLand') && !avail.includes('clearLand') ? ['clearLand' as CommandKind, ...avail] : avail;
     const holds = cmds.includes('holdShortOf') ? g.holdShortOptions(ac) : [];
-    const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}|${holds.join(',')}`;
+    // Explain a missing "line up behind" where the player would look for it (conditional.ts).
+    const noLub = roleCan(this.role, 'lineUpBehind') ? g.lineUpBehindUnavailable(ac) : null;
+    const sig = `${cs}|${cmds.join(',')}|${g.statusText(ac)}|${holds.join(',')}|${noLub ?? ''}`;
     if (this.dom.popup.dataset.sig !== sig) {
       this.dom.popup.dataset.sig = sig;
       this.dom.popup.setAttribute('aria-label', `Instructions for ${ac.spoken}`);
@@ -1743,7 +1752,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'holdShortOf' && holds.length > 1 ? this.holdShortButtons(ac) : k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'holdShortOf' && holds.length > 1 ? this.holdShortButtons(ac) : k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}${noLub ? `<div class="pp-why" role="note"><b>Line up behind</b> not available: ${esc(noLub)}</div>` : ''}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
