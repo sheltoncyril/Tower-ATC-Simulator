@@ -104,8 +104,13 @@ export class Sound {
   call(): void {
     this.tone(880, 0, 0.08, 'sine', 0.03);
   }
+  /**
+   * The tick when a strip is picked or an instruction is sent. It was a 1200 Hz square wave, which carries
+   * about ten times the energy of the radio squelch at the same gain and was the loud click players heard
+   * after every instruction. A short, soft sine now.
+   */
   click(): void {
-    this.tone(1200, 0, 0.04, 'square', 0.015);
+    this.tone(1000, 0, 0.03, 'sine', 0.004);
   }
   good(): void {
     this.tone(660, 0, 0.1, 'sine', 0.04);
