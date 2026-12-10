@@ -22,6 +22,12 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   off or cross) costs 150 points, and a takeoff or landing reaching it ends the shift. Leaving it waiting
   with the runway free for 45 seconds counts as a delayed inspection.
 
+## [0.12.1] - 2026-12-10
+
+### Changed
+- Multiplayer: every 10 seconds the host also sends the whole game state, not just the changes, so the
+  joining player's copy is fully refreshed regularly even if something ever went wrong.
+
 ## [0.12.0] - 2026-12-10
 
 ### Added
