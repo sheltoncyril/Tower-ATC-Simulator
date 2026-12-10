@@ -53,6 +53,40 @@ test('help is a modal dialog that takes and returns focus', async ({ page }) => 
   await expect(help).toBeFocused();
 });
 
+test('game info opens with I in a shift and from the menu by keyboard, and copies a report', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  // Menu: Tab reaches the Game info button, Enter opens it, Escape closes it and focus returns.
+  const btn = page.locator('[data-info]');
+  for (let i = 0; i < 80 && !(await btn.evaluate((b) => b === document.activeElement)); i++) await page.keyboard.press('Tab');
+  await expect(btn).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Version');
+  await expect(dialog).toContainText('Served by');
+  await expect(page.locator('.menu')).toHaveAttribute('inert', '');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(btn).toBeFocused();
+
+  // In a shift: I opens it (and pauses), the copy button puts a plain-text report on the clipboard.
+  await page.locator('.level-card').nth(1).click();
+  await page.locator('body').press('i');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('.topbar')).toHaveAttribute('inert', '');
+  await expect(dialog.locator('.info-sec', { hasText: 'Shift' }).first()).toContainText('Seed');
+  await expect(dialog).toContainText(/\d+ fps/, { timeout: 5000 });
+  await expect(dialog.locator('[data-info-act=copy]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.locator('.info-status')).toContainText('Copied');
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain('[Build]');
+  expect(text).toContain('[Multiplayer]');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
 test('game screen exposes landmarks, live regions and tab semantics', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await ctx.newPage();

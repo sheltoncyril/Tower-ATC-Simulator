@@ -61,7 +61,7 @@ details summary:hover { color: var(--text-1); }
 .help .btn.primary { margin-top: var(--s-5); }
 
 /* ---------- Multiplayer setup ---------- */
-.mp-dialog { z-index: 20; }
+.menu-dialog { z-index: 20; }
 .mp-card { width: min(520px, 92vw); display: flex; flex-direction: column; gap: var(--s-3); }
 .mp-card::before { background: var(--info); }
 .mp-card label { display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-xs); color: var(--text-2); }
@@ -75,3 +75,21 @@ details summary:hover { color: var(--text-1); }
 .mp-relay summary { cursor: pointer; font-size: var(--fs-xs); color: var(--text-2); }
 .mp-relay > * + * { margin-top: var(--s-2); }
 .mp-relay .btn { display: inline-flex; }
+
+/* ---------- Game info / diagnostics ---------- */
+.card.info { max-width: 760px; display: flex; flex-direction: column; gap: var(--s-3); }
+.card.info .info-lede { font-size: var(--fs-sm); margin: 0; }
+.info-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.info-status { font-size: var(--fs-xs); color: var(--text-2); }
+.info-text { width: 100%; font-family: var(--font-data); font-size: var(--fs-xs); }
+.info-sections { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3) var(--s-5); }
+@media (max-width: 700px) { .info-sections { grid-template-columns: 1fr; } }
+.info-sec h3 { margin: 0 0 var(--s-1); font-size: var(--fs-2xs); font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: var(--tracking-label); }
+.info-sec dl { display: grid; grid-template-columns: minmax(104px, 36%) minmax(0, 1fr); margin: 0; border-top: 1px solid var(--rule); }
+.info-sec dt, .info-sec dd { margin: 0; padding: 3px 0; border-bottom: 1px solid var(--rule); font-size: var(--fs-xs); }
+.info-sec dt { color: var(--text-3); padding-right: var(--s-3); }
+.info-sec dd { color: var(--text-1); font-family: var(--font-data); overflow-wrap: anywhere; }
+.info-sec dd.t-ok { color: var(--ok); }
+.info-sec dd.t-warn { color: var(--warn); }
+.info-sec dd.t-bad { color: var(--text-em); }
+.card.info > .btn.ghost:last-child { align-self: flex-end; }
