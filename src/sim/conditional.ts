@@ -13,6 +13,12 @@ import { TYPE_NAMES } from './taxi';
  * - FAA JO 7110.65 3-9-4 ¶1: "Do not use conditional phrases such as 'behind landing traffic' or
  *   'after the departing aircraft.'" The FAA has no conditional line-up.
  * - Take-off clearances are never conditional (no such phraseology in Doc 4444 12.3.4.10).
+ * - "Departing" traffic must actually be departing: an aircraft lined up and waiting without a
+ *   take-off clearance may never go (it can be held, taxied off, or rejected), so it is not yet the
+ *   traffic that will pass in front. SKYbrary (Conditional Clearance) also warns against issuing
+ *   the clearance too early and against ambiguity: "only one aircraft in the vicinity should match
+ *   the description". CAP 413 (as quoted on PPRuNe): a conditional clearance relates to one
+ *   movement only, so a second aircraft cannot be chained behind one that holds a condition itself.
  */
 
 /** Furthest an arrival can be and still be "in sight" for a conditional clearance (short final). */
@@ -45,12 +51,35 @@ export function conditionPassed(game: Game, dep: Aircraft, o: Aircraft | undefin
  */
 export function conditionTraffic(game: Game, dep: Aircraft): Aircraft | null {
   const mine = game.aircraft.filter((o) => onRunway(o, dep) && o.phase !== 'goaround' && !conditionPassed(game, dep, o));
-  const departing = mine.find((o) => o.kind === 'departure' && (o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'takeoff'));
+  const departing = mine.find((o) => o.kind === 'departure' && (o.phase === 'takeoff' || ((o.phase === 'lineup' || o.phase === 'lined') && o.takeoffCleared)));
   if (departing) return departing;
   const landing = mine.find((o) => o.phase === 'landing' || (o.phase === 'final' && o.finalDist <= 0));
   if (landing) return landing;
   const finals = mine.filter((o) => o.phase === 'final').sort((a, b) => a.finalDist - b.finalDist);
   return finals[0] ?? null;
+}
+
+/**
+ * Why no conditional line-up can be given to `dep` (at its holding point) right now, or null. These
+ * are the edge cases where the traffic a player sees is not a legal condition:
+ * - someone is lining up or lined up on the runway without a take-off clearance: it is not
+ *   "departing" yet, and nothing will pass in front until it is cleared (Doc 4444 12.2.7);
+ * - another aircraft at the same holding point already holds a conditional line-up: it moves next,
+ *   so it (not the traffic it waits for) is the next movement, and a condition may not be chained
+ *   (one movement only, CAP 413).
+ * FAA mode is handled by the caller (7110.65 3-9-4 ¶1: no conditional phrases at all).
+ */
+export function conditionBlocked(game: Game, dep: Aircraft): string | null {
+  const node = game.lineUpNode(dep);
+  const waiting = game.aircraft.find((o) => o !== dep && o.runwayId === dep.runwayId && o.phase === 'holding' && !!o.lineUpBehind && game.lineUpNode(o) === node);
+  if (waiting) {
+    return `${waiting.callsign} is already cleared to line up behind ${waiting.lineUpBehind!.callsign} here. A condition can't be chained: wait until ${waiting.callsign} is departing, then "behind the departing" is possible.`;
+  }
+  const inPos = game.aircraft.find((o) => o !== dep && o.runwayId === dep.runwayId && o.kind === 'departure' && (o.phase === 'lineup' || o.phase === 'lined') && !o.takeoffCleared);
+  if (inPos) {
+    return `${inPos.callsign} is lined up and waiting, not departing yet. Clear it for take-off first; then "behind the departing ${typeName(inPos)}" names traffic that will pass in front (Doc 4444 12.2.7).`;
+  }
+  return null;
 }
 
 /**

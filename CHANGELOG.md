@@ -8,6 +8,23 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-10
+
+### Fixed
+- Conditional line-up ("behind the departing …, line up and wait behind", ICAO airports only) was
+  offered behind an aircraft that was only lined up and waiting. It is not departing yet and may
+  never go, so it can't be the condition (Doc 4444 12.2.7). It is now offered once that aircraft is
+  cleared for take-off.
+- A second aircraft at the same holding point can't be given a condition, a line-up or a take-off
+  clearance while another one there already holds a conditional line-up (one movement at a time).
+  A pilot whose condition is met but finds someone in position on the runway now holds short and
+  says so, instead of lining up into them.
+
+### Added
+- When "line up behind" is not available but you might look for it, the instruction popup says why,
+  and so does pressing Y: at US airports it doesn't exist (7110.65 3-9-4 ¶1), and at other airports
+  the reason above is named.
+
 ## [0.17.1] - 2026-12-10
 
 ### Fixed

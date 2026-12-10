@@ -18,7 +18,7 @@ import type { DisruptionKind, EmergencyKind, LevelDef } from './levels';
 import { Rng } from './rng';
 import { type Region, approachSpacingMetres, departureWakeNm, departureWakeSeconds, wakeMeasuredAirborne, wakeSuffix } from './wake';
 import { type Role, roleCan, ROLE_NAMES } from './roles';
-import { CONDITION_REACTION, conditionPassed, conditionTraffic, conditionalLineUpPhrase, conditionalReadback, notInSight } from './conditional';
+import { CONDITION_MAX_DIST, CONDITION_REACTION, conditionBlocked, conditionPassed, conditionTraffic, conditionalLineUpPhrase, conditionalReadback, notInSight } from './conditional';
 import { type Pushback, PushRules } from './pushback';
 import { PULL_WINDOW, groundConflictChance, pushbackInUse } from './traffic';
 import { type Expedite, type HoldShort, type TaxiSequence, type TaxiSuggestions, TaxiRules } from './taxi';
@@ -835,7 +835,7 @@ export class Game {
       case 'holding':
         if (ac.waitReason === 'holdingPoint') {
           res.push('lineUp');
-          if (this.icao && !ac.lineUpBehind && conditionTraffic(this, ac)) res.push('lineUpBehind');
+          if (this.icao && !ac.lineUpBehind && !conditionBlocked(this, ac) && conditionTraffic(this, ac)) res.push('lineUpBehind');
           res.push('clearTakeoff');
           // After a runway change: a new taxi clearance to the new runway (turning around at the holding point).
           if (this.canReTaxi(ac)) res.push('taxi');
@@ -887,6 +887,20 @@ export class Game {
   /** A taxiing aircraft stopped for a taxi instruction (hold short reached, head-on) and waiting for you. */
   needsTaxiInstruction(ac: Aircraft): boolean {
     return this.taxi.needsInstruction(ac);
+  }
+
+  /**
+   * Why "line up behind" is not offered to an aircraft at its holding point, when the player could
+   * reasonably expect it (traffic on or about to use the runway). Null when it is offered, or when
+   * nothing is around (a plain line-up needs no condition). Shown in the instruction popup.
+   */
+  lineUpBehindUnavailable(ac: Aircraft): string | null {
+    if (ac.phase !== 'holding' || ac.waitReason !== 'holdingPoint' || ac.lineUpBehind) return null;
+    if (!this.icao) {
+      const busy = this.aircraft.some((o) => o !== ac && o.runwayId === ac.runwayId && (o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'takeoff' || o.phase === 'landing' || (o.phase === 'final' && o.finalDist < CONDITION_MAX_DIST)));
+      return busy ? 'No "line up behind" in the US: 7110.65 3-9-4 ¶1 bans conditional phrases. Line up and wait once the runway is free, with a traffic advisory.' : null;
+    }
+    return conditionBlocked(this, ac);
   }
 
   /** The traffic an ICAO conditional line-up would name: the first to pass in front (conditional.ts). */
@@ -993,6 +1007,8 @@ export class Game {
         return { ok: false, message: `${ac.callsign}: ${why}.` };
       }
       if (cmd.kind === 'lineUpBehind' && ac.phase === 'holding' && ac.waitReason === 'holdingPoint' && !ac.lineUpBehind) {
+        const blocked = conditionBlocked(this, ac);
+        if (blocked) return { ok: false, message: blocked };
         return { ok: false, message: 'No traffic will pass in front: no condition is needed. A plain "line up and wait" is fine (Doc 4444 7.6.3.1.3.2).' };
       }
       this.atc(ac, this.taxi.phrase(ac, cmd) ?? this.phraseFor(ac, cmd.kind));
@@ -1019,6 +1035,13 @@ export class Game {
         this.atc(ac, this.phraseFor(ac, cmd.kind));
         this.pilot(ac, `Unable, ${ac.spoken}, traffic in position on the runway.`, 'warn');
         return { ok: false, message: `${inPos.callsign} is already in position at that point: one aircraft at a time.` };
+      }
+      // Someone at this holding point already has a conditional line-up: it moves first.
+      const pending = this.aircraft.find((o) => o !== ac && o.runwayId === ac.runwayId && o.phase === 'holding' && !!o.lineUpBehind && this.lineUpNode(o) === this.lineUpNode(ac));
+      if (pending) {
+        this.atc(ac, this.phraseFor(ac, cmd.kind));
+        this.pilot(ac, `Unable, ${ac.spoken}, ${pending.spoken} is lining up there next.`, 'warn');
+        return { ok: false, message: `${pending.callsign} is already cleared to line up there behind ${pending.lineUpBehind!.callsign}: one aircraft at a time. Let it line up first, or give it a new instruction.` };
       }
       if (inPos && !this.icao && cmd.kind === 'lineUp') {
         this.penalize(
@@ -1274,6 +1297,12 @@ export class Game {
     }
     if (!conditionPassed(this, ac, o)) return;
     this.clearCondition(ac);
+    // The pilot will not line up into an occupied spot (see and avoid): the condition lapses.
+    const inPos = this.aircraft.find((x) => x !== ac && x.runwayId === ac.runwayId && (x.phase === 'lineup' || x.phase === 'lined') && this.lineUpNode(x) === this.lineUpNode(ac));
+    if (inPos) {
+      this.call(ac, `${ac.spoken}, traffic in position on the runway, holding short runway ${ac.runway.name}.`, 'warn');
+      return;
+    }
     this.startLineup(ac, false);
   }
 
