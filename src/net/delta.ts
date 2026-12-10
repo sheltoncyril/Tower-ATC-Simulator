@@ -12,9 +12,15 @@ import type { AircraftSnapshot, GameSnapshot } from '../sim/game';
  * and the decoder rebuilds the full snapshot exactly as the encoder saw it.
  *
  * Both ends must start fresh together: one encoder and one decoder per connection.
+ *
+ * Deltas never accumulate: a changed field is sent whole (a position, not a movement), so nothing can
+ * drift. Still, as a safety net against any bug, the host sends a keyframe (the whole snapshot, `k`)
+ * every few seconds, and the decoder replaces everything it holds with it.
  */
 
 export interface SnapDelta {
+  /** A keyframe: the whole snapshot. The decoder drops everything it had first. */
+  k?: true;
   /** Changed top-level fields (everything but aircraft). */
   g: Record<string, unknown>;
   /** Aircraft ids, in the host's order. Left out when unchanged. */
@@ -43,8 +49,14 @@ export class SnapEncoder {
   private ac = new Map<number, Map<string, string>>();
   private ids = '';
 
-  encode(s: GameSnapshot): SnapDelta {
-    const out: SnapDelta = { g: {}, a: {} };
+  /** `keyframe`: send everything, as if the guest held nothing. */
+  encode(s: GameSnapshot, keyframe = false): SnapDelta {
+    if (keyframe) {
+      this.top.clear();
+      this.ac.clear();
+      this.ids = '';
+    }
+    const out: SnapDelta = keyframe ? { k: true, g: {}, a: {} } : { g: {}, a: {} };
     for (const [k, v] of Object.entries(s)) {
       if (k === 'aircraft') continue;
       const e = enc(v);
@@ -95,6 +107,10 @@ export class SnapDecoder {
 
   /** Rebuild the full snapshot. Each call returns new objects, so earlier snapshots stay as they were. */
   decode(d: SnapDelta): GameSnapshot {
+    if (d.k) {
+      this.top = {};
+      this.ac.clear();
+    }
     Object.assign(this.top, d.g);
     if (d.ids) {
       this.ids = d.ids;

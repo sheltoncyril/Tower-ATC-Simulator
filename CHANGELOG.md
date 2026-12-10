@@ -8,6 +8,12 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-10
+
+### Changed
+- Multiplayer: every 10 seconds the host also sends the whole game state, not just the changes, so the
+  joining player's copy is fully refreshed regularly even if something ever went wrong.
+
 ## [0.11.1] - 2026-12-10
 
 ### Fixed

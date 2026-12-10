@@ -31,6 +31,8 @@ const SPEEDS = [0, 1, 2, 4, 8];
 const SNAP_MS = 100; // (checked with 8 ms slack, so a 60 Hz frame clock does not stretch it)
 /** ...unless this many bytes are still waiting to go out on the link. */
 const SNAP_BACKLOG = 64 * 1024;
+/** ...and the whole snapshot, not just changes, this often (ms). */
+const KEYFRAME_MS = 10_000;
 const BEST_KEY = 'tower-atc-best';
 
 interface Best {
@@ -173,7 +175,7 @@ export class App {
   private lastSession: { mode: 'host' | 'guest'; levelId: string; hostRole: Role; guestRole: Role } | null = null;
   /** The link dropped and WebRTC is trying to recover it. */
   private linkShaky = false;
-  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer; enc?: SnapEncoder; dec?: SnapDecoder } | null = null;
+  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer; enc?: SnapEncoder; dec?: SnapDecoder; lastKey?: number } | null = null;
   private dom!: {
     canvas: HTMLCanvasElement;
     map: HTMLElement;
@@ -693,6 +695,7 @@ export class App {
     if (!net || !g) return;
     // Deltas build on what the guest holds: start over from a full snapshot and the whole radio log.
     net.enc = new SnapEncoder();
+    net.lastKey = undefined;
     net.sentLog = 0;
     net.lastSnap = 0;
     net.link.onMessage = (m) => this.onNetMessage(m);
@@ -1850,7 +1853,10 @@ export class App {
     if (this.net?.mode === 'host' && this.net.link.open && now - this.net.lastSnap >= SNAP_MS - 8 && this.net.link.buffered < SNAP_BACKLOG) {
       this.net.lastSnap = now;
       const s = g.snapshot(this.net.sentLog);
-      this.net.link.send(this.net.enc ? { t: 'snapd', d: this.net.enc.encode(s), w: now } : { t: 'snap', s, w: now });
+      // A keyframe every few seconds (about 2 MB an hour at a busy airport) as a safety net.
+      const key = now - (this.net.lastKey ?? -Infinity) >= KEYFRAME_MS;
+      if (key) this.net.lastKey = now;
+      this.net.link.send(this.net.enc ? { t: 'snapd', d: this.net.enc.encode(s, key), w: now } : { t: 'snap', s, w: now });
       this.net.sentLog = g.log.length;
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
