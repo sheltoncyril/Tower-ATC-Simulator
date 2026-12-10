@@ -53,6 +53,12 @@ export class SnapBuffer {
     this.queue.push({ s, w });
   }
 
+  /** Forget what the link's timing looked like (after it dropped and came back); keep the snapshots. */
+  resetTiming(): void {
+    this.offsets = [];
+    this.gaps = [];
+  }
+
   /** Snapshots received but not yet played. */
   get pending(): number {
     return this.queue.length;

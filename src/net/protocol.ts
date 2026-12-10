@@ -5,7 +5,8 @@ import type { SnapDelta } from './delta';
 /** Host to guest. */
 export type HostMsg =
   /** `version`: the host's game version, so a guest on another release is warned (src/version.ts). */
-  | { t: 'welcome'; levelId: string; role: Role; hostRole: Role; version?: string }
+  /** `resume`: the guest is rejoining a shift that kept running after the link was lost. */
+  | { t: 'welcome'; levelId: string; role: Role; hostRole: Role; version?: string; resume?: boolean }
   /** `w`: the host's clock when sent (ms), so the guest can play snapshots back smoothly (src/net/smooth.ts). */
   | { t: 'snap'; s: GameSnapshot; w?: number }
   /** A compact snapshot: only what changed since the last one (src/net/delta.ts). */
