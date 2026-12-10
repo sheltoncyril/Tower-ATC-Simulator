@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.20.1] - 2026-12-10
+## [0.21.1] - 2026-12-10
 
 ### Fixed
 - Taxi sequencing offered "follow" and "behind" (or "give way") together whatever the traffic was
@@ -16,6 +16,23 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   "follow" only; one crossing your route or coming toward you gets "behind" (US) / "give way"
   (elsewhere) only; one joining your route at a junction gets both. A typed "follow" for crossing or
   head-on traffic is queried by the pilot. The guide explains the difference.
+
+## [0.21.0] - 2026-12-10
+
+### Fixed
+- Aircraft could pass the inspection vehicle with nothing happening, for example landing on runway 22 at
+  LaGuardia while Ops 1 sat on the runway 13 intersection, because an aircraft still in the air over the
+  vehicle was ignored. Now:
+  - An aircraft hitting the vehicle is a collision, and the shift ends.
+  - A takeoff, a landing, or an aircraft below 200 ft passing within 150 m of it is a serious incident, and
+    the shift ends.
+  - Within 400 m it is a close call and costs 150 points.
+- A crew cleared to land with the vehicle on its runway, or crossing it at an intersection, now sees it and
+  goes around, as it would for an aircraft on the runway. In fog it doesn't see it in time.
+
+### Changed
+- A runway that crosses the one being inspected is closed only if the inspected section reaches the
+  intersection. Otherwise it stays in use.
 
 ## [0.20.0] - 2026-12-10
 

@@ -499,6 +499,8 @@ export const PENALTY = {
    * or taking off (FAA 7110.65 3-1-5 a: the runway must be free of vehicles before a takeoff or landing).
    */
   vehicleIncursion: -150,
+  /** Traffic taking off, landing or low overhead within 400 m of the inspection vehicle (not close enough to end the shift). */
+  vehicleCloseCall: -150,
   /**
    * FAA 7110.65 3-9-11: once the roll has started, cancel a takeoff clearance only for safety. A stop with
    * nothing in the way, below 80 kt.
@@ -663,6 +665,18 @@ const OPS_REMIND_HELD = 120;
 /** How far beside the runway edge the vehicle waits, and how fast it drives off when told to vacate. */
 const OPS_STANDOFF = 45;
 const OPS_VACATE_SPEED = 8;
+/** Beyond a crossing runway's edge, how much of the inspected section still counts as at the intersection. */
+const INTERSECTION_MARGIN = 150;
+/**
+ * Aircraft against the inspection vehicle. Contact: inside about half a narrow-body's wingspan plus the
+ * vehicle, on the ground or within 50 ft of it. Near collision: a takeoff, landing or low aircraft (below
+ * 200 ft) passing within 150 m. Close call: the same within 400 m, or anything below 300 ft overhead within
+ * 400 m. These are game thresholds (ICAO Doc 9870 classes incursions by severity, A to E, without fixed
+ * distances).
+ */
+const VEHICLE_CONTACT_M = 40;
+const VEHICLE_NEAR_M = 150;
+const VEHICLE_CLOSE_M = 400;
 
 /** A heavy or super lifting off, remembered for departure wake intervals. */
 export interface Liftoff {
@@ -1767,12 +1781,12 @@ export class Game {
     // Approach holds normal arrivals while the landing runway is closed for an inspection.
     // Approach also stops feeding the old runway once a runway change is planned.
     const closed =
-      (!!this.inspection && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id)) ||
+      (!!this.inspection && this.inspectionAffects(this.arrRunway.id)) ||
       this.runwayChange?.state === 'planned' ||
       !!this.oppositeEmergency(this.arrRunway.id, this.arrEnd) ||
       !!this.disabledOn(this.arrRunway.id);
     // An emergency waits only while the inspection vehicle is actually on the landing runway.
-    const vehicleOn = !!this.inspection && this.vehicleOnRunway() && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id);
+    const vehicleOn = this.vehicleBlocks(this.arrRunway.id);
     const next = (vehicleOn ? undefined : due.find((e) => e.priority)) ?? (closed ? undefined : due[0]);
     if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
@@ -2167,6 +2181,37 @@ export class Game {
     return insp.state === 'vacating' && inRunwayStrip(runwayById(this.airport, insp.runwayId), insp.pos);
   }
 
+  /**
+   * Whether the inspection closes this runway: the inspected runway itself, or a runway crossing it inside
+   * the inspected section (the vehicle will drive through that intersection). A crossing runway whose
+   * intersection lies outside the section stays usable: the vehicle never reaches it.
+   */
+  inspectionAffects(runwayId: string): boolean {
+    const insp = this.inspection;
+    if (!insp) return false;
+    if (runwayId === insp.runwayId) return true;
+    if (!this.runwaysConflict(runwayId, insp.runwayId)) return false;
+    const r = runwayById(this.airport, insp.runwayId);
+    const x = runwayById(this.airport, runwayId);
+    const node = r.nodes.find((n) => x.nodes.includes(n));
+    const p = node ? this.airport.nodes.get(node)?.pos : undefined;
+    if (!p) return true;
+    const s = this.runwayAlong(r, p);
+    const margin = x.width / 2 + INTERSECTION_MARGIN;
+    return s >= insp.from - margin && s <= insp.to + margin;
+  }
+
+  /**
+   * The vehicle is on this runway now: driving the inspected runway, or at the intersection of a crossing
+   * one (in its strip). FAA 7110.65 3-1-5 a: the runway must be free of vehicles before a departure starts
+   * its takeoff or an arrival crosses the threshold.
+   */
+  vehicleBlocks(runwayId: string): boolean {
+    const insp = this.inspection;
+    if (!insp || !this.vehicleOnRunway()) return false;
+    return runwayId === insp.runwayId || inRunwayStrip(runwayById(this.airport, runwayId), insp.pos);
+  }
+
   /** Instructions the inspection vehicle can be given now (keys X, H, R). */
   opsAvailable(): CommandKind[] {
     switch (this.inspection?.state) {
@@ -2207,7 +2252,7 @@ export class Game {
   private inspectionBlocker(runwayId: string): string {
     const r = runwayById(this.airport, runwayId);
     for (const o of this.aircraft) {
-      if (o.phase === 'parked' || !this.runwaysConflict(o.runwayId, runwayId)) continue;
+      if (o.phase === 'parked' || !this.inspectionAffects(o.runwayId)) continue;
       if (o.phase === 'final' && o.landingCleared) return `${o.callsign} cleared to land`;
       if (o.phase === 'takeoff') return `${o.callsign} taking off`;
       if (o.phase === 'landing') return `${o.callsign} landing`;
@@ -2299,13 +2344,13 @@ export class Game {
   private startInspection(runwayId: string, reason: DisruptionKind, cause?: string, span?: [number, number]): void {
     if (this.inspection) return;
     this.armedDisruption = null;
-    const exempt = this.aircraft.filter((o) => (o.phase === 'lineup' || o.phase === 'lined') && this.runwaysConflict(o.runwayId, runwayId)).map((o) => o.callsign);
     const r = runwayById(this.airport, runwayId);
     const d = sub(r.ends[1].threshold, r.ends[0].threshold);
     const sect = this.inspectionSpan(r, span);
     const entry = this.runwayAccess(r).find((x) => x.s === sect.from);
     const holdPos = this.opsSidePoint(r, this.runwayPoint(r, Math.max(sect.from, 60)), entry?.side);
-    this.inspection = { runwayId, reason, state: 'request', since: this.t, calledAt: this.t, freeFor: 0, holdPos, progress: 0, ...sect, pos: { ...holdPos }, hdg: headingOf(d), delayed: false, exempt };
+    this.inspection = { runwayId, reason, state: 'request', since: this.t, calledAt: this.t, freeFor: 0, holdPos, progress: 0, ...sect, pos: { ...holdPos }, hdg: headingOf(d), delayed: false, exempt: [] };
+    this.inspection.exempt = this.aircraft.filter((o) => (o.phase === 'lineup' || o.phase === 'lined') && this.inspectionAffects(o.runwayId)).map((o) => o.callsign);
     const name = this.activeName.get(runwayId);
     const why = cause ?? (reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris');
     this.opsSay(`Tower, ${OPS_SPOKEN}, holding short of runway ${name}, ${this.opsRequestWords(name, this.inspection)} for a runway inspection after ${why}.`, 'warn');
@@ -2321,7 +2366,7 @@ export class Game {
     for (const o of this.aircraft) {
       if (o.phase === 'parked') continue;
       if (!this.isAirborne(o) && inRunwayStrip(r, o.pos)) return false;
-      if (!this.runwaysConflict(o.runwayId, runwayId)) continue;
+      if (!(this.inspection?.runwayId === runwayId ? this.inspectionAffects(o.runwayId) : this.runwaysConflict(o.runwayId, runwayId))) continue;
       if (o.phase === 'final' && o.landingCleared) return false;
       if (o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'takeoff' || o.phase === 'landing' || o.phase === 'stopped') return false;
       if (o.kind === 'departure' && o.takeoffCleared && !this.isAirborne(o)) return false;
@@ -2337,7 +2382,7 @@ export class Game {
     if (kind === 'clearTakeoff' && !this.vehicleOnRunway() && insp.exempt.includes(ac.callsign)) return;
     const onto =
       kind === 'clearLand' || kind === 'clearTakeoff' || kind === 'lineUp' || kind === 'lineUpBehind'
-        ? this.runwaysConflict(ac.runwayId, insp.runwayId)
+        ? this.inspectionAffects(ac.runwayId)
         : kind === 'cross' && this.nextCrossing(ac) === insp.runwayId;
     if (onto) this.penalize(ac, 'clearedClosed', `Cleared ${ac.callsign} onto runway ${this.activeName.get(insp.runwayId)} while it was closed for inspection`);
   }
@@ -2357,7 +2402,7 @@ export class Game {
   /** True while a runway is closed or waiting to close for an inspection (for the UI and bots). */
   runwayClosed(runwayId: string, ac?: Aircraft): boolean {
     const insp = this.inspection;
-    if (!insp || !this.runwaysConflict(insp.runwayId, runwayId)) return false;
+    if (!insp || !this.inspectionAffects(runwayId)) return false;
     return !(ac && !this.vehicleOnRunway() && insp.exempt.includes(ac.callsign));
   }
 
@@ -2576,6 +2621,15 @@ export class Game {
         this.startGoAround(ac, 'occupied');
         return;
       }
+    }
+    // The inspection vehicle on this runway (or crossing it at an intersection) at the threshold check: a crew
+    // that can see it goes around, as for traffic on the runway; in poor visibility nobody sees it in time.
+    const veh = this.inspection;
+    if (ac.landingCleared && before > RUNWAY_CHECK && d <= RUNWAY_CHECK && veh && this.vehicleBlocks(ac.runwayId) && dist(ac.pos, veh.pos) <= this.wx.state.visibilityM) {
+      this.pilot(ac, `${ac.spoken}, going around, vehicle on the runway!`, 'bad');
+      this.penalize(ac, 'occupiedGoAround', `Runway not clear at the threshold (Ops 1 on runway ${this.activeName.get(veh.runwayId)})`);
+      this.startGoAround(ac, 'occupied');
+      return;
     }
     if (!ac.emergency && !ac.flags.has('wxChecked') && before > 6000 && d <= 6000) {
       ac.flags.add('wxChecked');
@@ -2855,7 +2909,7 @@ export class Game {
 
   private goAroundJustified(ac: Aircraft): boolean {
     if (this.runwayBlocker(ac.runwayId, ac)) return true;
-    if (this.inspection && this.runwaysConflict(this.inspection.runwayId, ac.runwayId)) return true;
+    if (this.inspection && this.inspectionAffects(ac.runwayId)) return true;
     // Traffic about to use the runway or an intersecting runway.
     for (const o of this.aircraft) {
       if (o === ac) continue;
@@ -3905,7 +3959,7 @@ export class Game {
     if (b && b.phase === 'final') return 'traffic landing on the runway';
     if (b && !this.isAirborne(b) && ahead(b.pos)) return 'traffic on the runway';
     const insp = this.inspection;
-    if (insp && this.vehicleOnRunway() && this.runwaysConflict(insp.runwayId, ac.runwayId)) return 'vehicle on the runway';
+    if (insp && this.vehicleBlocks(ac.runwayId)) return 'vehicle on the runway';
     for (const o of this.aircraft) {
       if (o === ac) continue;
       if (o.phase === 'taxi' && o.crossCleared.has(ac.runwayId) && this.nextCrossing(o) === ac.runwayId) return 'traffic crossing the runway';
@@ -4127,18 +4181,40 @@ export class Game {
     const insp = this.inspection;
     if (insp && this.vehicleOnRunway()) {
       const r = runwayById(this.airport, insp.runwayId);
+      const name = this.activeName.get(r.id);
       for (const a of acs) {
-        if (this.isAirborne(a) || a.phase === 'parked' || !inRunwayStrip(r, a.pos)) continue;
-        // Landing or taking off on the closed runway, or anything close to the vehicle (an intersecting runway's traffic at the intersection).
+        if (a.phase === 'parked') continue;
         const near = dist(a.pos, insp.pos);
-        if ((this.highSpeedRunwayOp(a) && (a.runwayId === insp.runwayId || near < 400)) || near < 150) {
+        const air = this.isAirborne(a);
+        const fast = this.highSpeedRunwayOp(a);
+        // Contact: an aircraft and the vehicle in the same place.
+        if (near < VEHICLE_CONTACT_M && (!air || a.alt < 15)) {
+          this.gameOver('Collision', `${a.callsign} hit the inspection vehicle Ops 1 ${this.placeName(insp.pos)}. A vehicle on a runway must be kept clear of all traffic.`, [a], insp.pos);
+          return;
+        }
+        // Landing or taking off on the runway being inspected, anywhere along it.
+        if (fast && a.runwayId === insp.runwayId && !air) {
           this.gameOver(
             'Runway incursion',
-            `${a.callsign} was on runway ${this.activeName.get(r.id)} while the inspection vehicle was on it. A runway closed for inspection must not be used until operations report it clear.`,
+            `${a.callsign} was on runway ${name} while the inspection vehicle was on it. A runway closed for inspection must not be used until operations report it clear.`,
             [a],
             insp.pos,
           );
           return;
+        }
+        // Near collision: a takeoff, landing or low aircraft passing close to the vehicle (at an intersection, say).
+        if (near < VEHICLE_NEAR_M && (fast || (air && a.alt < 60) || (!air && inRunwayStrip(r, a.pos)))) {
+          this.gameOver(
+            'Runway incursion',
+            `${a.callsign} passed ${Math.round(near)} m from the inspection vehicle Ops 1 ${this.placeName(insp.pos)}. Keep traffic off any runway or intersection the vehicle is on.`,
+            [a],
+            insp.pos,
+          );
+          return;
+        }
+        if (near < VEHICLE_CLOSE_M && (fast || (air && a.alt < 90)) && !a.flags.has('opsCloseCall')) {
+          a.flags.add('opsCloseCall');
+          this.penalize(a, 'vehicleCloseCall', `Close call: ${a.callsign} passed ${Math.round(near)} m from Ops 1 on runway ${name}`);
         }
       }
     }

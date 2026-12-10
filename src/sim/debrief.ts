@@ -73,6 +73,10 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Runway inspection delayed',
     tip: 'After a bird strike or debris report the runway must be checked before the next aircraft uses it. Give it up promptly: stop clearing aircraft onto it, and as soon as it is free let the vehicle on (select OPS 1, press X: "Ops 1, proceed on runway 27" in the US, "enter runway 27, report vacated" elsewhere).',
   },
+  vehicleCloseCall: {
+    title: 'Close call with the inspection vehicle',
+    tip: 'While Ops 1 is on a runway, that runway and any intersection the vehicle drives through are occupied (FAA 7110.65 3-1-5 a). Hold departures and send arrivals around on a crossing runway until the vehicle is past the intersection, or hold the vehicle short (H) or get it off (R) first.',
+  },
   vehicleIncursion: {
     title: 'Vehicle let onto a busy runway',
     tip: 'A vehicle needs the tower\'s clearance to go onto any runway (FAA 7110.65 3-7-2 ¶5), and the runway must be free of vehicles before a takeoff or landing (3-1-5 a). Before letting Ops 1 on, check nothing is on the runway, lined up, cleared to land, cleared for takeoff or cleared to cross. If traffic needs the runway, hold the vehicle short (H), or tell it to vacate (R) if it is already on.',
