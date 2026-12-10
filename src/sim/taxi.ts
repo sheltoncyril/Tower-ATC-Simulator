@@ -339,6 +339,40 @@ export class TaxiRules {
     return { c, committed: c < 0 || ca[c] < COMMITTED, twy };
   }
 
+  /**
+   * How ground traffic `o` relates to `ac`'s route, to decide which sequencing words make sense:
+   * - 'ahead': already on our route in front of us, going our way. Only "follow" fits: there is no
+   *   junction where it still has to pass in front of us (FAA 3-7-2 "FOLLOW (traffic)",
+   *   Doc 4444 SERA App 1 1.4.7 t "FOLLOW (description of other aircraft or vehicle)").
+   * - 'merging': joins our route at a junction ahead and goes on our way: "follow" or
+   *   "give way to" / "behind" both fit.
+   * - 'crossing': passes through a junction ahead and leaves our route, or is pushing back onto it.
+   *   Only "give way to" (ICAO 1.4.7 x) / "behind" (FAA 3-7-2) fit: we can't follow it.
+   * - 'headOn': coming toward us. Only give way / behind (one holds clear for the other to pass).
+   * - null: no conflict.
+   */
+  relation(ac: Aircraft, o: Aircraft): 'ahead' | 'merging' | 'crossing' | 'headOn' | null {
+    if (ac.phase !== 'taxi' || o === ac) return null;
+    if (atStandPushing(o)) return 'crossing';
+    if (o.phase !== 'taxi') return null;
+    if (ac.headOn === o.id || this.headOnWith(ac, o)) return 'headOn';
+    const a = o.route[o.seg];
+    const b = o.route[o.seg + 1];
+    if (a !== undefined && b !== undefined) {
+      for (let i = ac.seg; i < ac.route.length - 1; i++) {
+        if (ac.route[i] === a && ac.route[i + 1] === b) {
+          // On our own edge it must be in front of us; behind us it is no traffic to sequence.
+          if (i === ac.seg && this.behindOnOurEdge(o, ac)) return null;
+          return 'ahead';
+        }
+      }
+    }
+    const c = this.sequenceConflict(ac, o);
+    if (c < 0) return null;
+    const oi = o.route.indexOf(ac.route[c], o.seg);
+    return oi >= 0 && c + 1 < ac.route.length && o.route[oi + 1] === ac.route[c + 1] ? 'merging' : 'crossing';
+  }
+
   /** Route index of the first node ahead of `y` that `x` still has to pass, or -1. */
   private sequenceConflict(y: Aircraft, x: Aircraft): number {
     if (!isGroundTraffic(x)) return -1;
@@ -734,10 +768,11 @@ export class TaxiRules {
     const s = this.suggestions(ac);
     const stoppedForAtc = ac.heldByAtc || ac.headOn != null || !!ac.holdShort?.reported;
     if (!stoppedForAtc && this.holdShortOptions(ac).some((t) => t !== ac.holdShort?.twy)) res.push('holdShortOf');
-    if (s.traffic && ac.sequence?.cs !== s.traffic) {
-      res.push('follow');
-      res.push(this.g.icao ? 'giveWay' : 'behind');
-    }
+    const x = s.traffic && ac.sequence?.cs !== s.traffic ? this.g.byCallsign(s.traffic) : undefined;
+    // Offer only the words that fit how the traffic meets our route (relation()).
+    const rel = x ? this.relation(ac, x) : null;
+    if (rel === 'ahead' || rel === 'merging') res.push('follow');
+    if (rel === 'merging' || rel === 'crossing' || rel === 'headOn') res.push(this.g.icao ? 'giveWay' : 'behind');
     if (!ac.expedite && !stoppedForAtc && !ac.waitingCross && (ac.speed > 2 || ac.crossCleared.size > 0)) res.push('expedite');
     return res;
   }
@@ -1039,6 +1074,9 @@ export class TaxiRules {
         if (!isGroundTraffic(x)) return unable(`we don't see ${x.spoken} taxiing`);
         const ok = this.canHoldFor(ac, x);
         if (!ok.ok) return unable(`we are already on ${ok.twy} facing the ${this.describe(x)}, it will have to give way`);
+        // "Follow" needs traffic going our way; one crossing our route or coming toward us can't be followed.
+        const rel = cmd.kind === 'follow' ? this.relation(ac, x) : null;
+        if (rel === 'crossing' || rel === 'headOn') return unable(`we can't follow the ${this.describe(x)}, it is ${rel === 'headOn' ? 'coming toward us' : 'crossing our route'}. ${this.g.icao ? 'Give way to it' : 'Behind it'}?`);
         const loop = this.circularWait(ac, x);
         if (loop) {
           const last = loop[loop.length - 1];

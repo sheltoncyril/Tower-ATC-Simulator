@@ -58,11 +58,14 @@ describe('give way to each other: the pilot queries it (14 CFR 91.123(a), SERA.8
     });
   }
 
-  it('follow each other is queried too', () => {
+  it('head-on traffic cannot be followed: not offered, and typed "follow" is queried', () => {
     const { g, a, x } = headOn();
-    expect(g.issue({ callsign: x.callsign, kind: 'follow', traffic: a.callsign }).ok).toBe(true);
+    expect(g.available(a)).not.toContain('follow');
+    const before = g.score;
     expect(g.issue({ callsign: a.callsign, kind: 'follow', traffic: x.callsign }).ok).toBe(false);
-    expect(pilotSaid(g, a).at(-1)).toMatch(/confirm follow the .* was told to follow us/);
+    expect(pilotSaid(g, a).at(-1)).toMatch(/can't follow the .*, it is coming toward us\. Behind it\?/);
+    expect(a.sequence ?? null).toBeNull();
+    expect(g.score).toBe(before);
   });
 
   it('a hold only implied by "continue taxiing" to the other is not queried: the order swaps', () => {
@@ -147,3 +150,29 @@ describe('an existing circular wait (e.g. an older saved shift) recovers', () =>
   }
 
 });
+
+describe('which sequencing words are offered depends on how the traffic meets the route', () => {
+  it('traffic ahead on the same taxiway, same direction: only "follow" (nothing left to pass in front)', () => {
+    for (const icao of [false, true]) {
+      const g = quietGame('san-day', { readbackErrorChance: 0 });
+      if (icao) g.airport.region = 'ICAO';
+      const x = place(g, g.spawnDeparture()!, ['BW', 'B5', 'B4', 'B3'], 250);
+      const a = place(g, g.spawnDeparture()!, ['BW', 'B5', 'B4', 'B3'], 100);
+      expect(g.taxiRelation(a, x)).toBe('ahead');
+      expect(g.suggestions(a).traffic).toBe(x.callsign);
+      expect(g.available(a)).toContain('follow');
+      expect(g.available(a)).not.toContain(icao ? 'giveWay' : 'behind');
+      expect(g.issue({ callsign: a.callsign, kind: 'follow', traffic: x.callsign }).ok).toBe(true);
+    }
+  });
+
+  it('traffic joining the route at a junction and going the same way: "follow" and "behind" / "give way"', () => {
+    const g = quietGame('san-day', { readbackErrorChance: 0 });
+    const x = place(g, g.spawnDeparture()!, ['HB4', 'B4', 'B3']);
+    const a = place(g, g.spawnDeparture()!, ['B5', 'B4', 'B3'], 300);
+    expect(g.taxiRelation(a, x)).toBe('merging');
+    expect(g.suggestions(a).traffic).toBe(x.callsign);
+    expect(g.available(a)).toEqual(expect.arrayContaining(['follow', 'behind']));
+  });
+});
+

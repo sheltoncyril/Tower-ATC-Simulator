@@ -174,9 +174,11 @@ describe('head-on on a taxiway', () => {
     expect(pilotSaid(g, a).some((t) => /San Diego Ground, .*traffic head-on on B, .*request instructions/.test(t))).toBe(true);
     expect(g.statusText(a)).toBe('Traffic head-on, request instructions');
     expect(g.suggestions(a).traffic).toBe(x.callsign);
-    // FAA: no "give way" wording (7110.65 has none); follow / behind instead.
-    expect(g.available(a)).toEqual(expect.arrayContaining(['follow', 'behind', 'continueTaxi']));
+    // FAA: no "give way" wording (7110.65 has none): "behind" instead. Traffic coming toward us
+    // can't be followed, so "follow" is not offered (TaxiManager.relation).
+    expect(g.available(a)).toEqual(expect.arrayContaining(['behind', 'continueTaxi']));
     expect(g.available(a)).not.toContain('giveWay');
+    expect(g.available(a)).not.toContain('follow');
   });
 
   it('FAA "behind": the told aircraft holds until the traffic has passed, the other goes ahead', () => {
@@ -253,7 +255,7 @@ describe('head-on on a taxiway', () => {
     expect(pilotSaid(g, a).at(-1)).toMatch(/already on B facing the .* it will have to give way/);
     expect(g.score).toBe(before);
     // X, still clear of B, gives way.
-    expect(g.issue({ callsign: x.callsign, kind: 'follow', traffic: a.callsign }).ok).toBe(true);
+    expect(g.issue({ callsign: x.callsign, kind: 'behind', traffic: a.callsign }).ok).toBe(true);
     expect(runUntil(g, () => x.phase !== 'taxi', 600)).toBe(true);
   });
 
