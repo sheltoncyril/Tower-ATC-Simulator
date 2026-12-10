@@ -8,13 +8,25 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.21.3] - 2026-12-10
+## [0.21.4] - 2026-12-10
 
 ### Fixed
 - The squelch click at the start and end of each pilot call was still too loud. It is now barely
   audible, a tenth of the 0.21.2 level, and fades in over a few milliseconds instead of starting with a hard pop.
 - Pilot voices are a tad faster than in 0.21.2: 0.93x to 1.05x of the device voice's own speed (was 0.88x
   to 1x).
+
+## [0.21.3] - 2026-12-10
+
+### Fixed
+- While Ops 1 waited for a runway inspection, the map drew the runway yellow and the tag said
+  "INSPECTION DUE", so it looked open until the vehicle went on. The runway is closed from the moment
+  operations ask for it (a reported bird strike or debris must be checked before anyone else uses it), and
+  now it looks it: red on the map, "RWY CLOSED · OPS 1 WAITING", a "RWY CLOSED" tag on departure and final
+  strips for it, and a reminder when you hold Ops 1 short.
+- Letting Ops 1 onto the runway just after a departure had passed its entry point counted as a vehicle
+  incursion and could end the shift. A departure beyond the vehicle by 300 m and going away is no longer in
+  its way.
 
 ## [0.21.2] - 2026-12-10
 

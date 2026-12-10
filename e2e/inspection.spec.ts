@@ -18,7 +18,7 @@ test('the inspection vehicle asks for the runway and goes on only when cleared, 
   const strip = page.locator('.strip.vehicle');
   await expect(strip).toContainText('OPS1');
   await expect(strip).toContainText('Requesting runway 27 for an inspection from B5 to B2');
-  await expect(page.locator('.m-notam')).toContainText('INSPECTION DUE');
+  await expect(page.locator('.m-notam')).toContainText('CLOSED · OPS 1 WAITING');
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('.popup')).toContainText('Ops 1');

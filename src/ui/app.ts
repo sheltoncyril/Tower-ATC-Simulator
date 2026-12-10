@@ -2720,7 +2720,9 @@ export class App {
       const r = g.airport.runways.find((x) => x.id === insp.runwayId);
       const name = r ? r.ends.map((e) => e.name).join('/') : insp.runwayId;
       const on = g.vehicleOnRunway();
-      items.push(`<span class="tag ${on ? 'em' : 'warn'}" title="${on ? 'Ops vehicle on the runway' : 'Ops 1 is waiting for you to let it onto the runway'}">RWY ${esc(name)} ${on ? 'CLOSED' : 'INSPECTION DUE'}</span>`);
+      items.push(
+        `<span class="tag em" title="${on ? 'Ops 1 is on the runway' : 'Closed until inspected: no line-ups, take-offs, landings or crossings. Ops 1 is waiting for you to let it on.'}">RWY ${esc(name)} CLOSED · ${on ? 'INSPECTING' : 'OPS 1 WAITING'}</span>`,
+      );
     }
     const rc = g.runwayChange;
     if (rc?.state === 'planned') items.push(`<span class="tag warn" title="Tailwind on ${esc(rc.from.arrival)}: finish its traffic, then the change takes effect">RWY CHANGE TO ${esc(rc.to.arrival)} PENDING</span>`);
@@ -2829,11 +2831,13 @@ export class App {
       const wait = holdingForAtc || ac.waitingCross || taxiWait || ac.phase === 'lined' ? Math.floor(ac.waitTime) : -1;
       // Wake turbulence stopwatch for departures waiting behind a heavy or super.
       const wakeLeft = ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'takeoff' ? Math.ceil(g.wakeWait(ac).seconds) : 0;
-      return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };
+      // Its runway is closed for an inspection (and it is not a departure already lined up before the call).
+      const closed = ((ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'parked' && ac.phase !== 'takeoff') || ac.phase === 'final') && g.runwayClosed(ac.runwayId, ac);
+      return { ac, cmds, needs, wait, wakeLeft, closed, status: g.statusText(ac) };
     });
     const insp = g.inspection;
     const opsSig = insp ? `OPS|${insp.state}|${g.opsStatus()}|${this.selected === OPS_CALLSIGN}|${Math.floor((g.t - insp.since) / 5)};` : '';
-    const sig = opsSig + rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}|${this.selected === r.ac.callsign ? `${this.entryPick}/${this.routePick}/${this.runwayPick}` : ''}`).join(';');
+    const sig = opsSig + rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}|${r.closed}|${this.selected === r.ac.callsign ? `${this.entryPick}/${this.routePick}/${this.runwayPick}` : ''}`).join(';');
     // Compare against rendered content too: the first frame of a quiet shift has an empty signature.
     if (sig === this.stripSig && this.dom.strips.childElementCount) return;
     this.stripSig = sig;
@@ -2841,13 +2845,13 @@ export class App {
       items.length
         ? `<h2>${title} <span>${items.length}</span></h2>` +
           items
-            .map(({ ac, cmds, needs, wait, wakeLeft, status }) => {
+            .map(({ ac, cmds, needs, wait, wakeLeft, closed, status }) => {
               const cls = ['strip', ac.kind, ac.emergency ? 'emerg' : '', needs ? 'needs' : '', this.selected === ac.callsign ? 'sel' : ''].join(' ');
               const info = g.isAirborne(ac)
                 ? `${String(Math.round((ac.alt * 3.28084) / 100)).padStart(3, '0')} · ${Math.round(ac.speed * KT_PER_MS)}kt`
                 : shortStatus(g, ac);
               return `<div class="${cls}" data-strip="${ac.callsign}">
-                <div class="s-row"><button type="button" class="s-cs" data-strip="${ac.callsign}" aria-label="${esc(ac.spoken)}, ${esc(status)}">${ac.callsign}</button><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' || ac.emergency === 'bird' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
+                <div class="s-row"><button type="button" class="s-cs" data-strip="${ac.callsign}" aria-label="${esc(ac.spoken)}, ${esc(status)}">${ac.callsign}</button><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' || ac.emergency === 'bird' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${closed ? `<span class="s-em s-closed" title="Runway ${esc(ac.runway.name)} is closed for an inspection: do not clear this flight onto it">RWY CLOSED</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
                 ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => (k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}</button>`) : k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}</button>`)).join('')}</div>` : ''}
               </div>`;
