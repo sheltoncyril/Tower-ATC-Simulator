@@ -1,5 +1,5 @@
 // The game site on Cloudflare: a static-assets Worker serving the Vite build (dist/) at twr.h0ld.me.
-// Deployed by .github/workflows/deploy-cloudflare.yml after CI passes on master. The multiplayer
+// Deployed by Cloudflare Workers Builds on every push to master. The multiplayer
 // relay is a separate Worker (relay/wrangler.jsonc) at jetway.h0ld.me.
 {
   "name": "tower-atc",

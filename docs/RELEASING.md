@@ -28,6 +28,6 @@ The **Release** workflow (`.github/workflows/release.yml`) then checks that the 
 with the changelog section as notes and `tower-atc-simulator-vX.Y.Z.html` attached. To redo a
 release (for example after editing its notes), run the workflow by hand with the tag.
 
-The live site (GitHub Pages) always follows `master`; releases are the named, downloadable snapshots.
+The live site (https://twr.h0ld.me, deployed by Cloudflare Workers Builds) always follows `master`; releases are the named, downloadable snapshots.
 
 `tests/release.test.ts` fails if `package.json`'s version has no changelog section.

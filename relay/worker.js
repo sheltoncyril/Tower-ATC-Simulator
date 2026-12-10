@@ -5,9 +5,9 @@
  * and hands each player credentials that expire after TTL_SECONDS. The browser calls it just before
  * creating an invite or reply code.
  *
- * Deployed by .github/workflows/relay.yml with Wrangler (config: relay/wrangler.jsonc). The two
- * TURN values are Worker secrets, copied from the repository's Actions secrets at deploy time:
- *   TURN_KEY_ID, TURN_KEY_API_TOKEN
+ * Deployed by Cloudflare Workers Builds from this folder (config: relay/wrangler.jsonc) on every
+ * push to master. The TURN key is stored only as two Worker secrets, set in the Cloudflare dashboard
+ * (tower-atc-relay > Settings > Variables and Secrets): TURN_KEY_ID, TURN_KEY_API_TOKEN.
  *
  * Safety:
  * - The TURN key never leaves Cloudflare. Players get credentials that expire after TTL_SECONDS,
@@ -16,8 +16,8 @@
  *   faked outside a browser, so each IP address is also rate limited (RATE_LIMITER binding).
  * - Answers are never cached, and errors say nothing about the key.
  */
-// The game's own domain, plus the old GitHub Pages address while players move over.
-const DEFAULT_ORIGINS = 'https://twr.h0ld.me,https://sheltoncyril.github.io';
+// The game's own domain. Exact match: lookalike domains are refused.
+const DEFAULT_ORIGINS = 'https://twr.h0ld.me';
 // Credentials must outlive the shift: a TURN relay refuses to renew an allocation once they expire,
 // which would drop the game. Four hours covers any shift with room to spare.
 const TTL_SECONDS = 4 * 60 * 60;
