@@ -13,6 +13,10 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'Lined up in front of landing traffic',
     tip: 'ICAO (Doc 4444 7.6.3.1.3.2): no line-up until the landing aircraft has passed the point where the departure lines up. FAA (7110.65 3-9-4): no line up and wait once another aircraft is cleared to land on that runway. Line up behind the lander once it has passed, or hold the departure.',
   },
+  expediteOveruse: {
+    title: 'Expedite with nothing waiting',
+    tip: '"Expedite" / "without delay" is for when prompt compliance is needed to avoid a developing situation (FAA Pilot/Controller Glossary): traffic on final for the runway being vacated or crossed, a departure waiting for it, or aircraft held up behind. Said routinely it stops meaning anything to pilots. The first two in a shift only get a note.',
+  },
   conflictingInstruction: {
     title: 'Conflicting taxi instructions',
     tip: 'Two aircraft told to give way to (or follow, or hold for) each other would wait for ever, so the pilot queries it (14 CFR 91.123(a), SERA.8015(b)(2)). Decide who goes first: give that one "continue taxiing" (FAA 3-7-2) or re-issue its taxi instruction (ICAO Doc 4444 12.3.4.7), which cancels its give way, and keep the other one giving way.',
