@@ -35,7 +35,7 @@ export class PeerLink {
   /** Host side: create the link and the invite code to send to the other player. */
   static async host(ice?: IceConfig): Promise<{ link: PeerLink; invite: string }> {
     const cfg = ice ?? (await iceConfig());
-    const link = new PeerLink(new RTCPeerConnection({ iceServers: cfg.servers }), cfg);
+    const link = new PeerLink(new RTCPeerConnection({ iceServers: cfg.servers, iceTransportPolicy: cfg.forceRelay ? 'relay' : 'all' }), cfg);
     link.attach(link.pc.createDataChannel('atc', { ordered: true }));
     await link.pc.setLocalDescription(await link.pc.createOffer());
     await gathered(link.pc);
@@ -54,7 +54,7 @@ export class PeerLink {
     const blob = await decodeSignal(invite);
     if (blob.kind !== 'offer') throw new Error('That is a reply code. Paste the invite code from the host.');
     const cfg = ice ?? (await iceConfig());
-    const link = new PeerLink(new RTCPeerConnection({ iceServers: cfg.servers }), cfg);
+    const link = new PeerLink(new RTCPeerConnection({ iceServers: cfg.servers, iceTransportPolicy: cfg.forceRelay ? 'relay' : 'all' }), cfg);
     link.pc.ondatachannel = (e) => link.attach(e.channel);
     await link.pc.setRemoteDescription({ type: 'offer', sdp: blob.sdp });
     await link.pc.setLocalDescription(await link.pc.createAnswer());

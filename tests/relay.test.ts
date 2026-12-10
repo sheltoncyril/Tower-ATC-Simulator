@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { customRelayError, hasTurn, iceConfig, loadCustomRelay, parseIceServers, STUN, saveCustomRelay } from '../src/net/ice';
+import { customRelayError, hasTurn, relayForcedByUrl, iceConfig, loadCustomRelay, parseIceServers, STUN, saveCustomRelay } from '../src/net/ice';
 // @ts-expect-error plain JavaScript Worker, pasted into Cloudflare as is
 import worker from '../relay/worker.js';
 
@@ -69,6 +69,18 @@ describe('relay ICE servers', () => {
     const cfg = await iceConfig({ url: '', custom });
     expect(cfg.relay).toBe('custom');
     expect(cfg.servers[1]).toEqual({ urls: ['turn:me.example:3478', 'turns:me.example:5349'], username: 'a', credential: 'b' });
+  });
+
+  it('?relay=force makes a side use only the relay, and only when there is one', async () => {
+    expect(relayForcedByUrl('?relay=force')).toBe(true);
+    expect(relayForcedByUrl('?x=1')).toBe(false);
+    const on = await iceConfig({ url: 'https://relay.test/', fetchFn: async () => json(CF), custom: null, forceRelay: true });
+    expect(on.forceRelay).toBe(true);
+    expect(on.note).toMatch(/Relay-only test mode/);
+    const off = await iceConfig({ url: '', custom: null, forceRelay: true });
+    expect(off.forceRelay).toBe(false);
+    expect(off.note).toMatch(/test mode is off/);
+    expect((await iceConfig({ url: 'https://relay.test/', fetchFn: async () => json(CF), custom: null, forceRelay: false })).forceRelay).toBe(false);
   });
 
   it('saves the own relay in browser storage', () => {

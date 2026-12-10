@@ -14,6 +14,8 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - The multiplayer relay is now switched on, so players behind firewalls can connect. The game also has a
   new home at https://twr.h0ld.me/ (the old address keeps working for now; saved progress stays with the
   address it was saved on).
+- To check the relay yourself, open the game with `?relay=force` at the end of the address (for example
+  https://twr.h0ld.me/?relay=force). That side then connects only through the relay.
 
 ## [0.10.0] - 2026-12-10
 

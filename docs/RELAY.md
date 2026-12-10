@@ -81,6 +81,14 @@ Browsers keep saved progress and settings per address, so progress saved on the 
 does not carry over to `twr.h0ld.me`. Once everyone has moved, GitHub Pages can be switched off in
 **Settings → Pages** and `deploy.yml` removed.
 
+## Testing the relay
+
+Add `?relay=force` to the game's address (`https://twr.h0ld.me/?relay=force`) on one side. That side
+then connects only through the relay, and the Host or Join dialog says "Relay-only test mode". You can
+test alone with two windows on one computer (one normal, one private, so they don't share saved
+data): host in one with `?relay=force`, join from the other. After connecting, the radio log says
+"Connected to the other controller through the relay".
+
 ## Your own relay
 
 Under **Connection settings** in the Host and Join dialogs a player can enter any TURN server
