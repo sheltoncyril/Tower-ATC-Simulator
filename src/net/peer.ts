@@ -143,6 +143,11 @@ export class PeerLink {
     return this.dc?.readyState === 'open';
   }
 
+  /** Bytes queued on the channel and not yet sent: a growing backlog means the link is slower than we send. */
+  get buffered(): number {
+    return this.dc?.bufferedAmount ?? 0;
+  }
+
   send(m: NetMsg): void {
     if (this.dc?.readyState === 'open') this.dc.send(JSON.stringify(m));
   }
