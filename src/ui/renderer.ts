@@ -384,7 +384,8 @@ export class Canvas2DRenderer implements GameRenderer {
     for (const end of r.ends) {
       const d = dirFromHeading(end.heading);
       const p = this.cam.toScreen({ x: end.threshold.x + d.x * 300, y: end.threshold.y + d.y * 300 });
-      this.cross(p, Math.max(6, (r.width / 2) * k), on ? C.closed : C.vehicle);
+      // Closed from the moment operations ask for it, not only once the vehicle is on (see RULES.md 8e).
+      this.cross(p, Math.max(6, (r.width / 2) * k), C.closed);
     }
     const ctx = this.ctx;
     // The section to be checked: a band along the centreline.
@@ -396,8 +397,8 @@ export class Canvas2DRenderer implements GameRenderer {
     const p0 = along(insp.from);
     const p1 = along(insp.to);
     ctx.save();
-    ctx.strokeStyle = on ? C.closed : C.vehicle;
-    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = C.closed;
+    ctx.globalAlpha = on ? 0.32 : 0.22;
     ctx.lineWidth = Math.max(4, r.width * k);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);

@@ -657,6 +657,8 @@ export interface Inspection {
 const INSPECTION_SPEED = 20;
 /** How long the controller has to give the runway to airport operations before it counts as delayed. */
 const INSPECTION_GRACE = 180;
+/** How far a departure must be beyond the vehicle's entry point before Ops 1 may go on behind it. */
+const DEPARTED_PAST_M = 300;
 /** Seconds of a free runway, with the vehicle waiting for it, before that counts as a delayed inspection. */
 const INSPECTION_IDLE = 45;
 /** The vehicle asks again when it has heard nothing for this long (longer once told to hold short). */
@@ -2313,6 +2315,7 @@ export class Game {
         this.opsSay(`Holding short of runway ${name}, ${cs}.`);
         insp.state = 'held';
         insp.calledAt = this.t;
+        this.sys(`Runway ${name} stays closed while Ops 1 holds short: only traffic already landing or rolling may finish. Then let Ops 1 on (X).`, 'warn');
         return { ok: true, message: phrase };
       }
       default: {
@@ -2355,7 +2358,7 @@ export class Game {
     const why = cause ?? (reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris');
     this.opsSay(`Tower, ${OPS_SPOKEN}, holding short of runway ${name}, ${this.opsRequestWords(name, this.inspection)} for a runway inspection after ${why}.`, 'warn');
     this.sys(
-      `Airport operations need runway ${name} inspected. Stop clearing aircraft onto it. Select OPS 1 (top of the strips): X lets it on once the runway is free, H holds it short. Approach is holding new arrivals.`,
+      `Runway ${name} is closed: airport operations need it inspected. Do not clear anything onto it until Ops 1 reports vacated. Select OPS 1 (top of the strips): X lets it on once the runway is free, H holds it short. Approach is holding new arrivals.`,
       'warn',
     );
   }
@@ -2363,8 +2366,13 @@ export class Game {
   /** Nothing on, cleared onto, or about to use the runway (or one that intersects it). */
   private runwayFreeForInspection(runwayId: string): boolean {
     const r = runwayById(this.airport, runwayId);
+    const insp = this.inspection?.runwayId === runwayId ? this.inspection : null;
     for (const o of this.aircraft) {
       if (o.phase === 'parked') continue;
+      // A departure already past the vehicle's entry point and going away: the vehicle may go on behind it,
+      // as an aircraft may line up behind departing traffic (Doc 4444 7.6.3.1.3.2; FAA 7110.65 3-1-5 a is
+      // about vehicles ahead of a takeoff, not behind it).
+      if (insp && this.departedPast(o, insp.holdPos)) continue;
       if (!this.isAirborne(o) && inRunwayStrip(r, o.pos)) return false;
       if (!(this.inspection?.runwayId === runwayId ? this.inspectionAffects(o.runwayId) : this.runwaysConflict(o.runwayId, runwayId))) continue;
       if (o.phase === 'final' && o.landingCleared) return false;
@@ -2373,6 +2381,16 @@ export class Game {
     }
     // Cleared to cross but not across yet.
     return !this.aircraft.some((o) => o.phase === 'taxi' && o.crossCleared.has(runwayId) && this.nextCrossing(o) === runwayId);
+  }
+
+  /**
+   * A departure on its take-off roll or climb out that is well beyond point `p` on its runway (by
+   * DEPARTED_PAST_M along the take-off direction) and still accelerating away: nothing behind it is in its way.
+   */
+  departedPast(o: Aircraft, p: Vec): boolean {
+    if (o.kind !== 'departure' || !o.takeoffCleared || o.rto) return false;
+    if (o.phase !== 'takeoff' && !this.isAirborne(o)) return false;
+    return this.alongFrom(o.runway, o.pos) - this.alongFrom(o.runway, p) > DEPARTED_PAST_M;
   }
 
   /** Clearances onto a runway closed for inspection are a serious error. */
@@ -4184,6 +4202,8 @@ export class Game {
       const name = this.activeName.get(r.id);
       for (const a of acs) {
         if (a.phase === 'parked') continue;
+        // A departure ahead of the vehicle, rolling or climbing away from it, is not in its way.
+        if (a.kind === 'departure' && a.runwayId === insp.runwayId && this.alongFrom(a.runway, a.pos) - this.alongFrom(a.runway, insp.pos) > 80 && a.phase !== 'stopped' && !a.rto) continue;
         const near = dist(a.pos, insp.pos);
         const air = this.isAirborne(a);
         const fast = this.highSpeedRunwayOp(a);

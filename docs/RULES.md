@@ -807,6 +807,16 @@ free. That is not how it works: a vehicle needs a clearance for every runway.
     vehicle kept off for over 3 minutes.
   - `clearedClosed` (−100) is unchanged: no new landing, takeoff, line-up or crossing clearances on the
     runway while the inspection is due, except a departure already lined up when it was called.
+    Holding Ops 1 short (H) does not reopen the runway (v0.21.3): H is for letting traffic that is already
+    committed (landing, rolling, lined up before the call) finish. A reported bird strike or debris is a
+    possible hazard on the runway, and departing another aircraft over it before the check is exactly what
+    led to the Concorde accident at Paris CDG in 2000 (BEA report f-sc000725a: a metal strip from the previous
+    departure, no runway inspection in between). The map shows the runway red and "RWY CLOSED · OPS 1
+    WAITING" from the request, and departure and final strips on it carry a "RWY CLOSED" tag.
+  - Behind a departure (v0.21.3): Ops 1 may be let on, without `vehicleIncursion`, once a departure on its
+    take-off roll or climb-out is more than 300 m beyond the vehicle's entry point (game threshold), the same
+    idea as lining up behind departing traffic (Doc 4444 7.6.3.1.3.2). A departure ahead of the vehicle and
+    going away from it is not counted against it.
   - On finishing it reports the result (bird remains removed, debris found and removed, or nothing found).
   - Partial inspections (v0.18.0): operations check where the report points, widened to the taxiway joining
     the runway on either side (or the threshold): a bird strike or engine failure on the climb-out from 40%
