@@ -941,6 +941,11 @@ export class Game {
     return conditionBlocked(this, ac);
   }
 
+  /** How ground traffic `o` meets `ac`'s taxi route (taxi.ts relation()): decides follow vs behind / give way. */
+  taxiRelation(ac: Aircraft, o: Aircraft): 'ahead' | 'merging' | 'crossing' | 'headOn' | null {
+    return this.taxi.relation(ac, o);
+  }
+
   /** The traffic an ICAO conditional line-up would name: the first to pass in front (conditional.ts). */
   conditionTrafficFor(ac: Aircraft): Aircraft | null {
     return conditionTraffic(this, ac);
@@ -1037,7 +1042,11 @@ export class Game {
     const amending = cmd.kind === 'taxi' && ac.phase === 'taxi' && (cmd.intersection !== undefined || !!cmd.via?.length);
     // Another runway for an aircraft on final: a new landing clearance or "runway (number) approved, continue".
     const switching = (cmd.kind === 'clearLand' || cmd.kind === 'continueApproach') && ac.phase === 'final' && !!cmd.runway && cmd.runway.toUpperCase() !== ac.runway.name;
-    if (!amending && !(switching && ac.emergency) && !this.available(ac).includes(cmd.kind)) {
+    // "Follow" traffic that can't be followed (crossing, head-on) gets the pilot's reason (taxi.ts relation()).
+    // A typed sequencing instruction naming its traffic is checked against that traffic, not against
+    // the default offer for the nearest one.
+    const following = ac.phase === 'taxi' && (cmd.kind === 'follow' || (!!cmd.traffic && (cmd.kind === 'behind' || cmd.kind === 'giveWay')));
+    if (!amending && !following && !(switching && ac.emergency) && !this.available(ac).includes(cmd.kind)) {
       if (cmd.kind === 'clearTakeoff' && ac.phase === 'taxi' && ac.kind === 'departure' && !ac.takeoffCleared) {
         const why = this.takeoffWhileTaxiing(ac);
         this.atc(ac, this.phraseFor(ac, cmd.kind));

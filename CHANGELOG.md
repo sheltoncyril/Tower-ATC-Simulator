@@ -8,6 +8,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-10
+
+### Fixed
+- Taxi sequencing offered "follow" and "behind" (or "give way") together whatever the traffic was
+  doing. Now only the words that fit are offered: an aircraft already ahead of you going your way gets
+  "follow" only; one crossing your route or coming toward you gets "behind" (US) / "give way"
+  (elsewhere) only; one joining your route at a junction gets both. A typed "follow" for crossing or
+  head-on traffic is queried by the pilot. The guide explains the difference.
+
 ## [0.21.0] - 2026-12-10
 
 ### Fixed
