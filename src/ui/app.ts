@@ -179,6 +179,8 @@ export class App {
   private logFollow = true;
   private logMissed = 0;
   private endShown = false;
+  /** Last frame's answer to "is the clock stopped?", so the radio is cut once when it stops. */
+  private radioStopped = false;
   /** The last two minutes, for the after-shift replay. */
   private rec = new ReplayRecorder(0.5, 120);
   /** While watching a replay: the real (finished) game and the end card to return to. */
@@ -2676,6 +2678,7 @@ export class App {
     this.renderer.draw(g, { selected: this.selected, hover: this.hover, now });
     this.updateTop();
     this.updateStrips();
+    this.cutRadioWhenStopped();
     this.updateLog();
     this.updateTutorial();
     this.updatePauseCard();
@@ -2895,10 +2898,11 @@ export class App {
       if (quiet) continue;
       if (m.who === 'pilot') {
         const urgent = m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text);
+        // A soft beep announces each call, as before v0.14.0 (the squelch click that replaced it was too harsh).
         if (urgent) this.sound.emergency();
-        // With pilot voices on, the squelch of the transmission replaces the notification beep.
-        else if (!this.sound.voices) this.sound.call();
-        this.sound.say(m.text, urgent, undefined, { callsign: m.callsign, icao: g.icao });
+        else this.sound.call();
+        // Paused or ended: the call is in the log, but the frequency stays quiet.
+        if (!this.clockStopped()) this.sound.say(m.text, urgent, undefined, { callsign: m.callsign, icao: g.icao });
       }
       if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
     }
@@ -2927,6 +2931,29 @@ export class App {
       line.style.cursor = 'pointer';
     }
     return line;
+  }
+
+  /**
+   * True while nothing should be heard from the frequency: the player paused, or the shift has ended.
+   * A tutorial step that stops the clock while the player reads is not a pause: the call it is about
+   * still plays.
+   */
+  private clockStopped(): boolean {
+    const g = this.game!;
+    if (g.over || g.won) return true;
+    const step = g.level.tutorial ? g.tutorial[g.tutorialIndex] : undefined;
+    return this.speedIdx === 0 && !step?.manual;
+  }
+
+  /**
+   * Pausing or ending the shift silences the frequency at once: the call being spoken stops, the
+   * queued ones are dropped (they are in the radio log). A resumed shift
+   * speaks only calls made after it resumed, so nothing stale plays.
+   */
+  private cutRadioWhenStopped(): void {
+    const stopped = this.clockStopped();
+    if (stopped && !this.radioStopped) this.sound.hush();
+    this.radioStopped = stopped;
   }
 
   /** Back to the speed the player paused from. */

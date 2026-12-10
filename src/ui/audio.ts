@@ -19,12 +19,6 @@ const defaultSynth = (): SpeechSynthesisLike | null => ('speechSynthesis' in glo
 /** Most pilot calls queued for speech at once. */
 export const MAX_SPEECH_BACKLOG = 2;
 
-/**
- * Peak level of the squelch click at either end of a pilot call, before the volume slider. Barely there
- * under the voice: 0.06 and then 0.015 were still too loud against browser speech.
- */
-export const SQUELCH_GAIN = 0.0015;
-
 /** Volume slider steps (0 to 1). */
 export const VOLUME_STEP = 0.1;
 
@@ -106,7 +100,7 @@ export class Sound {
   }
   /**
    * The tick when a strip is picked or an instruction is sent. It was a 1200 Hz square wave, which carries
-   * about ten times the energy of the radio squelch at the same gain and was the loud click players heard
+   * about ten times the energy of a noise burst at the same gain and was a loud click players heard
    * after every instruction. A short, soft sine now.
    */
   click(): void {
@@ -151,7 +145,8 @@ export class Sound {
    * let an urgent call cut the backlog so it is heard now.
    *
    * Each callsign keeps its own voice, pitch and pace (see radio-voice.ts), the text is read the way
-   * it is said on the radio, and the call is framed by a squelch click and a faint radio hiss.
+   * it is said on the radio. Nothing is played around it: the squelch click and radio hiss that used
+   * to frame each call were removed in v0.21.5 (players heard a loud pop at the end of every call).
    */
   say(text: string, urgent = false, synth: SpeechSynthesisLike | null = defaultSynth(), who: SpeakerInfo = {}): void {
     if (!this.voices || this.silent || !synth) return;
@@ -175,13 +170,7 @@ export class Sound {
     u.pitch = Math.min(2, Math.round((p.pitch + (urgent ? 0.06 : 0)) * 100) / 100);
     this.speaking++;
     const gen = this.generation;
-    let keyed = false;
-    u.onstart = () => {
-      keyed = true;
-      this.keyMic();
-    };
     u.onend = u.onerror = (e?: Event) => {
-      if (keyed) this.unkeyMic();
       if (e && (e as SpeechSynthesisErrorEvent).error && !/interrupted|canceled/.test((e as SpeechSynthesisErrorEvent).error) && p.voice) this.brokenVoices.add(p.voice.name);
       if (gen === this.generation) this.speaking = Math.max(0, this.speaking - 1);
     };
@@ -196,80 +185,8 @@ export class Sound {
     this.speak('Speedbird 256 heavy, cleared to land runway 27L.', false, synth, { callsign: 'BAW256', icao: true });
   }
 
-  /** White noise for the radio hiss and squelch, made once. */
-  private noise: AudioBuffer | null = null;
-  /** The hiss under a call while the pilot is transmitting. */
-  private bed: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
-
-  private noiseBuffer(ctx: AudioContext): AudioBuffer {
-    if (!this.noise) {
-      const len = Math.floor(ctx.sampleRate * 1.5);
-      this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-      const d = this.noise.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    }
-    return this.noise;
-  }
-
-  /** A burst of band-limited static (the squelch opening or closing). */
-  private burst(ctx: AudioContext, dur: number, gain: number, freq: number): void {
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer(ctx);
-    const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = freq;
-    f.Q.value = 0.8;
-    const g = ctx.createGain();
-    const t0 = ctx.currentTime;
-    // A few milliseconds of fade-in so the burst has no hard edge, which the ear hears as a loud pop.
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(f).connect(g).connect(this.dest(ctx));
-    src.start(t0, Math.random());
-    src.stop(t0 + dur + 0.02);
-  }
-
-  /** The pilot presses the transmit switch: a click and a faint hiss under the voice. */
-  private keyMic(): void {
-    const ctx = this.ac();
-    if (!ctx) return;
-    this.burst(ctx, 0.04, SQUELCH_GAIN * 0.8, 2500);
-    this.stopBed(ctx);
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer(ctx);
-    src.loop = true;
-    const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = 1800;
-    f.Q.value = 0.6;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.012, ctx.currentTime + 0.04);
-    src.connect(f).connect(gain).connect(this.dest(ctx));
-    src.start();
-    this.bed = { src, gain };
-  }
-
-  private stopBed(ctx: AudioContext): void {
-    if (!this.bed) return;
-    const { src, gain } = this.bed;
-    gain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
-    src.stop(ctx.currentTime + 0.1);
-    this.bed = null;
-  }
-
-  /** The pilot lets go of the switch: the hiss stops with a short squelch tail. */
-  private unkeyMic(): void {
-    const ctx = this.ac();
-    if (!ctx) return;
-    this.stopBed(ctx);
-    this.burst(ctx, 0.08, SQUELCH_GAIN, 1400);
-  }
-
   /** Stops speech and forgets the queue (leaving a shift). */
   hush(synth: SpeechSynthesisLike | null = defaultSynth()): void {
     this.cancelSpeech(synth);
-    if (this.ctx) this.stopBed(this.ctx);
   }
 }
