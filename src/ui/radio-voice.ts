@@ -196,9 +196,9 @@ export function pilotVoice<V extends VoiceLike>(callsign: string, voices: readon
   // Wider pitch spread when the device has few voices, so aircraft still differ.
   const spread = voices.length >= 6 ? 0.12 : 0.2;
   const pitch = 1 + (draw(h, 1) * 2 - 1) * spread;
-  // A calm, clear radio pace: 0.88x to 1x of the voice's own. Real pilots are brisk, but browser voices
-  // already read quickly and run words together, so anything above 1x is hard to follow.
-  const rate = 0.88 + draw(h, 2) * 0.12;
+  // A clear radio pace close to the voice's own: 0.93x to 1.05x. Real pilots are brisk, but browser
+  // voices run words together when pushed, and 1.05x to 1.3x was too fast to follow; 0.88x to 1x a tad slow.
+  const rate = 0.93 + draw(h, 2) * 0.12;
   return { voice, pitch: round2(pitch), rate: round2(rate) };
 }
 
