@@ -111,6 +111,8 @@
 .strip:hover { background: var(--surface-3); }
 .strip.arrival { --kind: var(--arr); }
 .strip.departure { --kind: var(--dep); }
+.strip.vehicle { --kind: var(--warn); }
+.s-em.s-insp { background: var(--warn); }
 .strip.emerg { --kind: var(--em); background: linear-gradient(90deg, var(--em-wash), transparent 70%), var(--surface-2); border-color: rgb(255 93 85 / 0.5); }
 .strip.needs { border-color: rgb(242 207 91 / 0.45); }
 .s-act { margin-left: auto; height: 18px; display: inline-grid; place-items: center; padding: 0 5px; border-radius: var(--radius-1); background: var(--warn-wash); color: var(--warn); font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: var(--tracking-label); }

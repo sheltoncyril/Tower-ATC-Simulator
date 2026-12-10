@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PENALTY } from '../src/sim/game';
-import { quietGame, runUntil } from './helpers';
+import { quietGame, runUntil, runUntilOps } from './helpers';
 
 describe('arrivals', () => {
   it('goes around and costs points without a landing clearance', () => {
@@ -128,7 +128,7 @@ describe('emergencies', () => {
     // Once it is off the runway, operations inspect it for debris.
     expect(runUntil(g, () => !!g.inspection, 300)).toBe(true);
     expect(g.log.some((m) => /inspection after the engine failure of/.test(m.text))).toBe(true);
-    expect(runUntil(g, () => ac.phase === 'parked', 900)).toBe(true);
+    expect(runUntilOps(g, () => ac.phase === 'parked', 900)).toBe(true);
     expect(g.over).toBeNull();
     expect(g.score).toBe(250);
   });

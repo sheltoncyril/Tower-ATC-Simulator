@@ -1,7 +1,7 @@
 import { ReplayPlayer, ReplayRecorder } from '../sim/replay';
 import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
-import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type CommandKind, Game, type RadioMsg } from '../sim/game';
+import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type CommandKind, Game, OPS_CALLSIGN, OPS_SPOKEN, type RadioMsg } from '../sim/game';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
@@ -984,8 +984,9 @@ export class App {
         }
       } else if (this.game && e.pointerType === 'mouse') {
         const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top);
-        this.hover = ac?.callsign ?? null;
-        cv.style.cursor = ac ? 'pointer' : 'grab';
+        const veh = !ac && this.renderer!.pickVehicle(this.game, e.clientX - r.left, e.clientY - r.top);
+        this.hover = ac?.callsign ?? (veh ? OPS_CALLSIGN : null);
+        cv.style.cursor = ac || veh ? 'pointer' : 'grab';
       }
     });
     const release = (e: PointerEvent) => {
@@ -997,6 +998,7 @@ export class App {
       if (drag && !drag.moved && pointers.size === 1 && this.game) {
         const ac = this.renderer!.pick(this.game, e.clientX - r.left, e.clientY - r.top, pickRadius(e.pointerType));
         if (ac) this.select(ac.callsign, true);
+        else if (this.renderer!.pickVehicle(this.game, e.clientX - r.left, e.clientY - r.top, pickRadius(e.pointerType))) this.select(OPS_CALLSIGN, true);
         else this.deselect();
       }
       release(e);
@@ -1288,11 +1290,12 @@ export class App {
     const step = e.key === ']' || (e.key === 'ArrowDown' && !arrowsBusy) ? 1 : e.key === '[' || (e.key === 'ArrowUp' && !arrowsBusy) ? -1 : 0;
     if (step) {
       e.preventDefault();
-      const list = this.sortedAircraft();
+      // The inspection vehicle's strip comes first, then the aircraft.
+      const list = [...(this.game.inspection ? [OPS_CALLSIGN] : []), ...this.sortedAircraft().map((a) => a.callsign)];
       if (!list.length) return;
-      const i = list.findIndex((a) => a.callsign === this.selected);
+      const i = list.indexOf(this.selected ?? '');
       const next = list[i < 0 ? (step > 0 ? 0 : list.length - 1) : (i + step + list.length) % list.length];
-      this.focusAircraft(next.callsign);
+      this.focusAircraft(next);
       return;
     }
     // Left / Right choose which runway exit R assigns, or the intersection T taxis a departure to;
@@ -1362,6 +1365,15 @@ export class App {
       this.speedIdx = +e.key;
       return;
     }
+    if (this.selected === OPS_CALLSIGN) {
+      const key = e.key.toUpperCase();
+      const kind = this.game.opsAvailable().find((k) => COMMAND_KEYS[k] === key);
+      if (kind && roleCan(this.role, kind)) {
+        e.preventDefault();
+        this.command(OPS_CALLSIGN, kind);
+      }
+      return;
+    }
     const ac = this.selected ? this.game.byCallsign(this.selected) : null;
     if (ac) {
       const key = e.key.toUpperCase();
@@ -1424,6 +1436,7 @@ export class App {
     const cs = this.dom.popup.dataset.cs;
     const g = this.game!;
     if (!cs) return;
+    if (cs === OPS_CALLSIGN) return this.updateOpsPopup();
     const ac = g.byCallsign(cs);
     if (!ac) return this.hidePopup();
     const avail = g.available(ac).filter((k) => roleCan(this.role, k));
@@ -1447,6 +1460,55 @@ export class App {
     const y = Math.min(Math.max(8, s.y + 18), this.renderer!.cam.h - this.dom.popup.offsetHeight - 8);
     this.dom.popup.style.left = `${x}px`;
     this.dom.popup.style.top = `${y}px`;
+  }
+
+  /** The instruction popup for the runway inspection vehicle. */
+  private updateOpsPopup(): void {
+    const g = this.game!;
+    const insp = g.inspection;
+    if (!insp) return this.hidePopup();
+    const cmds = g.opsAvailable().filter((k) => roleCan(this.role, k));
+    const sig = `${OPS_CALLSIGN}|${cmds.join(',')}|${g.opsStatus()}`;
+    if (this.dom.popup.dataset.sig !== sig) {
+      this.dom.popup.dataset.sig = sig;
+      this.dom.popup.setAttribute('aria-label', `Instructions for ${OPS_SPOKEN}`);
+      const announce = this.root.querySelector('.announce');
+      if (announce) announce.textContent = `${OPS_SPOKEN}, ${g.opsStatus()}. ${cmds.length ? cmds.map((k) => `${COMMAND_KEYS[k]}: ${this.opsLabel(k)}`).join(', ') : 'No instruction needed.'}`;
+      this.dom.popup.innerHTML = `
+        <div class="pp-head" style="color:var(--warn)">${OPS_CALLSIGN} <span>${OPS_SPOKEN} · airport operations</span></div>
+        <div class="pp-status">${esc(g.opsStatus())}</div>
+        ${cmds.length ? cmds.map((k) => `<button class="btn cmd cmd-${k}" data-cs="${OPS_CALLSIGN}" data-cmd="${k}">${this.opsLabel(k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+    }
+    const s = this.renderer!.cam.toScreen(insp.pos);
+    const pw = 220;
+    this.dom.popup.style.left = `${Math.min(Math.max(8, s.x + 24), this.renderer!.cam.w - pw - 8)}px`;
+    this.dom.popup.style.top = `${Math.min(Math.max(8, s.y + 18), this.renderer!.cam.h - this.dom.popup.offsetHeight - 8)}px`;
+  }
+
+  /** Button wording for the inspection vehicle, in the region's phraseology. */
+  private opsLabel(k: CommandKind): string {
+    const g = this.game!;
+    const rw = g.inspection ? g.activeName.get(g.inspection.runwayId) ?? '' : '';
+    if (k === 'opsEnter') return g.icao ? `Enter runway ${rw}` : `Proceed on runway ${rw}`;
+    if (k === 'opsHold') return `Hold short of ${rw}`;
+    return g.icao ? `Vacate runway ${rw}` : `Exit runway ${rw}`;
+  }
+
+  /** The inspection vehicle's strip, at the top of the bay while an inspection is under way. */
+  private opsStripHtml(): string {
+    const g = this.game!;
+    const insp = g.inspection;
+    if (!insp) return '';
+    const cmds = g.opsAvailable().filter((k) => roleCan(this.role, k));
+    const needs = insp.state === 'request' && cmds.length > 0;
+    const rw = g.activeName.get(insp.runwayId) ?? '';
+    const cls = ['strip', 'vehicle', needs ? 'needs' : '', this.selected === OPS_CALLSIGN ? 'sel' : ''].join(' ');
+    const wait = insp.state === 'request' || insp.state === 'held' ? Math.floor(g.t - insp.since) : -1;
+    return `<h2>Vehicles <span>1</span></h2><div class="${cls}" data-strip="${OPS_CALLSIGN}">
+      <div class="s-row"><button type="button" class="s-cs" data-strip="${OPS_CALLSIGN}" aria-label="${OPS_SPOKEN}, ${esc(g.opsStatus())}">${OPS_CALLSIGN}</button><span class="s-type">VEH</span>${needs ? '<span class="s-act" title="Airport operations are waiting for you to let them onto the runway">Action</span>' : ''}<span class="s-rwy">${esc(rw)}</span>${this.role !== 'solo' ? '<span class="s-pos tower">TWR</span>' : ''}<span class="s-em s-insp">${insp.reason === 'birdStrike' ? 'BIRD CHECK' : 'FOD CHECK'}</span></div>
+      <div class="s-row s-sub"><span>${esc(g.opsStatus())}</span><span class="s-info">${wait > 30 ? `<span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
+      ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${OPS_CALLSIGN}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.opsLabel(k)}</button>`).join('')}</div>` : ''}
+    </div>`;
   }
 
   /**
@@ -2163,7 +2225,7 @@ export class App {
       this.net.link.send(this.net.enc ? { t: 'snapd', d: this.net.enc.encode(s, key), w: now } : { t: 'snap', s, w: now });
       this.net.sentLog = g.log.length;
     }
-    if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
+    if (this.selected && !g.byCallsign(this.selected) && !(this.selected === OPS_CALLSIGN && g.inspection)) this.selected = null;
     this.renderer.cam.step(dtReal);
     this.autosave();
     this.updateInbound();
@@ -2218,7 +2280,8 @@ export class App {
     if (insp) {
       const r = g.airport.runways.find((x) => x.id === insp.runwayId);
       const name = r ? r.ends.map((e) => e.name).join('/') : insp.runwayId;
-      items.push(`<span class="tag ${insp.state === 'active' ? 'em' : 'warn'}" title="${insp.state === 'active' ? 'Ops vehicle on the runway' : 'Waiting for the runway to be free'}">RWY ${esc(name)} ${insp.state === 'active' ? 'CLOSED' : 'INSPECTION DUE'}</span>`);
+      const on = g.vehicleOnRunway();
+      items.push(`<span class="tag ${on ? 'em' : 'warn'}" title="${on ? 'Ops vehicle on the runway' : 'Ops 1 is waiting for you to let it onto the runway'}">RWY ${esc(name)} ${on ? 'CLOSED' : 'INSPECTION DUE'}</span>`);
     }
     const rc = g.runwayChange;
     if (rc?.state === 'planned') items.push(`<span class="tag warn" title="Tailwind on ${esc(rc.from.arrival)}: finish its traffic, then the change takes effect">RWY CHANGE TO ${esc(rc.to.arrival)} PENDING</span>`);
@@ -2289,6 +2352,12 @@ export class App {
 
   /** Select an aircraft with its instructions open, gliding to it if it is off-screen. */
   private focusAircraft(cs: string): void {
+    const insp = this.game?.inspection;
+    if (cs === OPS_CALLSIGN && insp && this.renderer) {
+      if (!this.renderer.cam.inView(insp.pos, 40)) this.renderer.cam.animateTo(insp.pos, this.renderer.cam.scale);
+      this.select(cs, true);
+      return;
+    }
     const ac = this.game?.byCallsign(cs);
     if (!ac || !this.renderer) return;
     if (!this.renderer.cam.inView(ac.pos, 40)) this.renderer.cam.animateTo(ac.pos, this.renderer.cam.scale);
@@ -2310,7 +2379,9 @@ export class App {
       const wakeLeft = ac.kind === 'departure' && !g.isAirborne(ac) && ac.phase !== 'takeoff' ? Math.ceil(g.wakeWait(ac).seconds) : 0;
       return { ac, cmds, needs, wait, wakeLeft, status: g.statusText(ac) };
     });
-    const sig = rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}|${this.selected === r.ac.callsign ? `${this.entryPick}/${this.routePick}/${this.runwayPick}` : ''}`).join(';');
+    const insp = g.inspection;
+    const opsSig = insp ? `OPS|${insp.state}|${g.opsStatus()}|${this.selected === OPS_CALLSIGN}|${Math.floor((g.t - insp.since) / 5)};` : '';
+    const sig = opsSig + rows.map((r) => `${r.ac.callsign}|${r.cmds.join(',')}|${r.status}|${r.needs}|${r.wait >= 0 ? Math.floor(r.wait / 5) : ''}|${this.selected === r.ac.callsign}|${r.ac.phase === 'final' ? Math.round(r.ac.finalDist / 185) : ''}|${r.wakeLeft}|${this.selected === r.ac.callsign ? `${this.entryPick}/${this.routePick}/${this.runwayPick}` : ''}`).join(';');
     // Compare against rendered content too: the first frame of a quiet shift has an empty signature.
     if (sig === this.stripSig && this.dom.strips.childElementCount) return;
     this.stripSig = sig;
@@ -2337,10 +2408,10 @@ export class App {
     // Strips are rebuilt as HTML: keep keyboard focus on the same control across the rebuild.
     const focused = document.activeElement instanceof HTMLElement && this.dom.strips.contains(document.activeElement) ? document.activeElement : null;
     const refocus = focused ? (focused.dataset.cmd ? `[data-cs="${focused.dataset.cs}"][data-cmd="${focused.dataset.cmd}"]` : `button[data-strip="${focused.dataset.strip}"]`) : null;
-    const waiting = rows.filter((r) => r.needs).length;
+    const waiting = rows.filter((r) => r.needs).length + (insp?.state === 'request' ? 1 : 0);
     this.setBadge('strips', waiting ? String(waiting) : '');
     this.dom.strips.innerHTML =
-      group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
+      this.opsStripHtml() + group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
     if (refocus) this.dom.strips.querySelector<HTMLElement>(refocus)?.focus();
   }
 
