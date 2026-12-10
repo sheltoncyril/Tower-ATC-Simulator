@@ -235,3 +235,17 @@ button.role-badge { cursor: pointer; }
 .quick-settings.flash { pointer-events: none; }
 .quick-settings.flash .qs-title, .quick-settings.flash .vp-keys, .quick-settings.flash .switch:not(:first-child), .quick-settings.flash .qs-sec:not([data-qs='sound']) { display: none; }
 @media (pointer: coarse) { .vp-keys { display: none; } .vp-range { height: 36px; } }
+
+/* ---------- Pause card ----------
+ * A paused shift must never look like a frozen one: the map dims and a card in the middle says so,
+ * until the player resumes (button, Space, Enter or Esc). The map stays pannable behind it.
+ */
+.pause-scrim { position: absolute; inset: 0; background: rgb(4 6 8 / 0.45); pointer-events: none; z-index: 5; }
+.pause-card { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); padding: var(--s-4) var(--s-5) var(--s-4); background: var(--surface-1); border: 1px solid var(--rule-strong); border-top: 3px solid var(--warn); border-radius: var(--radius-2); box-shadow: var(--shadow-float); text-align: center; z-index: 6; }
+.pause-card .pc-head { display: flex; align-items: center; justify-content: center; gap: var(--s-2); color: var(--warn); }
+.pause-card .pc-head svg { width: 20px; height: 20px; }
+.pause-card h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0.02em; color: var(--text-1); }
+.pause-card p { margin: var(--s-2) 0 var(--s-4); color: var(--text-2); font-size: var(--fs-md); line-height: var(--lh-body); }
+.pause-card .btn.primary { width: 100%; justify-content: center; min-height: 44px; }
+.pause-card .pc-keys { margin: var(--s-3) 0 0; font-size: var(--fs-xs); color: var(--text-3); }
+@media (pointer: coarse) { .pause-card .pc-keys { display: none; } }
