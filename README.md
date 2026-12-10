@@ -107,9 +107,12 @@ runways (landing and takeoff clearances, line up, go-arounds and every runway cr
 It is peer to peer over WebRTC, with no game server. The host picks a shift and a position and
 gets an invite code; the other player pastes it under **Join a shift** and sends back a reply
 code. Public STUN servers (Google, Cloudflare) help the two browsers find each other through home
-routers. The host's browser runs the simulation and streams it to the guest. Very strict networks
-(both players behind symmetric NAT) would need a TURN relay, which is not included yet. The codes
-contain your network address, so only share them with the person you are playing with.
+routers. When a firewall blocks a direct link, the game falls back to a relay (Cloudflare's TURN
+service), which passes the encrypted game traffic between you; the game says which way you are
+connected. Under **Connection settings** you can also enter a TURN relay of your own. The host's
+browser runs the simulation and streams it to the guest. The codes contain your network address,
+so only share them with the person you are playing with. How the relay is set up and kept safe is
+in [docs/RELAY.md](docs/RELAY.md).
 
 ## Versions and releases
 

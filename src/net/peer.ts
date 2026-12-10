@@ -1,23 +1,28 @@
 import { decodeSignal, encodeSignal } from './codes';
+import { type IceConfig, iceConfig } from './ice';
 import { type NetMsg, parseMsg } from './protocol';
 
 /**
  * A two-player WebRTC data channel set up by exchanging two pasted codes (offer, then answer).
- * Uses public STUN servers to find a direct path through home routers; no game server and no
- * relay. Very strict networks (symmetric NAT on both ends) may need a TURN relay, which is not
- * included. The codes contain the players' network addresses: share them only with people you
- * are playing with.
+ * Public STUN servers find a direct path through home routers; when firewalls block that, a TURN
+ * relay (see ice.ts) carries the traffic instead. There is no game server. The codes contain the
+ * players' network addresses: share them only with the person you are playing with.
  */
-const ICE: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
-
 export type LinkState = 'connecting' | 'open' | 'closed';
+
+/** How the two browsers ended up talking: straight to each other, or through a TURN relay. */
+export type LinkPath = 'direct' | 'relay' | 'unknown';
 
 export class PeerLink {
   onMessage: (m: NetMsg) => void = () => {};
   onState: (s: LinkState) => void = () => {};
   private dc: RTCDataChannel | null = null;
 
-  private constructor(private readonly pc: RTCPeerConnection) {
+  private constructor(
+    private readonly pc: RTCPeerConnection,
+    /** The ICE servers this side offered, and whether a relay was among them. */
+    readonly ice: IceConfig,
+  ) {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') this.onState('closed');
     };
@@ -28,8 +33,9 @@ export class PeerLink {
   }
 
   /** Host side: create the link and the invite code to send to the other player. */
-  static async host(): Promise<{ link: PeerLink; invite: string }> {
-    const link = new PeerLink(new RTCPeerConnection({ iceServers: ICE }));
+  static async host(ice?: IceConfig): Promise<{ link: PeerLink; invite: string }> {
+    const cfg = ice ?? (await iceConfig());
+    const link = new PeerLink(new RTCPeerConnection({ iceServers: cfg.servers }), cfg);
     link.attach(link.pc.createDataChannel('atc', { ordered: true }));
     await link.pc.setLocalDescription(await link.pc.createOffer());
     await gathered(link.pc);
@@ -44,15 +50,36 @@ export class PeerLink {
   }
 
   /** Guest side: take an invite code and produce the reply code to send back. */
-  static async join(invite: string): Promise<{ link: PeerLink; reply: string }> {
+  static async join(invite: string, ice?: IceConfig): Promise<{ link: PeerLink; reply: string }> {
     const blob = await decodeSignal(invite);
     if (blob.kind !== 'offer') throw new Error('That is a reply code. Paste the invite code from the host.');
-    const link = new PeerLink(new RTCPeerConnection({ iceServers: ICE }));
+    const cfg = ice ?? (await iceConfig());
+    const link = new PeerLink(new RTCPeerConnection({ iceServers: cfg.servers }), cfg);
     link.pc.ondatachannel = (e) => link.attach(e.channel);
     await link.pc.setRemoteDescription({ type: 'offer', sdp: blob.sdp });
     await link.pc.setLocalDescription(await link.pc.createAnswer());
     await gathered(link.pc);
     return { link, reply: await encodeSignal({ v: 1, kind: 'answer', sdp: link.pc.localDescription!.sdp }) };
+  }
+
+  /** Whether the connected link goes through a relay (either side's). */
+  async path(): Promise<LinkPath> {
+    try {
+      const stats = await this.pc.getStats();
+      let pairId: string | undefined;
+      stats.forEach((r) => {
+        if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
+      });
+      let pair: RTCIceCandidatePairStats | undefined;
+      stats.forEach((r) => {
+        if (r.type === 'candidate-pair' && (r.id === pairId || (!pairId && r.nominated && r.state === 'succeeded'))) pair = r;
+      });
+      if (!pair) return 'unknown';
+      const types = [stats.get(pair.localCandidateId)?.candidateType, stats.get(pair.remoteCandidateId)?.candidateType];
+      return types.includes('relay') ? 'relay' : types.some(Boolean) ? 'direct' : 'unknown';
+    } catch {
+      return 'unknown';
+    }
   }
 
   get open(): boolean {
@@ -79,7 +106,8 @@ export class PeerLink {
   }
 }
 
-/** Wait until ICE candidates are gathered (so one code carries everything), or 5 s. */
+/** Wait until ICE candidates are gathered (so one code carries everything), or 5 s. A TURN
+ * allocation normally takes well under a second, so relay candidates make it into the code. */
 function gathered(pc: RTCPeerConnection): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {

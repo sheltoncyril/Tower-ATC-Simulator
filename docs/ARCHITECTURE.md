@@ -71,7 +71,10 @@ Host-authoritative. The host's browser runs `Game` and sends `game.snapshot(logF
 times a second; the guest builds the same level locally (for the airport and renderer) and calls
 `applySnapshot` instead of stepping. Guests send `Command`s; the host applies them with
 `game.issue(cmd, role)`, which refuses commands outside the sender's position (`roles.ts`).
-Signalling is two pasted codes (offer and answer with all ICE candidates), so no server is needed.
+Signalling is two pasted codes (offer and answer with all ICE candidates), so no game server is
+needed. `net/ice.ts` builds the ICE server list: public STUN, the player's own TURN relay if saved,
+and short-lived Cloudflare TURN credentials fetched from the Worker in `relay/` (see
+[RELAY.md](RELAY.md)). WebRTC picks a direct path when one works and the relay otherwise.
 A Cloudflare Worker (or any WebSocket relay) could replace the pasting later without touching the
 game code, because `PeerLink` is the only piece that knows about the transport.
 

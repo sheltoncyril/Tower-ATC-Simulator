@@ -5,6 +5,7 @@ import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type Command
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
+import { customRelayError, loadCustomRelay, saveCustomRelay } from '../net/ice';
 import { PeerLink } from '../net/peer';
 import type { NetMsg } from '../net/protocol';
 import { debrief } from '../sim/debrief';
@@ -509,8 +510,10 @@ export class App {
         <textarea class="mp-reply" rows="3" placeholder="ATC1.…"></textarea>
         <button class="btn primary" data-mpx="connect">Connect</button>
       </div>
+      ${relaySettingsHtml()}
       <p class="mp-status muted">The codes include your network address, so share them only with the person you are playing with.</p>`);
     const status = d.querySelector('.mp-status') as HTMLElement;
+    wireRelaySettings(d);
     (d.querySelector('[data-mpx=invite]') as HTMLButtonElement).onclick = async (e) => {
       (e.target as HTMLButtonElement).disabled = true;
       status.textContent = 'Creating invite…';
@@ -522,12 +525,13 @@ export class App {
         this.net = { mode: 'host', link, sentLog: 0, lastSnap: 0, guestRole };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = invite;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
-        status.textContent = 'Waiting for the reply code…';
+        status.textContent = withNote('Waiting for the reply code…', link.ice.note);
         link.onState = (st) => {
           if (st === 'open') {
             d.remove();
             this.role = hostRole;
             this.start(level);
+            this.reportLinkPath();
           } else if (st === 'closed') this.onNetClosed();
         };
       } catch (err) {
@@ -557,8 +561,10 @@ export class App {
         <textarea class="mp-code" readonly rows="3"></textarea>
         <button class="btn" data-mpx="copy">Copy reply</button>
       </div>
+      ${relaySettingsHtml()}
       <p class="mp-status muted">The codes include your network address, so share them only with the person you are playing with.</p>`);
     const status = d.querySelector('.mp-status') as HTMLElement;
+    wireRelaySettings(d);
     (d.querySelector('[data-mpx=reply]') as HTMLButtonElement).onclick = async (e) => {
       try {
         (e.target as HTMLButtonElement).disabled = true;
@@ -567,7 +573,7 @@ export class App {
         this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo' };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = reply;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
-        status.textContent = 'Waiting for the host to connect…';
+        status.textContent = withNote('Waiting for the host to connect…', link.ice.note);
         link.onMessage = (m) => this.onNetMessage(m);
         link.onState = (st) => {
           if (st === 'open') status.textContent = 'Connected. Waiting for the host to start…';
@@ -589,6 +595,7 @@ export class App {
         this.root.querySelector('.mp-dialog')?.remove();
         this.role = m.role;
         this.start(levelById(m.levelId));
+        this.reportLinkPath();
         if (!m.version || !compatibleVersions(m.version, VERSION)) {
           const host = m.version ? `v${m.version}` : 'an older version';
           this.game?.sys(`The host runs game ${host} and you run ${versionLabel()}. Reload both pages to get the same version, or the game may not stay in step.`, 'warn');
@@ -607,8 +614,19 @@ export class App {
     }
   }
 
+  /** Tell the player whether the link is direct or relayed (a relay adds a little delay). */
+  private reportLinkPath(): void {
+    const link = this.net?.link;
+    if (!link) return;
+    void link.path().then((p) => {
+      if (p === 'relay') this.game?.sys('Connected to the other controller through the relay (a firewall blocked a direct link).');
+      else if (p === 'direct') this.game?.sys('Connected directly to the other controller.');
+    });
+  }
+
   private onNetClosed(): void {
     if (!this.net) return;
+    const hadRelay = this.net.link.ice.relay !== 'none';
     this.net = null;
     if (this.game) {
       this.feedback('Connection to the other controller lost. You are now working both positions.', 'bad');
@@ -616,7 +634,10 @@ export class App {
       this.stripSig = '';
     } else {
       const st = this.root.querySelector('.mp-dialog .mp-status');
-      if (st) st.textContent = 'Connection failed. Both players may be behind strict firewalls; try another network.';
+      if (st)
+        st.textContent = hadRelay
+          ? 'Connection failed even through the relay. Check that both of you pasted the newest codes, then try again (each code works once).'
+          : 'Connection failed. A firewall is probably blocking a direct link and no relay was available. Try again in a minute, or add your own relay under "Connection settings".';
     }
   }
 
@@ -2125,4 +2146,41 @@ export class App {
 
 function freqFor(icao: string): string {
   return ({ KSAN: '118.300', KLGA: '118.700', KLAX: '120.950', OMDB: '118.750', VOBL: '124.450', EGLL: '118.505', EIDW: '118.605', EGKK: '124.230', EDDF: '119.905', LFPG: '119.250', EDDM: '118.705', WSSS: '118.600' } as Record<string, string>)[icao] ?? '118.100';
+}
+
+function withNote(text: string, note?: string): string {
+  return note ? `${text} ${note}` : text;
+}
+
+/** The "Connection settings" box: an optional TURN relay of the player's own, kept in this browser. */
+function relaySettingsHtml(): string {
+  const r = loadCustomRelay();
+  return `<details class="mp-relay">
+      <summary>Connection settings</summary>
+      <p class="muted">The game connects you directly when it can and falls back to its own relay when a firewall blocks that. If the relay is unavailable you can enter a TURN server of your own here. It is saved in this browser only.</p>
+      <label>TURN address <input class="mp-turn-urls" type="text" autocomplete="off" spellcheck="false" placeholder="turn:relay.example.com:3478" value="${esc(r?.urls ?? '')}"></label>
+      <label>Username <input class="mp-turn-user" type="text" autocomplete="off" spellcheck="false" value="${esc(r?.username ?? '')}"></label>
+      <label>Password <input class="mp-turn-pass" type="password" autocomplete="off" value="${esc(r?.credential ?? '')}"></label>
+      <button class="btn" data-mpx="relay-save">Save</button> <button class="btn" data-mpx="relay-clear">Clear</button>
+      <p class="mp-relay-status muted" aria-live="polite"></p>
+    </details>`;
+}
+
+function wireRelaySettings(d: HTMLElement): void {
+  const val = (c: string) => (d.querySelector(c) as HTMLInputElement).value.trim();
+  const out = d.querySelector('.mp-relay-status') as HTMLElement;
+  (d.querySelector('[data-mpx=relay-save]') as HTMLElement).onclick = () => {
+    const r = { urls: val('.mp-turn-urls'), username: val('.mp-turn-user'), credential: val('.mp-turn-pass') };
+    const err = customRelayError(r);
+    if (err) out.textContent = err;
+    else {
+      saveCustomRelay(r);
+      out.textContent = 'Saved. It is used from the next code you create.';
+    }
+  };
+  (d.querySelector('[data-mpx=relay-clear]') as HTMLElement).onclick = () => {
+    saveCustomRelay(null);
+    for (const c of ['.mp-turn-urls', '.mp-turn-user', '.mp-turn-pass']) (d.querySelector(c) as HTMLInputElement).value = '';
+    out.textContent = 'Cleared.';
+  };
 }
