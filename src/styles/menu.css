@@ -71,6 +71,8 @@
 .side { display: flex; flex-direction: column; gap: var(--s-4); }
 @media (min-width: 961px) { .side { position: sticky; top: calc(var(--topbar-h) + var(--s-4)); align-self: start; max-height: calc(100vh - var(--topbar-h) - var(--s-5)); overflow-y: auto; } }
 .howto .panel-body ul { padding-left: 1em; }
+.howto .guide-open { margin-bottom: var(--s-3); width: 100%; justify-content: flex-start; gap: var(--s-2); text-align: left; height: auto; min-height: var(--control-h); padding: var(--s-2) var(--s-3); white-space: normal; }
+.howto .guide-open svg { width: 16px; height: 16px; flex: none; }
 .howto .legend { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 1px; }
 .howto .legend.arr { background: var(--arr); }
 .howto .legend.dep { background: var(--dep); }

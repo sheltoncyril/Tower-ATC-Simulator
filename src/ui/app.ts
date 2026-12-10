@@ -16,6 +16,7 @@ import { type Suggestion, suggest } from '../sim/suggest';
 import { type SaveData, isSave, makeSave, restoreSave } from '../sim/save';
 import { tutorialSteps } from '../sim/tutorial';
 import { Sound } from './audio';
+import { type GuideTab, commandTitle, guideHtml, penaltiesHtml, wireGuide } from './guide';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
 import { pickRadius, pinchStep, type Pt } from './gestures';
@@ -117,6 +118,7 @@ const ICON = {
   down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
+  legend: svg('<rect x="3" y="4" width="5" height="4" rx="1"/><rect x="3" y="10" width="5" height="4" rx="1"/><rect x="3" y="16" width="5" height="4" rx="1"/><path d="M11 6h10M11 12h10M11 18h10"/>'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 011-1h10"/>'),
 };
 
@@ -309,6 +311,7 @@ export class App {
           <section class="panel howto">
             <h2>How to play</h2>
             <div class="panel-body">
+              <button class="btn primary guide-open" type="button" data-guide>${ICON.help}<span>New to air traffic control? Read the beginner's guide</span></button>
               <ul>
                 <li><b>Click an aircraft</b> (or its strip) to see the instructions you can give it. Each has a keyboard shortcut.</li>
                 <li>Or <b>type real phraseology</b> in the radio box: <code>SWA123 runway 27 cleared to land</code>. It suggests as you type: start a callsign, then pick an instruction (<kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Tab</kbd> fills in, <kbd>Enter</kbd> sends). Short forms work too: <code>ctl</code>, <code>cto</code>, <code>luaw</code>, <code>ga</code>.</li>
@@ -323,16 +326,7 @@ export class App {
           <section class="panel pen">
             <h2>Penalties</h2>
             <div class="panel-body">
-              <table class="dtable">
-                <tr><td>Go-around for no clearance</td><td class="num">-150</td></tr>
-                <tr><td>Runway not clear when the arrival reaches the threshold</td><td class="num">-200</td></tr>
-                <tr><td>Loss of separation</td><td class="num">-250</td></tr>
-                <tr><td>Wake turbulence: departing less than 2 min behind a heavy, 3 min behind an A380, one minute more from an intersection; in the UK a heavy also needs 4 NM behind a heavy (the strip shows a WAKE timer)</td><td class="num">-100</td></tr>
-                <tr><td>Line up and wait over 90 s with an arrival close in</td><td class="num">-60</td></tr>
-                <tr><td>Missing a wrong readback (pilots sometimes drop a hold short or read back the wrong runway: press <kbd>N</kbd> or say "negative" within 20 s)</td><td class="num">-120</td></tr>
-              </table>
-              <p>Long delays also eat into each flight's +100.</p>
-              <p><b>Game over:</b> two aircraft on a runway (or intersection) during a takeoff or landing, a collision, a near mid-air, or an emergency aircraft running out of fuel.</p>
+              ${penaltiesHtml()}
             </div>
           </section>
           <section class="panel settings">
@@ -436,6 +430,15 @@ export class App {
     (menu.querySelector('[data-mp=host]') as HTMLElement).onclick = () => this.showHostDialog();
     (menu.querySelector('[data-mp=join]') as HTMLElement).onclick = () => this.showJoinDialog();
     (menu.querySelector('[data-info]') as HTMLElement).onclick = () => this.showInfo();
+    (menu.querySelector('[data-guide]') as HTMLElement).onclick = () => this.showMenuGuide();
+  }
+
+  /** The beginner's guide from the menu, before any shift (examples use San Diego's runway 27). */
+  private showMenuGuide(): void {
+    const d = this.menuDialog('guide-dialog', 'help', guideHtml({ icao: false, arr: '27', dep: '27' }), 'Close');
+    const card = d.querySelector('.card') as HTMLElement;
+    wireGuide(card);
+    card.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus();
   }
 
   /** "Continue your shift" card at the top of the menu when a shift was left unfinished. */
@@ -816,7 +819,7 @@ export class App {
         </div>
         <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
         <button class="btn ghost icon" data-act="info" title="Game info and diagnostics (I)" aria-label="Game info">${ICON.info}</button>
-        <button class="btn ghost icon" data-act="help" title="Help (?)" aria-label="Help">${ICON.help}</button>
+        <button class="btn ghost guide-btn" data-act="help" title="Beginner's guide: what everything means (?)" aria-label="Guide">${ICON.help}<span class="lbl">Guide</span></button>
       </header>
       <h1 class="sr-only">${g.airport.icao} tower: ${esc(g.level.title)}</h1>
       <main class="main">
@@ -830,6 +833,7 @@ export class App {
           <div class="zoom"><button class="btn" data-act="zoomin" title="Zoom in" aria-label="Zoom in">${ICON.plus}</button><button class="btn" data-act="zoomout" title="Zoom out" aria-label="Zoom out">${ICON.minus}</button><button class="btn" data-act="recentre" title="Back to the airport (Home)" aria-label="Back to the airport">${ICON.recentre}</button></div>
           <div class="inbound" role="group" aria-label="Inbound aircraft"></div>
           <button class="btn home-pill hidden" data-act="home" title="Back to the airport (Home)">${ICON.recentre}<span>Back to airport</span></button>
+          <button class="btn map-key" data-act="mapkey" title="What the symbols and colours on the map mean">${ICON.legend}<span>Map key</span></button>
         </div>
         <aside class="strips" id="panel-strips" role="tabpanel" aria-labelledby="tab-strips" aria-label="Flight strips"></aside>
       </main>
@@ -1043,6 +1047,10 @@ export class App {
         this.logToEnd();
       } else if (t.dataset.act === 'help') {
         this.showHelp();
+      } else if (t.dataset.act === 'mapkey') {
+        this.showHelp('map');
+      } else if (t.dataset.act === 'guide' && t.dataset.page) {
+        this.showHelp(t.dataset.page as GuideTab);
       } else if (t.dataset.act === 'info') {
         this.showInfo();
       } else if (t.dataset.act === 'retry') {
@@ -1455,7 +1463,7 @@ export class App {
       this.dom.popup.innerHTML = `
         <div class="pp-head" style="color:${this.renderer!.colorFor(ac)}">${ac.callsign} <span>${esc(ac.spoken)}</span></div>
         <div class="pp-status">${esc(g.statusText(ac))}</div>
-        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'holdShortOf' && holds.length > 1 ? this.holdShortButtons(ac) : k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
+        ${cmds.length ? cmds.map((k) => (k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : k === 'exitVia' ? this.exitButtons(ac) : k === 'holdShortOf' && holds.length > 1 ? this.holdShortButtons(ac) : k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`) : `<button class="btn cmd cmd-${k}" data-cs="${cs}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}<kbd>${COMMAND_KEYS[k]}</kbd></button>`)).join('') : '<div class="pp-none">No instruction needed right now.</div>'}`;
     }
     const s = this.renderer!.cam.toScreen(ac.pos);
     const pw = 220;
@@ -1510,7 +1518,7 @@ export class App {
     return `<h2>Vehicles <span>1</span></h2><div class="${cls}" data-strip="${OPS_CALLSIGN}">
       <div class="s-row"><button type="button" class="s-cs" data-strip="${OPS_CALLSIGN}" aria-label="${OPS_SPOKEN}, ${esc(g.opsStatus())}">${OPS_CALLSIGN}</button><span class="s-type">VEH</span>${needs ? '<span class="s-act" title="Airport operations are waiting for you to let them onto the runway">Action</span>' : ''}<span class="s-rwy">${esc(rw)}</span>${this.role !== 'solo' ? '<span class="s-pos tower">TWR</span>' : ''}<span class="s-em s-insp">${insp.reason === 'birdStrike' ? 'BIRD CHECK' : 'FOD CHECK'}</span></div>
       <div class="s-row s-sub"><span>${esc(g.opsStatus())}</span><span class="s-info">${wait > 30 ? `<span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
-      ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${OPS_CALLSIGN}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.opsLabel(k)}</button>`).join('')}</div>` : ''}
+      ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => `<button class="btn cmd sm cmd-${k}" data-cs="${OPS_CALLSIGN}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.opsLabel(k)}</button>`).join('')}</div>` : ''}
     </div>`;
   }
 
@@ -2155,44 +2163,33 @@ export class App {
     return sections;
   }
 
-  private showHelp(): void {
-    this.speedIdx = 0;
+  /** The beginner's guide, open at `tab`. A solo shift pauses while it is open. */
+  private showHelp(tab: GuideTab = this.guideTab): void {
+    this.guideTab = tab;
+    if (!this.net) this.speedIdx = 0;
     const g = this.game!;
     this.openOverlay();
     this.dom.overlay.innerHTML = `
       <div class="card help">
-        <h2>Tower controller cheat sheet</h2>
-        <div class="cols">
-          <div>
-            <h3>Instructions</h3>
-            <table>
-              ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
-            </table>
-            <h3>Keys</h3>
-            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route, the runway for an emergency on final (it may land on any suitable runway), or after a runway change the runway <kbd>T</kbd> re-taxis a departure to · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · <kbd>I</kbd> game info (version, connection, diagnostics) · <kbd>PgUp</kbd> / <kbd>PgDn</kbd> scroll the radio log, <kbd>End</kbd> back to the latest · mouse wheel zoom, drag to pan</p>
-          </div>
-          <div>
-            <h3>Radio phraseology</h3>
-            <p>Start with the callsign (code like <code>SWA123</code> or spoken like <code>Southwest 123</code>), then the instruction. Numbers can be digits or words ("two seven").</p>
-            <ul>
-              <li><code>${g.icao ? `${g.arrEnd.name.length ? 'BAW123' : ''} wind 250 degrees 10 knots runway ${g.arrEnd.name} cleared to land` : `SWA123 runway ${g.arrEnd.name} cleared to land`}</code></li>
-              <li><code>SWA123 taxi to the gate</code></li>
-              <li><code>DAL45 runway ${g.depEnd.name} taxi</code></li>
-              <li><code>DAL45 cross runway …</code></li>
-              <li><code>DAL45 runway ${g.depEnd.name} line up and wait</code></li>
-              ${g.icao ? `<li><code>DAL45 behind the landing UAL9, runway ${g.depEnd.name} line up and wait behind</code> (conditional line-up: only with the traffic in sight, and it must be the first to pass)</li>` : ''}
-              <li><code>DAL45 runway ${g.depEnd.name} cleared for takeoff</code></li>
-              <li><code>UAL9 go around</code> · <code>UAL9 hold position</code> · <code>${g.icao ? 'UAL9 taxi to holding point (resume)' : 'UAL9 continue taxiing'}</code></li>
-              <li><code>DAL45 ${g.icao ? `taxi to holding point runway ${g.depEnd.name} via K, hold short of Z` : `runway ${g.depEnd.name} taxi via B, hold short of B3`}</code> · <code>DAL45 hold short of B3</code></li>
-              <li><code>DAL45 follow UAL9</code> · <code>${g.icao ? `DAL45 taxi to holding point runway ${g.depEnd.name} give way to UAL9` : `DAL45 runway ${g.depEnd.name} taxi via B follow UAL9`}</code> · <code>${g.icao ? 'DAL45 give way to UAL9' : 'DAL45 behind UAL9'}</code> · <code>${g.icao ? 'DAL45 expedite taxi' : 'DAL45 taxi without delay'}</code></li>
-            </ul>
-            <h3>Safety</h3>
-            <p>Only one aircraft may use a runway (or a runway intersection) during a takeoff or landing. Wait until a departure is airborne or an arrival has turned off before using the runway again. Keep 2 minutes behind a departing heavy and 3 minutes behind an A380 ("super"); the strip shows a WAKE timer. Don't leave a departure in line up and wait for more than 90 seconds while an arrival is on short final.</p>
-          </div>
-        </div>
+        ${guideHtml({ icao: g.icao, arr: g.arrEnd.name, dep: g.depEnd.name, metar: g.metar }, tab)}
         <button class="btn primary" data-act="close">Back to the tower</button>
       </div>`;
+    const card = this.dom.overlay.querySelector('.card') as HTMLElement;
+    wireGuide(card);
+    // Remember the page for next time (? reopens where you were).
+    card.querySelector('[role=tablist]')?.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-gtab]');
+      if (t) this.guideTab = t.dataset.gtab as GuideTab;
+    });
+    card.querySelector('[role=tablist]')?.addEventListener('focusin', (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-gtab]');
+      if (t) this.guideTab = t.dataset.gtab as GuideTab;
+    });
+    // After openOverlay's own focus (on the close button): start on the page's tab instead.
+    queueMicrotask(() => card.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus());
   }
+
+  private guideTab: GuideTab = 'start';
 
   // ---------------------------------------------------------------------------
   // Frame loop
@@ -2270,7 +2267,7 @@ export class App {
     if (sig === this.metarSig) return;
     this.metarSig = sig;
     const runways = g.arrEnd === g.depEnd ? comp(g.arrEnd.name, g.arrEnd.heading) : `${comp(g.arrEnd.name, g.arrEnd.heading)} ${comp(g.depEnd.name, g.depEnd.heading)}`;
-    el.innerHTML = `<div class="m-row"><span class="atis" title="Current ATIS information">${g.wx.atisLetter}</span><code class="m-code">${esc(g.metar)}</code></div>
+    el.innerHTML = `<div class="m-row"><span class="atis" title="Current ATIS information">${g.wx.atisLetter}</span><code class="m-code">${esc(g.metar)}</code><button type="button" class="btn ghost sm m-decode" data-act="guide" data-page="weather" title="This weather report and wind box in plain words">Decode</button></div>
       <div class="m-row">Wind <b>${String(w.windDir).padStart(3, '0')}/${w.windKt}${w.gustKt ? `G${w.gustKt}` : ''}</b> ${runways}${g.wx.lvp ? ' <span class="lvp">LVP</span>' : ''}${s.wet ? ' <span class="wet">runway wet</span>' : ''}</div>
       <div class="m-row m-cfg">Land <b>${g.arrEnd.name}</b> · Depart <b>${g.depEnd.name}</b> · ${esc(s.label)}</div>${this.notamHtml()}`;
   }
@@ -2400,7 +2397,7 @@ export class App {
               return `<div class="${cls}" data-strip="${ac.callsign}">
                 <div class="s-row"><button type="button" class="s-cs" data-strip="${ac.callsign}" aria-label="${esc(ac.spoken)}, ${esc(status)}">${ac.callsign}</button><span class="s-type">${ac.type.icao}/${ac.type.wake}</span>${needs ? '<span class="s-act" title="This flight is waiting for an instruction from you">Action</span>' : ''}<span class="s-rwy">${ac.runway.name}</span>${this.role !== 'solo' ? `<span class="s-pos ${positionFor(g, ac)}">${positionFor(g, ac) === 'tower' ? 'TWR' : 'GND'}</span>` : ''}${ac.emergency ? `<span class="s-em">${ac.emergency === 'medical' || ac.emergency === 'bird' ? 'PAN PAN' : 'MAYDAY'}</span>` : ''}${wakeLeft > 0 ? `<span class="s-wake" title="Wake turbulence interval still to run">WAKE ${Math.floor(wakeLeft / 60)}:${String(wakeLeft % 60).padStart(2, '0')}</span>` : ''}</div>
                 <div class="s-row s-sub"><span>${esc(status)}</span><span class="s-info">${info}${wait >= 0 && wait > 30 ? ` · <span class="${wait > 90 ? 'late' : ''}">${wait}s</span>` : ''}</span></div>
-                ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => (k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`) : k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${COMMAND_LABELS[k]} (${COMMAND_KEYS[k]})">${this.cmdLabel(ac, k)}</button>`)).join('')}</div>` : ''}
+                ${cmds.length ? `<div class="s-cmds">${cmds.map((k) => (k === 'taxi' ? this.taxiButtons(ac, `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}</button>`) : k === 'clearLand' && this.runwayChoices(ac).length > 1 ? this.runwayButtons(ac) : `<button class="btn cmd sm cmd-${k}" data-cs="${ac.callsign}" data-cmd="${k}" title="${esc(commandTitle(k))}">${this.cmdLabel(ac, k)}</button>`)).join('')}</div>` : ''}
               </div>`;
             })
             .join('')
@@ -2410,11 +2407,12 @@ export class App {
     const dep = rows.filter((r) => g.isAirborne(r.ac) && r.ac.kind === 'departure');
     // Strips are rebuilt as HTML: keep keyboard focus on the same control across the rebuild.
     const focused = document.activeElement instanceof HTMLElement && this.dom.strips.contains(document.activeElement) ? document.activeElement : null;
-    const refocus = focused ? (focused.dataset.cmd ? `[data-cs="${focused.dataset.cs}"][data-cmd="${focused.dataset.cmd}"]` : `button[data-strip="${focused.dataset.strip}"]`) : null;
+    const refocus = focused ? (focused.dataset.cmd ? `[data-cs="${focused.dataset.cs}"][data-cmd="${focused.dataset.cmd}"]` : focused.dataset.page ? '.strip-key' : `button[data-strip="${focused.dataset.strip}"]`) : null;
     const waiting = rows.filter((r) => r.needs).length + (insp?.state === 'request' ? 1 : 0);
     this.setBadge('strips', waiting ? String(waiting) : '');
     this.dom.strips.innerHTML =
-      this.opsStripHtml() + group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>';
+      (this.opsStripHtml() + group('Arrivals', air) + group('On the ground', ground) + group('Departed', dep) || '<div class="empty"><div class="empty-strip"></div><p>No traffic yet. A strip appears here for every flight that calls you.</p></div>') +
+      `<button type="button" class="btn ghost sm strip-key" data-act="guide" data-page="strips">${ICON.help}<span>What do strips mean?</span></button>`;
     if (refocus) this.dom.strips.querySelector<HTMLElement>(refocus)?.focus();
   }
 
@@ -2490,7 +2488,7 @@ export class App {
     box.classList.remove('hidden');
     // A step that only asks the player to read pauses the clock, so a novice never falls behind while reading.
     if (step.manual && !this.net) this.speedIdx = 0;
-    box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p>${step.manual ? `<button class="btn primary sm" data-act="next">Next${ICON.chevron}</button>` : ''}`;
+    box.innerHTML = `<div class="tut-step">Step ${g.tutorialIndex + 1} of ${g.tutorial.length}</div><p>${esc(step.text)}</p><div class="tut-actions">${step.manual ? `<button class="btn primary sm" data-act="next">Next${ICON.chevron}</button>` : ''}<button class="btn ghost sm" data-act="guide" data-page="${step.guide ?? 'start'}">${ICON.help}Open the guide</button></div>`;
   }
 
   private showEnd(): void {

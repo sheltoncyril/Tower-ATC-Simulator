@@ -207,3 +207,38 @@ test('no mouse: a departure coming back with an engine failure is acknowledged w
   await page.keyboard.press('m');
   await expect.poll(() => page.evaluate(() => (window as any).__atc.game.aircraft[0]?.returnFire?.alerted)).toBe(true);
 });
+
+test("the beginner's guide opens on the right page from each legend, and its tabs work by keyboard", async ({ page }) => {
+  await page.goto('/');
+  // From the menu, before any shift.
+  await page.locator('[data-guide]').click();
+  await expect(page.getByRole('tab', { name: 'Start here' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('tab', { name: 'Map key' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: 'Map key' })).toBeVisible();
+  await page.keyboard.press('End');
+  await expect(page.getByRole('tab', { name: 'Keyboard' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.guide-dialog')).toHaveCount(0);
+
+  await page.locator('.level-card').nth(1).click();
+  // Map key button: guide on the map key, and the shift pauses.
+  await page.locator('[data-act=mapkey]').click();
+  await expect(page.getByRole('tab', { name: 'Map key' })).toBeFocused();
+  await expect(page.locator('.gk-row').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  // Weather box Decode: the live METAR in plain words.
+  await page.locator('.m-decode').click();
+  await expect(page.getByRole('tabpanel', { name: 'Weather box' })).toContainText('Airport code (KSAN)');
+  await page.keyboard.press('Escape');
+  // The strip bay's link, once traffic has called.
+  await page.locator('[data-speed="4"]').click();
+  await expect(page.locator('.strip').first()).toBeVisible({ timeout: 15_000 });
+  await page.locator('.strip-key').click();
+  await expect(page.getByRole('tabpanel', { name: 'Flight strips' })).toContainText('RDY TAXI');
+  // ? reopens on the last page.
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('?');
+  await expect(page.getByRole('tab', { name: 'Flight strips' })).toHaveAttribute('aria-selected', 'true');
+});

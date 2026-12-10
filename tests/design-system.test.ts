@@ -30,14 +30,14 @@ describe('design system', () => {
     const local = new Set<string>();
     for (const f of files) for (const m of read(join(STYLES, f)).matchAll(/(--[\w-]+)\s*:/g)) local.add(m[1]);
     const used = new Set<string>();
-    for (const src of [...files.map((f) => read(join(STYLES, f))), app]) for (const m of src.matchAll(/var\((--[\w-]+)/g)) used.add(m[1]);
+    for (const src of [...files.map((f) => read(join(STYLES, f))), app, read(join(__dirname, '..', 'src', 'ui', 'guide.ts'))]) for (const m of src.matchAll(/var\((--[\w-]+)/g)) used.add(m[1]);
     const missing = [...used].filter((v) => !defined.has(v) && !local.has(v));
     expect(missing).toEqual([]);
   });
 
   it('the palette has no purple, indigo or violet', () => {
     const hues: string[] = [];
-    const css = [...files.map((f) => read(join(STYLES, f))), read(join(__dirname, '..', 'src', 'ui', 'renderer.ts'))].join('\n');
+    const css = [...files.map((f) => read(join(STYLES, f))), read(join(__dirname, '..', 'src', 'ui', 'renderer.ts')), read(join(__dirname, '..', 'src', 'ui', 'guide.ts'))].join('\n');
     const rgbs = [
       ...[...css.matchAll(/#([0-9a-fA-F]{6})\b/g)].map((m) => [0, 2, 4].map((i) => Number.parseInt(m[1].slice(i, i + 2), 16))),
       ...[...css.matchAll(/rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/g)].map((m) => [m[1], m[2], m[3]].map(Number)),
