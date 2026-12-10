@@ -75,7 +75,10 @@ queued (a slow relay), so lag never builds up. The guest builds the same level l
 airport and renderer) and never steps it: `net/smooth.ts` holds snapshots in a small jitter buffer,
 plays them back a little in the past (one send interval plus the recent spread of arrival delays),
 applies each with `applySnapshot` when its moment comes, and slides aircraft between snapshots,
-coasting for at most 250 ms if the buffer runs dry. Guests send `Command`s; the host applies them with
+coasting for at most 250 ms if the buffer runs dry. A link that drops (`disconnected`) gets 15 s to recover by itself
+(`PeerLink` reports `interrupted`, then `open` or `closed`). Once it is lost, the host can create a
+new invite into the running shift: the welcome carries `resume`, and a fresh encoder and `sentLog = 0`
+send the guest the whole state again. Guests send `Command`s; the host applies them with
 `game.issue(cmd, role)`, which refuses commands outside the sender's position (`roles.ts`).
 Signalling is two pasted codes (offer and answer with all ICE candidates), so no game server is
 needed. `net/ice.ts` builds the ICE server list: public STUN, the player's own TURN relay if saved,

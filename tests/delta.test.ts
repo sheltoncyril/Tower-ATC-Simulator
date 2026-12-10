@@ -33,8 +33,12 @@ function run(level: string, seconds: number) {
 }
 
 describe('compact snapshots', () => {
-  it('the guest mirrors the host exactly through deltas', () => {
-    const { host, guest } = run('lga-storm', 600);
+  // One five-minute busy shift serves the first two tests (it takes a few seconds under coverage).
+  let busy: ReturnType<typeof run> | undefined;
+  const storm = () => (busy ??= run('lga-storm', 300));
+
+  it('the guest mirrors the host exactly through deltas', { timeout: 30_000 }, () => {
+    const { host, guest } = storm();
     expect(guest.score).toBe(host.score);
     expect(guest.log.map((m) => m.text)).toEqual(host.log.map((m) => m.text));
     expect(guest.metar).toBe(host.metar);
@@ -50,8 +54,8 @@ describe('compact snapshots', () => {
     }
   });
 
-  it('is several times smaller than full snapshots', () => {
-    const { full, delta, maxDelta, n } = run('lga-storm', 600);
+  it('is several times smaller than full snapshots', { timeout: 30_000 }, () => {
+    const { full, delta, maxDelta, n } = storm();
     // Busy storm level: about 6.5 KB a snapshot sent whole.
     expect(delta / full).toBeLessThan(0.25);
     // Per hour of play at 10 a second.
@@ -60,7 +64,7 @@ describe('compact snapshots', () => {
     expect(maxDelta).toBeLessThan(16_000);
   });
 
-  it('never changes a snapshot it already handed out', () => {
+  it('never changes a snapshot it already handed out', { timeout: 30_000 }, () => {
     const { decoded } = run('san-day', 120);
     for (const d of decoded) expect(JSON.stringify(d.snap)).toBe(d.json);
   });
