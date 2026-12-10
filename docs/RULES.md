@@ -628,6 +628,16 @@ in split mode (3-1-3). No "report vacated" yet.
   a stop for a real hazard earns `goodStop` (+25). A controller-ordered stop at 80 kt or more has the same
   consequences as any high-energy reject (§8b).
 
+- **Incursion ahead of a rolling departure (v0.9.0, Shelton's decision).** Traffic that gets onto the runway
+  (or inside its strip, not leaving it) ahead of a departure on its takeoff roll costs `runwayIncursion` (−150)
+  at once, with a warning to stop the takeoff, and is no longer an instant game over. The controller can still
+  stop the aircraft (Doc 4444 7.4.1.4.1 a: cancel the take-off clearance; 7110.65 3-9-11). It is a save if
+  the departure stops short of the traffic. It is a serious incident (game over) if the departure reaches the
+  traffic on the ground or overflies it below 200 ft, or if the traffic clears less than 300 m ahead of a
+  departure still above about 40 kt (a collision narrowly avoided, ICAO severity A). Traffic clearing earlier,
+  or overflown above 200 ft, ends the incursion with only the penalty. Landing aircraft are unchanged: traffic
+  ahead of a landing aircraft is still an immediate serious incident (send it around before the threshold).
+
 ## 8b. Rejected takeoffs (pilot-initiated) and fire services
 
 - **How often and how fast.** FAA *Takeoff Safety Training Aid* (1993), §2.2.1: *"one in 3,000 takeoff
