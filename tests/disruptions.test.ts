@@ -130,14 +130,28 @@ describe('runway inspections', () => {
     expect(g.scoreEvents.some((e) => e.points === PENALTY.clearedClosed)).toBe(true);
   });
 
-  it('landing on the runway while the vehicle is on it is a serious incident', () => {
+  it('cleared to land with the vehicle on the runway: the crew sees it and goes around', () => {
     const g = birdGame();
     departAndReport(g);
     g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
     const a = g.spawnArrival({ dist: 3000, force: true })!;
     g.issue({ callsign: a.callsign, kind: 'clearLand' });
+    expect(runUntil(g, () => a.phase === 'goaround', 200)).toBe(true);
+    expect(g.log.some((m) => m.callsign === a.callsign && /going around, vehicle on the runway/.test(m.text))).toBe(true);
+    expect(g.scoreEvents.some((e) => e.rule === 'occupiedGoAround')).toBe(true);
+    expect(g.over).toBeNull();
+  });
+
+  it('in fog nobody sees the vehicle: landing on it is a serious incident', () => {
+    const L = levelById('san-day');
+    const g = quietGame('san-day', { disruptions: [{ at: 0, kind: 'birdStrike' }], weather: { ...L.weather, visibilitySm: 0.12, label: 'Fog' } });
+    departAndReport(g);
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    expect(g.wx.state.visibilityM).toBeLessThan(400);
+    const a = g.spawnArrival({ dist: 3000, force: true })!;
+    g.issue({ callsign: a.callsign, kind: 'clearLand' });
     runUntil(g, () => !!g.over, 200);
-    expect(g.over?.reason).toBe('Runway incursion');
+    expect(g.over?.reason).toMatch(/Runway incursion|Collision/);
   });
 
   it('letting the vehicle onto a runway with traffic lined up is penalised, and a takeoff into it ends the shift', () => {
@@ -300,4 +314,90 @@ describe('runway inspections', () => {
     expect(mirror.inspection).toEqual(g.inspection);
     expect(mirror.inspection).not.toBe(g.inspection);
   });
+
+  describe('the vehicle and crossing runways (KLGA 13 / 22)', () => {
+    function lgaInspection(span?: [number, number]): Game {
+      const g = quietGame('lga-crossing');
+      (g as any).startInspection(g.depRunway.id, 'birdStrike', undefined, span);
+      return g;
+    }
+    /** Puts the inspection vehicle on runway 13 at the intersection with runway 22. */
+    function vehicleAtIntersection(g: Game) {
+      const insp = g.inspection!;
+      g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+      const r = g.depRunway;
+      const n = r.nodes.find((x) => g.arrRunway.nodes.includes(x))!;
+      const s = (g as any).runwayAlong(r, g.airport.nodes.get(n)!.pos) as number;
+      insp.progress = s - insp.from;
+      g.step(0.1);
+      expect(g.vehicleBlocks(g.arrRunway.id)).toBe(true);
+    }
+
+    it('a crossing runway is closed only if the inspected section reaches its intersection', () => {
+      expect(lgaInspection().inspectionAffects('04/22')).toBe(true);
+      const g = lgaInspection([1300, 2134]);
+      expect(g.inspection!.fromName).toBe('A2');
+      expect(g.inspectionAffects('04/22')).toBe(false);
+      expect(g.inspectionAffects('13/31')).toBe(true);
+      expect(g.runwayClosed('04/22')).toBe(false);
+    });
+
+    it('the vehicle at the intersection blocks the crossing runway: an arrival that sees it goes around', () => {
+      const g = lgaInspection();
+      vehicleAtIntersection(g);
+      const a = g.spawnArrival({ dist: 2500, force: true })!;
+      g.issue({ callsign: a.callsign, kind: 'clearLand' });
+      expect(g.scoreEvents.some((e) => e.rule === 'clearedClosed')).toBe(true);
+      // Keep the vehicle at the intersection (it would otherwise drive on and finish).
+      const hold = g.inspection!.progress;
+      expect(
+        runUntil(
+          g,
+          () => {
+            g.inspection!.progress = hold;
+            return a.phase === 'goaround' || !!g.over;
+          },
+          200,
+        ),
+      ).toBe(true);
+      expect(g.over).toBeNull();
+      expect(g.log.some((m) => /going around, vehicle on the runway/.test(m.text))).toBe(true);
+    });
+
+    it('a low aircraft passing right by the vehicle ends the shift; a little further away it is a close call', () => {
+      const g = lgaInspection();
+      vehicleAtIntersection(g);
+      const v = g.inspection!.pos;
+      const a = g.spawnArrival({ dist: 9000, force: true })!;
+      a.phase = 'goaround';
+      a.alt = 75;
+      a.pos = { x: v.x + 300, y: v.y };
+      g.step(0.1);
+      expect(g.over).toBeNull();
+      const e = g.scoreEvents.filter((x) => x.rule === 'vehicleCloseCall');
+      expect(e).toHaveLength(1);
+      expect(e[0].points).toBe(PENALTY.vehicleCloseCall);
+      g.step(0.1);
+      expect(g.scoreEvents.filter((x) => x.rule === 'vehicleCloseCall')).toHaveLength(1);
+      a.alt = 40;
+      a.pos = { x: v.x + 100, y: v.y };
+      g.step(0.1);
+      expect(g.over?.reason).toBe('Runway incursion');
+      expect(g.over?.detail).toMatch(/from the inspection vehicle Ops 1/);
+    });
+
+    it('an aircraft on the ground running into the vehicle is a collision', () => {
+      const g = lgaInspection();
+      vehicleAtIntersection(g);
+      const a = g.spawnArrival({ dist: 9000, force: true })!;
+      a.phase = 'stopped';
+      a.stoppedUntil = g.t + 100;
+      a.alt = 0;
+      a.speed = 0;
+      a.pos = { ...g.inspection!.pos, x: g.inspection!.pos.x + 20 };
+      g.step(0.1);
+      expect(g.over?.reason).toBe('Collision');
+    });
+  });
 });
+

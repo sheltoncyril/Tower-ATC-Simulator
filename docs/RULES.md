@@ -808,6 +808,20 @@ free. That is not how it works: a vehicle needs a clearance for every runway.
     length. The request and clearance name it: "request to proceed on runway 27 from B7 to B2", "proceed on
     runway 27 at B7". These spans are **game estimates**, not published figures: real inspections are scoped
     by the airport operator from the report. The whole runway stays closed while the vehicle is on it.
+  - Crossing runways (v0.21.0): a runway that crosses the inspected one is closed too only if the
+    inspected section reaches the intersection (within the crossing runway's half-width + 150 m); then
+    approach holds its arrivals and clearances onto it count as `clearedClosed`. While the vehicle is in a
+    crossing runway's strip it occupies that runway (FAA 7110.65 3-1-5 a; 3-7-2 ¶6: a vehicle cleared onto a
+    runway may cross intersecting runways unless told to hold short).
+  - Aircraft against the vehicle, while it is on a runway (game thresholds; ICAO Doc 9870 grades runway
+    incursions A–E by how close a collision came, without fixed distances):
+    - within 40 m, on the ground or below 50 ft: **Collision**, game over;
+    - a takeoff or landing on the inspected runway, or a takeoff, landing, ground aircraft in the inspected
+      runway's strip, or aircraft below 200 ft within 150 m of the vehicle: **Runway incursion**, game over;
+    - a takeoff, landing or aircraft below 300 ft within 400 m: `vehicleCloseCall` (−150), once per aircraft.
+  - An arrival cleared to land with the vehicle on its runway (or at an intersection on it) goes around at
+    the threshold check when the crew can see the vehicle (`occupiedGoAround`, −200), as for traffic on
+    the runway. In visibility too poor to see it, the crew lands and the shift ends.
 
 ## 9. Go-around
 
