@@ -8,6 +8,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
+### Changed
+- Multiplayer sends far less data. The host now sends only what changed since the last update, with
+  numbers rounded to what the screen can show, ten times a second (the joining player's screen smooths
+  in between). A busy airport now uses about 30 MB an hour of play instead of about 470 MB. Both players
+  need this version.
+
 ## [0.10.3] - 2026-12-10
 
 ### Fixed

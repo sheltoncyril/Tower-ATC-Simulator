@@ -7,6 +7,7 @@ import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
 import { customRelayError, loadCustomRelay, saveCustomRelay } from '../net/ice';
 import { PeerLink } from '../net/peer';
+import { SnapDecoder, SnapEncoder } from '../net/delta';
 import { SnapBuffer } from '../net/smooth';
 import type { NetMsg } from '../net/protocol';
 import { debrief } from '../sim/debrief';
@@ -26,8 +27,8 @@ import { VERSION, compatibleVersions, versionLabel } from '../version';
 const RELEASES_URL = 'https://github.com/sheltoncyril/Tower-ATC-Simulator/releases';
 
 const SPEEDS = [0, 1, 2, 4, 8];
-/** Multiplayer: the host sends a snapshot this often, 20 a second (ms)... */
-const SNAP_MS = 50; // (checked with 8 ms slack, so a 60 Hz frame clock does not stretch it to 67)
+/** Multiplayer: the host sends a snapshot this often, 10 a second (ms); the guest smooths in between... */
+const SNAP_MS = 100; // (checked with 8 ms slack, so a 60 Hz frame clock does not stretch it)
 /** ...unless this many bytes are still waiting to go out on the link. */
 const SNAP_BACKLOG = 64 * 1024;
 const BEST_KEY = 'tower-atc-best';
@@ -168,7 +169,7 @@ export class App {
   /** Which controller position this player works (solo does both). */
   private role: Role = 'solo';
   /** Multiplayer session: the host simulates and streams snapshots; the guest mirrors them. */
-  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer } | null = null;
+  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer; enc?: SnapEncoder; dec?: SnapDecoder } | null = null;
   private dom!: {
     canvas: HTMLCanvasElement;
     map: HTMLElement;
@@ -527,7 +528,7 @@ export class App {
         const level = levelById((d.querySelector('.mp-level') as HTMLSelectElement).value);
         const hostRole = (d.querySelector('.mp-role') as HTMLSelectElement).value as Role;
         const guestRole: Role = hostRole === 'tower' ? 'ground' : 'tower';
-        this.net = { mode: 'host', link, sentLog: 0, lastSnap: 0, guestRole };
+        this.net = { mode: 'host', link, sentLog: 0, lastSnap: 0, guestRole, enc: new SnapEncoder() };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = invite;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
         status.textContent = withNote('Waiting for the reply code…', link.ice.note);
@@ -575,7 +576,7 @@ export class App {
         (e.target as HTMLButtonElement).disabled = true;
         status.textContent = 'Creating reply…';
         const { link, reply } = await PeerLink.join((d.querySelector('.mp-invite') as HTMLTextAreaElement).value);
-        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo', snaps: new SnapBuffer() };
+        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo', snaps: new SnapBuffer(), dec: new SnapDecoder() };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = reply;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
         status.textContent = withNote('Waiting for the host to connect…', link.ice.note);
@@ -609,6 +610,9 @@ export class App {
         // A host that stamps its snapshots gets smooth playback; an older one is mirrored as it lands.
         if (m.w !== undefined && net.snaps) net.snaps.push(m.s, m.w, performance.now());
         else this.game.applySnapshot(m.s);
+      } else if (m.t === 'snapd' && net.dec && net.snaps) {
+        // Decode even before the game starts: every delta builds on the one before.
+        net.snaps.push(net.dec.decode(m.d), m.w, performance.now());
       } else if (m.t === 'result' && this.game) {
         this.feedback(m.r.ok ? `✓ ${m.r.message}` : m.r.message, m.r.ok ? 'ok' : 'bad');
       }
@@ -1767,12 +1771,13 @@ export class App {
       if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
       this.rec.record(g);
     }
-    // Twenty snapshots a second (about 130 KB/s). If the link (a slow relay, say) has not sent the last ones yet, skip
+    // Ten compact snapshots a second (src/net/delta.ts). If the link (a slow relay, say) has not sent the last ones yet, skip
     // this one rather than queue it: a queue only makes the guest's picture later and later. The
     // next snapshot still carries every radio message since the last one sent.
     if (this.net?.mode === 'host' && now - this.net.lastSnap >= SNAP_MS - 8 && this.net.link.buffered < SNAP_BACKLOG) {
       this.net.lastSnap = now;
-      this.net.link.send({ t: 'snap', s: g.snapshot(this.net.sentLog), w: now });
+      const s = g.snapshot(this.net.sentLog);
+      this.net.link.send(this.net.enc ? { t: 'snapd', d: this.net.enc.encode(s), w: now } : { t: 'snap', s, w: now });
       this.net.sentLog = g.log.length;
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;
