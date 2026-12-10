@@ -8,13 +8,21 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-10
+## [0.20.0] - 2026-12-10
 
 ### Expedite only when it matters
 - "Expedite" / "without delay" is for when prompt compliance is needed (FAA Pilot/Controller Glossary).
   It now counts as justified with traffic on final (6 NM) for the runway being vacated or crossed, a
   departure waiting for that runway, or aircraft taxiing right behind or waiting for the expedited one.
   The first two unjustified expedites in a shift get a note; each one after costs 5 points.
+
+## [0.19.0] - 2026-12-10
+
+### Added
+- A paused shift now says so. The map dims and a "Paused" card appears in the middle until you resume with
+  its Resume button, Space, Enter or Esc, so a pause can no longer be mistaken for a frozen aircraft.
+  Resuming goes back to the speed you paused from. The card stays out of the way of replays, tutorial
+  steps waiting for Next, the end of a shift and multiplayer guests (the host keeps the clock).
 
 ## [0.18.1] - 2026-12-10
 

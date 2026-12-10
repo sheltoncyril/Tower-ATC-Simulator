@@ -454,7 +454,7 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
   runs (up to 1,000 s within 30 m per shift); after it, none.
 - **Expedite.** FAA "taxi without delay" / ICAO "expedite taxi" (pilot "Without delay" / "Expediting"):
   1.3 × taxi speed until the next stop. Not offered to an aircraft stopped for an instruction.
-- **Expedite overuse (added in v0.19.0).** FAA Pilot/Controller Glossary, EXPEDITE: *"Used by ATC when
+- **Expedite overuse (added in v0.20.0).** FAA Pilot/Controller Glossary, EXPEDITE: *"Used by ATC when
   prompt compliance is required to avoid the development of an imminent situation."* Simulator rule: an
   expedite (taxi, crossing or vacating, alone or inside a clearance) is justified by traffic on final
   within 6 NM for the runway vacated or crossed, a departure lined up, rolling or waiting at that
