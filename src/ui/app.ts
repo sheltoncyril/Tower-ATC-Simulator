@@ -7,6 +7,7 @@ import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
 import { customRelayError, loadCustomRelay, saveCustomRelay } from '../net/ice';
 import { PeerLink } from '../net/peer';
+import { SnapBuffer } from '../net/smooth';
 import type { NetMsg } from '../net/protocol';
 import { debrief } from '../sim/debrief';
 import { parseCommand } from '../sim/phraseology';
@@ -25,6 +26,10 @@ import { VERSION, compatibleVersions, versionLabel } from '../version';
 const RELEASES_URL = 'https://github.com/sheltoncyril/Tower-ATC-Simulator/releases';
 
 const SPEEDS = [0, 1, 2, 4, 8];
+/** Multiplayer: the host sends a snapshot this often, 20 a second (ms)... */
+const SNAP_MS = 50; // (checked with 8 ms slack, so a 60 Hz frame clock does not stretch it to 67)
+/** ...unless this many bytes are still waiting to go out on the link. */
+const SNAP_BACKLOG = 64 * 1024;
 const BEST_KEY = 'tower-atc-best';
 
 interface Best {
@@ -163,7 +168,7 @@ export class App {
   /** Which controller position this player works (solo does both). */
   private role: Role = 'solo';
   /** Multiplayer session: the host simulates and streams snapshots; the guest mirrors them. */
-  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role } | null = null;
+  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer } | null = null;
   private dom!: {
     canvas: HTMLCanvasElement;
     map: HTMLElement;
@@ -570,7 +575,7 @@ export class App {
         (e.target as HTMLButtonElement).disabled = true;
         status.textContent = 'Creating reply…';
         const { link, reply } = await PeerLink.join((d.querySelector('.mp-invite') as HTMLTextAreaElement).value);
-        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo' };
+        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo', snaps: new SnapBuffer() };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = reply;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
         status.textContent = withNote('Waiting for the host to connect…', link.ice.note);
@@ -601,7 +606,9 @@ export class App {
           this.game?.sys(`The host runs game ${host} and you run ${versionLabel()}. Reload both pages to get the same version, or the game may not stay in step.`, 'warn');
         }
       } else if (m.t === 'snap' && this.game) {
-        this.game.applySnapshot(m.s);
+        // A host that stamps its snapshots gets smooth playback; an older one is mirrored as it lands.
+        if (m.w !== undefined && net.snaps) net.snaps.push(m.s, m.w, performance.now());
+        else this.game.applySnapshot(m.s);
       } else if (m.t === 'result' && this.game) {
         this.feedback(m.r.ok ? `✓ ${m.r.message}` : m.r.message, m.r.ok ? 'ok' : 'bad');
       }
@@ -1750,6 +1757,8 @@ export class App {
     const dtReal = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     const guest = this.net?.mode === 'guest';
+    // The guest plays the host's snapshots back smoothly (src/net/smooth.ts).
+    if (this.net?.mode === 'guest' && this.net.snaps && !this.replay) this.net.snaps.step(g, now, dtReal * 1000);
     if (this.replay) {
       if (!this.replay.scrubbing) this.replay.player.advance(dtReal * SPEEDS[this.speedIdx]);
       if (this.replay.player.done && this.speedIdx !== 0) this.speedIdx = 0;
@@ -1758,9 +1767,12 @@ export class App {
       if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
       this.rec.record(g);
     }
-    if (this.net?.mode === 'host' && now - this.net.lastSnap > 150) {
+    // Twenty snapshots a second (about 130 KB/s). If the link (a slow relay, say) has not sent the last ones yet, skip
+    // this one rather than queue it: a queue only makes the guest's picture later and later. The
+    // next snapshot still carries every radio message since the last one sent.
+    if (this.net?.mode === 'host' && now - this.net.lastSnap >= SNAP_MS - 8 && this.net.link.buffered < SNAP_BACKLOG) {
       this.net.lastSnap = now;
-      this.net.link.send({ t: 'snap', s: g.snapshot(this.net.sentLog) });
+      this.net.link.send({ t: 'snap', s: g.snapshot(this.net.sentLog), w: now });
       this.net.sentLog = g.log.length;
     }
     if (this.selected && !g.byCallsign(this.selected)) this.selected = null;

@@ -5,7 +5,8 @@ import type { Role } from '../sim/roles';
 export type HostMsg =
   /** `version`: the host's game version, so a guest on another release is warned (src/version.ts). */
   | { t: 'welcome'; levelId: string; role: Role; hostRole: Role; version?: string }
-  | { t: 'snap'; s: GameSnapshot }
+  /** `w`: the host's clock when sent (ms), so the guest can play snapshots back smoothly (src/net/smooth.ts). */
+  | { t: 'snap'; s: GameSnapshot; w?: number }
   | { t: 'result'; r: CommandResult; callsign?: string }
   | { t: 'speed'; idx: number };
 

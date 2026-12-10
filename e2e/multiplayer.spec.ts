@@ -46,6 +46,24 @@ test('two players connect peer to peer and split Tower and Ground', async ({ bro
   // The guest mirrors the host's clock.
   const [tHost, tGuest] = await Promise.all([host.evaluate(() => (window as any).__atc.game.t), guest.evaluate(() => (window as any).__atc.game.t)]);
   expect(Math.abs(tHost - tGuest)).toBeLessThan(2);
+  // ...and plays it back smoothly: the guest's clock moves on nearly every frame, not only when a snapshot lands.
+  const moved = await guest.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        const g = (window as any).__atc.game;
+        let last = g.t;
+        let n = 0;
+        let changed = 0;
+        const tick = () => {
+          if (g.t !== last) changed++;
+          last = g.t;
+          if (++n < 60) requestAnimationFrame(tick);
+          else done(changed / n);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  expect(moved).toBeGreaterThan(0.8);
   expect(errors).toEqual([]);
   await ctxA.close();
   await ctxB.close();

@@ -8,6 +8,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-10
+
+### Fixed
+- Multiplayer looks smooth for the player who joins. The host now sends twenty updates a second instead
+  of about seven, and the joining player's screen glides aircraft between updates, with a short buffer
+  that soaks up uneven delivery over the relay, instead of jumping each time an update arrives. If the
+  connection falls behind, the host skips updates rather than letting delay pile up.
+
 ## [0.10.2] - 2026-12-10
 
 ### Changed
