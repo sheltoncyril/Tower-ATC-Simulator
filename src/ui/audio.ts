@@ -19,23 +19,64 @@ const defaultSynth = (): SpeechSynthesisLike | null => ('speechSynthesis' in glo
 /** Most pilot calls queued for speech at once. */
 export const MAX_SPEECH_BACKLOG = 2;
 
+/** Volume slider steps (0 to 1). */
+export const VOLUME_STEP = 0.1;
+
+/** Clamps a stored or typed volume to 0..1, rounded to whole per cent. */
+export function clampVolume(v: unknown, fallback = 1): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return Math.round(Math.min(1, Math.max(0, n)) * 100) / 100;
+}
+
+/**
+ * Loudness for a slider position. Hearing is roughly logarithmic, so a straight line makes the top
+ * half of the slider sound the same; squaring it spreads the change over the whole travel.
+ */
+export const loudness = (volume: number): number => clampVolume(volume) ** 2;
+
 /** Tiny WebAudio sound effects and optional browser text-to-speech for pilot calls. */
 export class Sound {
   private ctx: AudioContext | null = null;
+  /** Every effect goes through this gain, so the volume slider changes them all at once. */
+  private out: GainNode | null = null;
+  /** Master mute: no effects and no pilot voices. */
   muted = false;
   voices = false;
+  private vol = 1;
+
+  /** Master volume, 0 to 1 (the slider position). Pilot voices and effects follow it. */
+  get volume(): number {
+    return this.vol;
+  }
+  set volume(v: number) {
+    this.vol = clampVolume(v, this.vol);
+    if (this.ctx && this.out) this.out.gain.setTargetAtTime(loudness(this.vol), this.ctx.currentTime, 0.02);
+  }
+
+  /** True when nothing would be heard (muted or turned right down). */
+  get silent(): boolean {
+    return this.muted || this.vol <= 0;
+  }
 
   private ac(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.silent) return null;
     if (!this.ctx) {
       try {
         this.ctx = new AudioContext();
+        this.out = this.ctx.createGain();
+        this.out.gain.value = loudness(this.vol);
+        this.out.connect(this.ctx.destination);
       } catch {
         return null;
       }
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
+  }
+
+  /** Where effects connect: the master volume. */
+  private dest(ctx: AudioContext): AudioNode {
+    return this.out ?? ctx.destination;
   }
 
   private tone(freq: number, start: number, dur: number, type: OscillatorType = 'sine', gain = 0.05): void {
@@ -49,7 +90,7 @@ export class Sound {
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(gain, t0 + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    o.connect(g).connect(ctx.destination);
+    o.connect(g).connect(this.dest(ctx));
     o.start(t0);
     o.stop(t0 + dur + 0.05);
   }
@@ -102,7 +143,7 @@ export class Sound {
    * it is said on the radio, and the call is framed by a squelch click and a faint radio hiss.
    */
   say(text: string, urgent = false, synth: SpeechSynthesisLike | null = defaultSynth(), who: SpeakerInfo = {}): void {
-    if (!this.voices || this.muted || !synth) return;
+    if (!this.voices || this.silent || !synth) return;
     this.speak(text, urgent, synth, who);
   }
 
@@ -119,6 +160,7 @@ export class Sound {
     // A little life in every call: pace drifts a few per cent, and a pilot in trouble talks faster and higher.
     const jitter = 1 + (Math.random() - 0.5) * 0.06;
     u.rate = Math.round(p.rate * jitter * (urgent ? 1.08 : 1) * 100) / 100;
+    u.volume = loudness(this.vol);
     u.pitch = Math.min(2, Math.round((p.pitch + (urgent ? 0.06 : 0)) * 100) / 100);
     this.speaking++;
     const gen = this.generation;
@@ -137,7 +179,7 @@ export class Sound {
 
   /** Plays two sample calls from different aircraft, even with pilot voices off (the settings preview). */
   preview(synth: SpeechSynthesisLike | null = defaultSynth()): void {
-    if (!synth) return;
+    if (!synth || this.silent) return;
     this.cancelSpeech(synth);
     this.speak('Southwest 1234, holding short runway 27, ready for departure.', false, synth, { callsign: 'SWA1234' });
     this.speak('Speedbird 256 heavy, cleared to land runway 27L.', false, synth, { callsign: 'BAW256', icao: true });
@@ -170,7 +212,7 @@ export class Sound {
     const t0 = ctx.currentTime;
     g.gain.setValueAtTime(gain, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(f).connect(g).connect(ctx.destination);
+    src.connect(f).connect(g).connect(this.dest(ctx));
     src.start(t0, Math.random());
     src.stop(t0 + dur + 0.02);
   }
@@ -191,7 +233,7 @@ export class Sound {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, ctx.currentTime);
     gain.gain.linearRampToValueAtTime(0.012, ctx.currentTime + 0.04);
-    src.connect(f).connect(gain).connect(ctx.destination);
+    src.connect(f).connect(gain).connect(this.dest(ctx));
     src.start();
     this.bed = { src, gain };
   }

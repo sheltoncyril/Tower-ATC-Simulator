@@ -424,6 +424,8 @@ function keysPage(): string {
     [kbd('Space'), 'Pause / resume'],
     [`${kbd('1')}-${kbd('4')}`, 'Simulation speed'],
     [`${kbd('+')} ${kbd('-')}`, 'Zoom'],
+    [`${kbd(',')} ${kbd('.')}`, 'Volume down / up (the speaker button in the top bar has the slider)'],
+    [`${kbd('Shift')} + ${kbd('M')}`, 'Mute / unmute'],
     [kbd('Home'), 'Back to the airport'],
     [`${kbd('PgUp')} ${kbd('PgDn')} ${kbd('End')}`, 'Scroll the radio log, back to the latest'],
     [kbd('?'), 'This guide'],
