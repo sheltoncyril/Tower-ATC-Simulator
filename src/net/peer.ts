@@ -8,7 +8,11 @@ import { type NetMsg, parseMsg } from './protocol';
  * relay (see ice.ts) carries the traffic instead. There is no game server. The codes contain the
  * players' network addresses: share them only with the person you are playing with.
  */
-export type LinkState = 'connecting' | 'open' | 'closed';
+/** `interrupted`: the network path dropped; WebRTC is trying to recover it (it often does within seconds). */
+export type LinkState = 'connecting' | 'open' | 'interrupted' | 'closed';
+
+/** How long an interrupted link may take to come back before it counts as lost, ms. */
+export const RECOVER_MS = 15_000;
 
 /** How the two browsers ended up talking: straight to each other, or through a TURN relay. */
 export type LinkPath = 'direct' | 'relay' | 'unknown';
@@ -17,6 +21,8 @@ export class PeerLink {
   onMessage: (m: NetMsg) => void = () => {};
   onState: (s: LinkState) => void = () => {};
   private dc: RTCDataChannel | null = null;
+  private recover: ReturnType<typeof setTimeout> | null = null;
+  private ended = false;
 
   private constructor(
     private readonly pc: RTCPeerConnection,
@@ -24,7 +30,19 @@ export class PeerLink {
     readonly ice: IceConfig,
   ) {
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') this.onState('closed');
+      const c = pc.connectionState;
+      if (c === 'failed' || c === 'closed') return this.lost();
+      if (c === 'disconnected') {
+        // Often a brief blip (Wi-Fi roaming, a relay hiccup): give it time to come back by itself.
+        if (this.recover === null && this.open) {
+          this.onState('interrupted');
+          this.recover = setTimeout(() => this.lost(), RECOVER_MS);
+        }
+      } else if (c === 'connected' && this.recover !== null) {
+        clearTimeout(this.recover);
+        this.recover = null;
+        this.onState('open');
+      }
     };
   }
 
@@ -96,14 +114,25 @@ export class PeerLink {
   }
 
   close(): void {
+    this.ended = true;
+    if (this.recover !== null) clearTimeout(this.recover);
     this.dc?.close();
     this.pc.close();
+  }
+
+  /** The link is gone for good: report it once. */
+  private lost(): void {
+    if (this.recover !== null) clearTimeout(this.recover);
+    this.recover = null;
+    if (this.ended) return;
+    this.ended = true;
+    this.onState('closed');
   }
 
   private attach(dc: RTCDataChannel): void {
     this.dc = dc;
     dc.onopen = () => this.onState('open');
-    dc.onclose = () => this.onState('closed');
+    dc.onclose = () => this.lost();
     dc.onmessage = (e) => {
       const m = parseMsg(e.data);
       if (m) this.onMessage(m);
