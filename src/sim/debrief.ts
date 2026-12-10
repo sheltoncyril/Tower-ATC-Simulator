@@ -57,6 +57,10 @@ export const LESSONS: Record<PenaltyRule, { title: string; tip: string }> = {
     title: 'High-speed stop without a reason',
     tip: 'Only about 2% of rejected takeoffs start above 120 kt, but they cause most of the overruns (FAA Takeoff Safety Training Aid). Above 80 kt a stop means hot brakes, possible tyre deflation, a tow and a runway inspection. Past V1 the crew will continue whatever you say. Stop a fast aircraft only for a real hazard ahead.',
   },
+  runwayIncursion: {
+    title: 'Runway incursion ahead of a takeoff',
+    tip: 'Only one aircraft may use a runway during a takeoff. Keep crossings and line-ups away from a runway with a departure rolling, and catch hold-short readback errors. If traffic does get onto the runway ahead of a rolling aircraft, stop the takeoff at once (S): "cancel takeoff clearance, traffic on the runway" (7110.65 3-9-11) or "stop immediately, I say again, stop immediately" (Doc 4444 12.3.4.11). Stopped short of the traffic, it is a save; reaching it ends the shift.',
+  },
   fireLate: {
     title: 'Fire services alerted late',
     tip: 'When a crew stops with a fire warning or hot brakes and asks for fire services, the tower raises the crash alarm at once (key M). The same goes for a departure that declares MAYDAY or PAN PAN after takeoff and wants to come back: acknowledge it and alert them within a minute. Fire crews must reach the runway within 3 minutes of the alarm (ICAO Annex 14 9.2, 14 CFR 139.319), so every second you wait adds to theirs.',

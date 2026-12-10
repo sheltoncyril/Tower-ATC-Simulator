@@ -19,8 +19,10 @@ describe('safety rules', () => {
     expect(runUntil(g, () => dep.phase === 'takeoff', 60)).toBe(true);
     g.issue({ callsign: arr.callsign, kind: 'cross' });
     runUntil(g, () => !!g.over, 120);
-    expect(g.over?.reason).toBe('Runway incursion');
-    expect(g.over?.callsigns.sort()).toEqual([arr.callsign, dep.callsign].sort());
+    // The crossing cleared about 2 km ahead of the roll: penalised, not a collision.
+    expect(g.scoreEvents.some((e) => e.rule === 'runwayIncursion' && e.callsign === arr.callsign)).toBe(true);
+    expect(g.scoreEvents.some((e) => e.rule === 'crossAhead')).toBe(true);
+    expect(g.over).toBeNull();
   });
 
   it('crossing after the departure is airborne is safe (KLAX)', () => {
@@ -50,7 +52,8 @@ describe('safety rules', () => {
     g.issue({ callsign: arr.callsign, kind: 'clearLand' });
     g.issue({ callsign: dep.callsign, kind: 'clearTakeoff' });
     runUntil(g, () => !!g.over, 200);
-    expect(g.over?.reason).toBe('Runway incursion');
+    expect(g.scoreEvents.some((e) => e.rule === 'intersectingRunway')).toBe(true);
+    expect(g.scoreEvents.some((e) => e.rule === 'runwayIncursion')).toBe(true);
   });
 
   it('a controller go-around for an occupied runway is rewarded, an unnecessary one penalised', () => {
