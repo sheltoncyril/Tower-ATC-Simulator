@@ -68,4 +68,32 @@ describe('compact snapshots', () => {
     const { decoded } = run('san-day', 120);
     for (const d of decoded) expect(JSON.stringify(d.snap)).toBe(d.json);
   });
+
+  it('a keyframe repairs a guest copy that went wrong', { timeout: 30_000 }, () => {
+    const host = new Game(levelById('lga-storm'), 5);
+    const enc = new SnapEncoder();
+    const dec = new SnapDecoder();
+    let sent = 0;
+    let snap: GameSnapshot | undefined;
+    for (let i = 0; i < 1200; i++) {
+      if (i % 10 === 0) botTick(host);
+      host.advance(0.1);
+      const s = host.snapshot(sent);
+      sent = host.log.length;
+      const d = JSON.parse(JSON.stringify(enc.encode(s, i === 1199)));
+      // Lose a stretch of deltas: something no reliable channel should do, but a bug might.
+      if (i >= 400 && i < 900) continue;
+      snap = dec.decode(d);
+    }
+    // Only the keyframe at the end brings the guest's copy back in line with the host.
+    const want = JSON.parse(JSON.stringify(host.snapshot(sent)));
+    expect(snap!.aircraft.map((a) => a.callsign)).toEqual(want.aircraft.map((a: { callsign: string }) => a.callsign));
+    for (const [i, a] of snap!.aircraft.entries()) {
+      const b = want.aircraft[i];
+      expect(Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y)).toBeLessThan(0.01);
+      expect(a.phase).toBe(b.phase);
+      expect(Object.keys(a).sort()).toEqual(Object.keys(b).sort());
+    }
+    expect(snap!.score).toBe(want.score);
+  });
 });

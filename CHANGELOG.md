@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.12.1] - 2026-12-10
+## [0.12.3] - 2026-12-10
 
 ### Fixed
 - The radio log can be scrolled back. It used to jump to the bottom every frame, so earlier calls could
@@ -16,6 +16,20 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   jumps back to the latest. Works with the mouse wheel, touch (phone Radio tab) and the keyboard:
   Page Up / Page Down scroll it (even while typing, and from the phone Strips tab they open Radio), End
   returns to the latest.
+
+## [0.12.2] - 2026-12-10
+
+### Fixed
+- Holding a push (H) before taxiing traffic reached it still cost 30 points when that traffic stopped
+  for the tug standing in the taxilane. A held push is a known, stationary obstruction: the taxiing
+  aircraft now stops short and asks for instructions, with no penalty, and resuming the push (P) with it
+  already stopped is not a conflict either.
+
+## [0.12.1] - 2026-12-10
+
+### Changed
+- Multiplayer: every 10 seconds the host also sends the whole game state, not just the changes, so the
+  joining player's copy is fully refreshed regularly even if something ever went wrong.
 
 ## [0.12.0] - 2026-12-10
 
