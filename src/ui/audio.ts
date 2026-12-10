@@ -20,10 +20,10 @@ const defaultSynth = (): SpeechSynthesisLike | null => ('speechSynthesis' in glo
 export const MAX_SPEECH_BACKLOG = 2;
 
 /**
- * Peak level of the squelch click at either end of a pilot call, before the volume slider. Kept well
- * under the voice (a quarter of the 0.06 it used to be) so the click frames the call without masking it.
+ * Peak level of the squelch click at either end of a pilot call, before the volume slider. Barely there
+ * under the voice: 0.06 and then 0.015 were still too loud against browser speech.
  */
-export const SQUELCH_GAIN = 0.015;
+export const SQUELCH_GAIN = 0.0015;
 
 /** Volume slider steps (0 to 1). */
 export const VOLUME_STEP = 0.1;
@@ -104,8 +104,13 @@ export class Sound {
   call(): void {
     this.tone(880, 0, 0.08, 'sine', 0.03);
   }
+  /**
+   * The tick when a strip is picked or an instruction is sent. It was a 1200 Hz square wave, which carries
+   * about ten times the energy of the radio squelch at the same gain and was the loud click players heard
+   * after every instruction. A short, soft sine now.
+   */
   click(): void {
-    this.tone(1200, 0, 0.04, 'square', 0.015);
+    this.tone(1000, 0, 0.03, 'sine', 0.004);
   }
   good(): void {
     this.tone(660, 0, 0.1, 'sine', 0.04);
@@ -216,7 +221,9 @@ export class Sound {
     f.Q.value = 0.8;
     const g = ctx.createGain();
     const t0 = ctx.currentTime;
-    g.gain.setValueAtTime(gain, t0);
+    // A few milliseconds of fade-in so the burst has no hard edge, which the ear hears as a loud pop.
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(f).connect(g).connect(this.dest(ctx));
     src.start(t0, Math.random());
@@ -257,7 +264,7 @@ export class Sound {
     const ctx = this.ac();
     if (!ctx) return;
     this.stopBed(ctx);
-    this.burst(ctx, 0.1, SQUELCH_GAIN, 1400);
+    this.burst(ctx, 0.08, SQUELCH_GAIN, 1400);
   }
 
   /** Stops speech and forgets the queue (leaving a shift). */

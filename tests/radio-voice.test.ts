@@ -112,8 +112,8 @@ describe('picking voices', () => {
     for (const c of calls) {
       expect(c.pitch).toBeGreaterThanOrEqual(0.8);
       expect(c.pitch).toBeLessThanOrEqual(1.2);
-      expect(c.rate).toBeGreaterThanOrEqual(0.88);
-      expect(c.rate).toBeLessThanOrEqual(1);
+      expect(c.rate).toBeGreaterThanOrEqual(0.93);
+      expect(c.rate).toBeLessThanOrEqual(1.05);
     }
   });
 

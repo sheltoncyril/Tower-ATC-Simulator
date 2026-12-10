@@ -8,6 +8,18 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-10
+
+### Fixed
+- The click after every instruction you send (and when you pick a strip) was a harsh square-wave tick,
+  several times louder than anything else in the radio sound. It is now a soft, quiet tick, about a
+  twentieth of the old energy.
+- The squelch click at the start and end of each pilot call is now barely audible, a tenth of the 0.21.2
+  level, and fades in over a few milliseconds instead of starting with a hard pop.
+- Every effect, these clicks included, goes through the volume slider; that is unchanged.
+- Pilot voices are a tad faster than in 0.21.2: 0.93x to 1.05x of the device voice's own speed (was 0.88x
+  to 1x).
+
 ## [0.21.3] - 2026-12-10
 
 ### Fixed
