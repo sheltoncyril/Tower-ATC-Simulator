@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.11.2] - 2026-12-10
+## [0.12.1] - 2026-12-10
 
 ### Fixed
 - The radio log can be scrolled back. It used to jump to the bottom every frame, so earlier calls could
@@ -16,6 +16,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   jumps back to the latest. Works with the mouse wheel, touch (phone Radio tab) and the keyboard:
   Page Up / Page Down scroll it (even while typing, and from the phone Strips tab they open Radio), End
   returns to the latest.
+
+## [0.12.0] - 2026-12-10
+
+### Added
+- A **Game info** screen for debugging and bug reports: the version and commit, where the game is
+  served from, the multiplayer link (your position, direct or through the relay, relay-only test mode,
+  candidate types, round-trip time, data sent), a one-press relay test, frame rate and frame times, the
+  shift's seed and sim time, what is saved in this browser, 3D (WebGL) and other browser support, and any
+  recent errors. Open it with the info button (or `I`) during a shift, or **Game info** at the foot of
+  the menu. **Copy diagnostics** puts it all on the clipboard as plain text. Passwords, relay credentials
+  and network addresses are never shown or copied.
 
 ## [0.11.1] - 2026-12-10
 
