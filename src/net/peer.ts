@@ -13,6 +13,29 @@ export type LinkState = 'connecting' | 'open' | 'closed';
 /** How the two browsers ended up talking: straight to each other, or through a TURN relay. */
 export type LinkPath = 'direct' | 'relay' | 'unknown';
 
+/** What the info screen shows about a link. No addresses, ports or credentials. */
+export interface LinkDiagnostics {
+  connectionState: string;
+  iceState: string;
+  gatheringState: string;
+  channelState: string;
+  /** "relay" when ?relay=force limited this side to relayed paths. */
+  policy: 'all' | 'relay';
+  /** Gathered candidates by type (host, srflx, prflx, relay). */
+  localCandidates: Record<string, number>;
+  remoteCandidates: Record<string, number>;
+  localType?: string;
+  remoteType?: string;
+  /** udp or tcp between this side and the relay or the other player. */
+  protocol?: string;
+  /** How this side reaches its TURN relay (udp, tcp, tls), when relayed. */
+  relayProtocol?: string;
+  rttMs?: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+  path: LinkPath;
+}
+
 export class PeerLink {
   onMessage: (m: NetMsg) => void = () => {};
   onState: (s: LinkState) => void = () => {};
@@ -64,22 +87,56 @@ export class PeerLink {
 
   /** Whether the connected link goes through a relay (either side's). */
   async path(): Promise<LinkPath> {
+    return (await this.diagnostics()).path;
+  }
+
+  /**
+   * Connection details for the info screen: states, candidate types, protocol and round-trip time.
+   * Never addresses or credentials: candidate types and counts only.
+   */
+  async diagnostics(): Promise<LinkDiagnostics> {
+    const out: LinkDiagnostics = {
+      connectionState: this.pc.connectionState,
+      iceState: this.pc.iceConnectionState,
+      gatheringState: this.pc.iceGatheringState,
+      channelState: this.dc?.readyState ?? 'none',
+      policy: this.ice.forceRelay ? 'relay' : 'all',
+      localCandidates: {},
+      remoteCandidates: {},
+      path: 'unknown',
+    };
     try {
       const stats = await this.pc.getStats();
       let pairId: string | undefined;
       stats.forEach((r) => {
         if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
+        if (r.type === 'local-candidate' || r.type === 'remote-candidate') {
+          const bucket = r.type === 'local-candidate' ? out.localCandidates : out.remoteCandidates;
+          const t = String(r.candidateType ?? 'unknown');
+          bucket[t] = (bucket[t] ?? 0) + 1;
+        }
       });
       let pair: RTCIceCandidatePairStats | undefined;
       stats.forEach((r) => {
         if (r.type === 'candidate-pair' && (r.id === pairId || (!pairId && r.nominated && r.state === 'succeeded'))) pair = r;
       });
-      if (!pair) return 'unknown';
-      const types = [stats.get(pair.localCandidateId)?.candidateType, stats.get(pair.remoteCandidateId)?.candidateType];
-      return types.includes('relay') ? 'relay' : types.some(Boolean) ? 'direct' : 'unknown';
+      if (pair) {
+        const local = stats.get(pair.localCandidateId);
+        const remote = stats.get(pair.remoteCandidateId);
+        out.localType = local?.candidateType;
+        out.remoteType = remote?.candidateType;
+        out.protocol = local?.protocol;
+        out.relayProtocol = local?.relayProtocol;
+        if (typeof pair.currentRoundTripTime === 'number') out.rttMs = Math.round(pair.currentRoundTripTime * 1000);
+        out.bytesSent = pair.bytesSent;
+        out.bytesReceived = pair.bytesReceived;
+        const types = [out.localType, out.remoteType];
+        out.path = types.includes('relay') ? 'relay' : types.some(Boolean) ? 'direct' : 'unknown';
+      }
     } catch {
-      return 'unknown';
+      /* stats unavailable: keep the states */
     }
+    return out;
   }
 
   get open(): boolean {
