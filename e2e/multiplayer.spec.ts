@@ -134,6 +134,11 @@ test('after the link is lost, the host invites the partner back into the running
   const tBefore = await host.evaluate(() => (window as any).__atc.game.t);
   const callsBefore = await host.evaluate(() => (window as any).__atc.game.log.length);
 
+  // Dismissed, the dialog comes back from the top bar's Reconnect button.
+  await host.locator('.mp-dialog [data-mpx=close]').click();
+  await expect(host.locator('.mp-dialog')).toHaveCount(0);
+  await host.locator('[data-reconnect]').click();
+  await expect(host.locator('.mp-dialog h2')).toHaveText('Connection lost');
   await host.locator('[data-mpx=again]').click();
   await expect(host.locator('.mp-dialog h2')).toHaveText('Invite your partner back');
   await guest.locator('[data-mpx=again]').click();
