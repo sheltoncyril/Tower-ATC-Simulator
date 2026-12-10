@@ -8,6 +8,20 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-10
+
+### Changed
+- Pilot voices sound like different people on a radio, not one robot. Each aircraft keeps its own voice,
+  pitch and pace for the whole shift, picked from the voices on your device (natural and neural voices
+  first, novelty voices never). Airlines get an accent from home when the device has one: Speedbird and
+  easyJet sound British, Qantas Australian, Air India Indian, Shamrock Irish.
+- Calls are read the way pilots say them: "runway two seven left", "via Bravo, Charlie one", "QNH one zero
+  zero five", and flight numbers in group form in the US ("Southwest twelve thirty-four", FAA JO 7110.65
+  2-4-20) and digit by digit elsewhere ("Speedbird two five six").
+- Each transmission opens and closes with a squelch click and a faint radio hiss; with voices on, this
+  replaces the old notification beep. A pilot in trouble talks a little faster and higher.
+- Settings has a "Hear a sample" button to try the voices, even with pilot voices off.
+
 ## [0.13.1] - 2026-12-10
 
 ### Fixed

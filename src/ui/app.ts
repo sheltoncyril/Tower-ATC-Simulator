@@ -340,6 +340,7 @@ export class App {
             <div class="panel-body">
               <label class="switch">Sound effects <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
               <label class="switch">Pilot voices (text-to-speech) <input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}></label>
+              ${'speechSynthesis' in window ? '<div class="voice-note"><span>Each aircraft keeps its own voice, pace and accent, picked from the voices on this device.</span><button class="btn sm" type="button" id="opt-voice-test">Hear a sample</button></div>' : ''}
               <label class="field">Display style <select id="opt-style">
                 ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}" ${this.style === k ? 'selected' : ''}>${DISPLAY_STYLES[k]}</option>`).join('')}
               </select></label>
@@ -396,6 +397,8 @@ export class App {
       this.sound.voices = (e.target as HTMLInputElement).checked;
       this.saveSettings();
     };
+    const voiceTest = menu.querySelector<HTMLButtonElement>('#opt-voice-test');
+    if (voiceTest) voiceTest.onclick = () => this.sound.preview();
     const style = menu.querySelector('#opt-style') as HTMLSelectElement;
     style.onchange = () => {
       if (!isDisplayStyle(style.value)) return;
@@ -2439,8 +2442,9 @@ export class App {
       if (m.who === 'pilot') {
         const urgent = m.tone === 'emergency' && /MAYDAY|PAN PAN|rejecting/.test(m.text);
         if (urgent) this.sound.emergency();
-        else this.sound.call();
-        this.sound.say(m.text, urgent);
+        // With pilot voices on, the squelch of the transmission replaces the notification beep.
+        else if (!this.sound.voices) this.sound.call();
+        this.sound.say(m.text, urgent, undefined, { callsign: m.callsign, icao: g.icao });
       }
       if (m.who === 'sys' && m.tone === 'bad') g.over ? this.sound.crash() : this.sound.bad();
     }
