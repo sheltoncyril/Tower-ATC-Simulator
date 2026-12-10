@@ -67,13 +67,18 @@ windshear chance, LVP spacing and the ILS sensitive area rule, cells on the depa
 
 ## Multiplayer
 
-Host-authoritative. The host's browser runs `Game` and sends `game.snapshot(logFrom)` twenty
-times a second, stamped with its clock, and skips a snapshot while the channel still has 64 KB
+Host-authoritative. The host's browser runs `Game` and sends `game.snapshot(logFrom)` ten
+times a second, stamped with its clock and encoded by `net/delta.ts` as only the fields that changed
+since the last one sent, numbers rounded (a busy level: about 0.8 KB instead of 6.5 KB, some 30 MB
+an hour). It skips a snapshot while the channel still has 64 KB
 queued (a slow relay), so lag never builds up. The guest builds the same level locally (for the
 airport and renderer) and never steps it: `net/smooth.ts` holds snapshots in a small jitter buffer,
 plays them back a little in the past (one send interval plus the recent spread of arrival delays),
 applies each with `applySnapshot` when its moment comes, and slides aircraft between snapshots,
-coasting for at most 250 ms if the buffer runs dry. Guests send `Command`s; the host applies them with
+coasting for at most 250 ms if the buffer runs dry. A link that drops (`disconnected`) gets 15 s to recover by itself
+(`PeerLink` reports `interrupted`, then `open` or `closed`). Once it is lost, the host can create a
+new invite into the running shift: the welcome carries `resume`, and a fresh encoder and `sentLog = 0`
+send the guest the whole state again. Guests send `Command`s; the host applies them with
 `game.issue(cmd, role)`, which refuses commands outside the sender's position (`roles.ts`).
 Signalling is two pasted codes (offer and answer with all ICE candidates), so no game server is
 needed. `net/ice.ts` builds the ICE server list: public STUN, the player's own TURN relay if saved,

@@ -7,6 +7,7 @@ import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
 import { customRelayError, loadCustomRelay, saveCustomRelay } from '../net/ice';
 import { PeerLink } from '../net/peer';
+import { SnapDecoder, SnapEncoder } from '../net/delta';
 import { SnapBuffer } from '../net/smooth';
 import type { NetMsg } from '../net/protocol';
 import { debrief } from '../sim/debrief';
@@ -26,8 +27,8 @@ import { VERSION, compatibleVersions, versionLabel } from '../version';
 const RELEASES_URL = 'https://github.com/sheltoncyril/Tower-ATC-Simulator/releases';
 
 const SPEEDS = [0, 1, 2, 4, 8];
-/** Multiplayer: the host sends a snapshot this often, 20 a second (ms)... */
-const SNAP_MS = 50; // (checked with 8 ms slack, so a 60 Hz frame clock does not stretch it to 67)
+/** Multiplayer: the host sends a snapshot this often, 10 a second (ms); the guest smooths in between... */
+const SNAP_MS = 100; // (checked with 8 ms slack, so a 60 Hz frame clock does not stretch it)
 /** ...unless this many bytes are still waiting to go out on the link. */
 const SNAP_BACKLOG = 64 * 1024;
 const BEST_KEY = 'tower-atc-best';
@@ -168,7 +169,11 @@ export class App {
   /** Which controller position this player works (solo does both). */
   private role: Role = 'solo';
   /** Multiplayer session: the host simulates and streams snapshots; the guest mirrors them. */
-  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer } | null = null;
+  /** The last multiplayer session, so either side can bring the other back after the link is lost. */
+  private lastSession: { mode: 'host' | 'guest'; levelId: string; hostRole: Role; guestRole: Role } | null = null;
+  /** The link dropped and WebRTC is trying to recover it. */
+  private linkShaky = false;
+  private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer; enc?: SnapEncoder; dec?: SnapDecoder } | null = null;
   private dom!: {
     canvas: HTMLCanvasElement;
     map: HTMLElement;
@@ -254,6 +259,8 @@ export class App {
       history.back();
       return;
     }
+    // Leaving the shift ends any chance to bring a lost partner back into it.
+    if (!this.net) this.lastSession = null;
     this.autosave(true);
     const g = this.game;
     this.suspended = g && !this.net && !this.replay && !g.over && !g.won ? g : null;
@@ -491,7 +498,8 @@ export class App {
     obs.observe(this.root, { childList: true });
     (d.querySelector('[data-mpx=close]') as HTMLElement).onclick = () => {
       d.remove();
-      if (!this.game) {
+      // Leaving setup (or a reconnect that never connected) ends that half-made link.
+      if (!this.game || (this.net && !this.net.link.open)) {
         this.net?.link.close();
         this.net = null;
       }
@@ -499,13 +507,15 @@ export class App {
     return d;
   }
 
-  private showHostDialog(): void {
+  /** Host a new shift, or with `resume`, invite the partner back into the shift that is running. */
+  private showHostDialog(resume?: { hostRole: Role; guestRole: Role }): void {
     if (!PeerLink.supported()) return void this.mpDialog('<h2>Multiplayer</h2><p>This browser does not support WebRTC data channels.</p>');
     const levels = LEVELS.filter((l) => !l.tutorial);
     const d = this.mpDialog(`
-      <h2>Host a shift</h2>
-      <label>Shift <select class="mp-level">${levels.map((l) => `<option value="${l.id}">${esc(l.airport)} · ${esc(l.title)}</option>`).join('')}</select></label>
-      <label>You work <select class="mp-role"><option value="tower">Tower (runways)</option><option value="ground">Ground (taxiways)</option></select></label>
+      <h2>${resume ? 'Invite your partner back' : 'Host a shift'}</h2>
+      ${resume ? `<p>The shift keeps running while you reconnect. Your partner rejoins as ${ROLE_NAMES[resume.guestRole]}.</p>` : ''}
+      <label${resume ? ' class="hidden"' : ''}>Shift <select class="mp-level">${levels.map((l) => `<option value="${l.id}">${esc(l.airport)} · ${esc(l.title)}</option>`).join('')}</select></label>
+      <label${resume ? ' class="hidden"' : ''}>You work <select class="mp-role"><option value="tower">Tower (runways)</option><option value="ground">Ground (taxiways)</option></select></label>
       <button class="btn primary" data-mpx="invite">Create invite code</button>
       <div class="mp-step hidden" data-step="2">
         <p><b>1.</b> Send this invite code to your partner:</p>
@@ -524,18 +534,21 @@ export class App {
       status.textContent = 'Creating invite…';
       try {
         const { link, invite } = await PeerLink.host();
-        const level = levelById((d.querySelector('.mp-level') as HTMLSelectElement).value);
-        const hostRole = (d.querySelector('.mp-role') as HTMLSelectElement).value as Role;
-        const guestRole: Role = hostRole === 'tower' ? 'ground' : 'tower';
-        this.net = { mode: 'host', link, sentLog: 0, lastSnap: 0, guestRole };
+        const level = resume && this.game ? this.game.level : levelById((d.querySelector('.mp-level') as HTMLSelectElement).value);
+        const hostRole = resume?.hostRole ?? ((d.querySelector('.mp-role') as HTMLSelectElement).value as Role);
+        const guestRole: Role = resume?.guestRole ?? (hostRole === 'tower' ? 'ground' : 'tower');
+        this.net = { mode: 'host', link, sentLog: 0, lastSnap: 0, guestRole, enc: new SnapEncoder() };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = invite;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
         status.textContent = withNote('Waiting for the reply code…', link.ice.note);
         link.onState = (st) => {
           if (st === 'open') {
             d.remove();
+            link.onState = (s) => this.onLinkState(s);
             this.role = hostRole;
-            this.start(level);
+            this.lastSession = { mode: 'host', levelId: level.id, hostRole, guestRole };
+            if (resume && this.game) this.resumeAsHost();
+            else this.start(level);
             this.reportLinkPath();
           } else if (st === 'closed') this.onNetClosed();
         };
@@ -575,14 +588,16 @@ export class App {
         (e.target as HTMLButtonElement).disabled = true;
         status.textContent = 'Creating reply…';
         const { link, reply } = await PeerLink.join((d.querySelector('.mp-invite') as HTMLTextAreaElement).value);
-        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo', snaps: new SnapBuffer() };
+        this.net = { mode: 'guest', link, sentLog: 0, lastSnap: 0, guestRole: 'solo', snaps: new SnapBuffer(), dec: new SnapDecoder() };
         (d.querySelector('.mp-code') as HTMLTextAreaElement).value = reply;
         d.querySelector('[data-step="2"]')!.classList.remove('hidden');
         status.textContent = withNote('Waiting for the host to connect…', link.ice.note);
         link.onMessage = (m) => this.onNetMessage(m);
         link.onState = (st) => {
-          if (st === 'open') status.textContent = 'Connected. Waiting for the host to start…';
-          else if (st === 'closed') this.onNetClosed();
+          if (st === 'open') {
+            status.textContent = 'Connected. Waiting for the host to start…';
+            link.onState = (s) => this.onLinkState(s);
+          } else if (st === 'closed') this.onNetClosed();
         };
       } catch (err) {
         (e.target as HTMLButtonElement).disabled = false;
@@ -599,7 +614,11 @@ export class App {
       if (m.t === 'welcome') {
         this.root.querySelector('.mp-dialog')?.remove();
         this.role = m.role;
+        this.lastSession = { mode: 'guest', levelId: m.levelId, hostRole: m.hostRole, guestRole: m.role };
+        // A fresh game either way: on a rejoin the host's first snapshot brings the whole shift back.
         this.start(levelById(m.levelId));
+        // (The radio log is the host's, so say this outside it.)
+        if (m.resume) this.feedback('Rejoined the shift. Everything is back in step with the host.', 'ok');
         this.reportLinkPath();
         if (!m.version || !compatibleVersions(m.version, VERSION)) {
           const host = m.version ? `v${m.version}` : 'an older version';
@@ -609,6 +628,9 @@ export class App {
         // A host that stamps its snapshots gets smooth playback; an older one is mirrored as it lands.
         if (m.w !== undefined && net.snaps) net.snaps.push(m.s, m.w, performance.now());
         else this.game.applySnapshot(m.s);
+      } else if (m.t === 'snapd' && net.dec && net.snaps) {
+        // Decode even before the game starts: every delta builds on the one before.
+        net.snaps.push(net.dec.decode(m.d), m.w, performance.now());
       } else if (m.t === 'result' && this.game) {
         this.feedback(m.r.ok ? `✓ ${m.r.message}` : m.r.message, m.r.ok ? 'ok' : 'bad');
       }
@@ -631,14 +653,65 @@ export class App {
     });
   }
 
+  /** A connected link wobbles: say so, and say when it is back. */
+  private onLinkState(st: 'connecting' | 'open' | 'interrupted' | 'closed'): void {
+    if (st === 'closed') return this.onNetClosed();
+    // The guest's radio log is the host's copy, so the guest hears about its link outside it.
+    const say = (text: string, good: boolean) =>
+      this.net?.mode === 'guest' ? this.feedback(text, good ? 'ok' : 'bad') : this.game?.sys(text, good ? 'good' : 'warn');
+    if (st === 'interrupted' && !this.linkShaky) {
+      this.linkShaky = true;
+      say('Connection to the other controller interrupted. Reconnecting…', false);
+    } else if (st === 'open' && this.linkShaky) {
+      this.linkShaky = false;
+      // Snapshots held up by the gap arrive in a burst: judge the link afresh from here.
+      this.net?.snaps?.resetTiming();
+      say('Connection to the other controller restored.', true);
+    }
+  }
+
+  /** The link is gone: offer to bring the other controller back into this shift. */
+  private showLostDialog(): void {
+    const s = this.lastSession;
+    if (!s) return;
+    const host = s.mode === 'host';
+    const d = this.mpDialog(`
+      <h2>Connection lost</h2>
+      <p>${host ? 'The shift keeps running and you are working both positions. Create a new invite code to bring your partner back in.' : 'You are working both positions on your own copy for now. Ask the host for a new invite code, then rejoin their shift.'}</p>
+      <button class="btn primary" data-mpx="again">${host ? 'Invite again' : 'Rejoin'}</button>`);
+    (d.querySelector('[data-mpx=close]') as HTMLElement).textContent = 'Keep playing solo';
+    (d.querySelector('[data-mpx=again]') as HTMLElement).onclick = () => {
+      if (host) this.showHostDialog({ hostRole: s.hostRole, guestRole: s.guestRole });
+      else this.showJoinDialog();
+    };
+  }
+
+  /** Host: the partner is back. Send the running shift over from scratch. */
+  private resumeAsHost(): void {
+    const net = this.net;
+    const g = this.game;
+    if (!net || !g) return;
+    // Deltas build on what the guest holds: start over from a full snapshot and the whole radio log.
+    net.enc = new SnapEncoder();
+    net.sentLog = 0;
+    net.lastSnap = 0;
+    net.link.onMessage = (m) => this.onNetMessage(m);
+    this.stripSig = '';
+    net.link.send({ t: 'welcome', levelId: g.level.id, role: net.guestRole, hostRole: this.role, version: VERSION, resume: true });
+    g.sys(`${ROLE_NAMES[net.guestRole]} is back on frequency.`, 'good');
+  }
+
   private onNetClosed(): void {
     if (!this.net) return;
     const hadRelay = this.net.link.ice.relay !== 'none';
     this.net = null;
+    this.linkShaky = false;
     if (this.game) {
       this.feedback('Connection to the other controller lost. You are now working both positions.', 'bad');
+      this.game.sys('Connection to the other controller lost. You are working both positions until you reconnect.', 'warn');
       this.role = 'solo';
       this.stripSig = '';
+      if (this.lastSession && !this.game.over && !this.game.won) this.showLostDialog();
     } else {
       const st = this.root.querySelector('.mp-dialog .mp-status');
       if (st)
@@ -778,6 +851,9 @@ export class App {
     this.resizeObs = new ResizeObserver(() => this.onResize());
     this.resizeObs.observe(this.dom.map);
     this.bindInput(wrap);
+    this.dom.top.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('[data-reconnect]')) this.showLostDialog();
+    });
     if (!this.speech.available()) this.dom.mic.style.display = 'none';
     if (window.matchMedia('(max-width: 700px)').matches) this.dom.input.placeholder = 'Type an instruction';
     this.unread = 0;
@@ -1829,12 +1905,14 @@ export class App {
       if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
       this.rec.record(g);
     }
-    // Twenty snapshots a second (about 130 KB/s). If the link (a slow relay, say) has not sent the last ones yet, skip
+    // Ten compact snapshots a second (src/net/delta.ts), only over an open link: a delta that is
+    // never delivered would leave the guest's copy missing fields. If the link (a slow relay, say) has not sent the last ones yet, skip
     // this one rather than queue it: a queue only makes the guest's picture later and later. The
     // next snapshot still carries every radio message since the last one sent.
-    if (this.net?.mode === 'host' && now - this.net.lastSnap >= SNAP_MS - 8 && this.net.link.buffered < SNAP_BACKLOG) {
+    if (this.net?.mode === 'host' && this.net.link.open && now - this.net.lastSnap >= SNAP_MS - 8 && this.net.link.buffered < SNAP_BACKLOG) {
       this.net.lastSnap = now;
-      this.net.link.send({ t: 'snap', s: g.snapshot(this.net.sentLog), w: now });
+      const s = g.snapshot(this.net.sentLog);
+      this.net.link.send(this.net.enc ? { t: 'snapd', d: this.net.enc.encode(s), w: now } : { t: 'snap', s, w: now });
       this.net.sentLog = g.log.length;
     }
     if (this.selected && !g.byCallsign(this.selected) && !(this.selected === OPS_CALLSIGN && g.inspection)) this.selected = null;
@@ -1911,7 +1989,9 @@ export class App {
     const html = `<span class="ro clock"><small>Local</small><b>${hh}:${mm}:${ss}</b></span>
       <span class="ro"><small>Score</small><b class="${g.score < 0 ? 'neg' : ''}">${Math.round(g.score)}</b></span>
       <span class="ro"><small>Flights</small><b>${g.completed}<i>/${g.level.tutorial ? '3' : g.level.goal}</i></b></span>
-      <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? '' : ' (offline)'}</span>` : ''}`;
+      <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? (this.linkShaky ? ' (reconnecting…)' : '') : ' (offline)'}</span>` : ''}${
+      !this.net && this.lastSession && !g.over && !g.won ? '<button class="role-badge" data-reconnect title="Bring the other controller back into this shift">Reconnect</button>' : ''
+    }`;
     if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
     this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
       const on = +b.dataset.speed! === this.speedIdx;
