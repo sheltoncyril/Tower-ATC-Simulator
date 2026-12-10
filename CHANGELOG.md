@@ -8,13 +8,24 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.11.2] - 2026-12-10
+## [0.12.2] - 2026-12-10
 
 ### Fixed
 - Holding a push (H) before taxiing traffic reached it still cost 30 points when that traffic stopped
   for the tug standing in the taxilane. A held push is a known, stationary obstruction: the taxiing
   aircraft now stops short and asks for instructions, with no penalty, and resuming the push (P) with it
   already stopped is not a conflict either.
+
+## [0.12.0] - 2026-12-10
+
+### Added
+- A **Game info** screen for debugging and bug reports: the version and commit, where the game is
+  served from, the multiplayer link (your position, direct or through the relay, relay-only test mode,
+  candidate types, round-trip time, data sent), a one-press relay test, frame rate and frame times, the
+  shift's seed and sim time, what is saved in this browser, 3D (WebGL) and other browser support, and any
+  recent errors. Open it with the info button (or `I`) during a shift, or **Game info** at the foot of
+  the menu. **Copy diagnostics** puts it all on the clipboard as plain text. Passwords, relay credentials
+  and network addresses are never shown or copied.
 
 ## [0.11.1] - 2026-12-10
 

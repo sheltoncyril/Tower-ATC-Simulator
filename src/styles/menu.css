@@ -98,3 +98,5 @@
 .resume .rs-btns { display: flex; gap: var(--s-2); }
 .settings .storage-note { margin-top: var(--s-2); font-size: var(--fs-xs); color: var(--text-3); }
 .settings #opt-reset { margin-top: var(--s-2); align-self: flex-start; }
+.menu-foot .info-btn { margin-left: auto; color: var(--text-3); }
+.menu-foot .info-btn:hover, .menu-foot .info-btn:focus-visible { color: var(--text-1); }
