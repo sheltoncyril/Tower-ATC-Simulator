@@ -8,6 +8,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-10
+
+### Fixed
+- Holding a push (H) before taxiing traffic reached it still cost 30 points when that traffic stopped
+  for the tug standing in the taxilane. A held push is a known, stationary obstruction: the taxiing
+  aircraft now stops short and asks for instructions, with no penalty, and resuming the push (P) with it
+  already stopped is not a conflict either.
+
 ## [0.11.0] - 2026-12-10
 
 ### Changed
