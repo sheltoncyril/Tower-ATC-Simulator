@@ -8,6 +8,26 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-10
+
+### Added
+- A beginner's guide for people who have never seen a control tower. The help button is now a labelled
+  **Guide** button (or press **?**), with pages you move through by clicking or with the arrow keys:
+  Start here (what a tower controller does and the life of an arriving and a departing flight, step by
+  step), Map key (every symbol and colour on the map, drawn in the map's own colours), Flight strips
+  (each part of a strip and every status code such as `RDY 27`, `LUAW 27`, `CLR RWY`), Instructions
+  (what each instruction does and when to use it, with radio examples), Weather box (the live METAR
+  decoded group by group in plain words), Words and abbreviations (a glossary), Points and penalties, and
+  Keyboard. The shift pauses while it is open and **?** reopens it on the last page.
+- Clickable legends where you need them: a **Map key** button under the zoom controls, a **Decode**
+  button on the weather box, a "What do strips mean?" link under the strips, an "Open the guide" button
+  on every tutorial step, and a "New to air traffic control?" button at the top of the menu's How to play.
+- Hovering any instruction button now says what it does, not only its name and key.
+
+### Changed
+- The tutorial explains more before asking you to act: two new reading steps (the map, then a flight
+  strip) and plainer words for terms like hold line, go around and readback.
+
 ## [0.14.0] - 2026-12-10
 
 ### Changed
