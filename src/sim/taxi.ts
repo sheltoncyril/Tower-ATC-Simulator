@@ -1075,8 +1075,9 @@ export class TaxiRules {
         const ok = this.canHoldFor(ac, x);
         if (!ok.ok) return unable(`we are already on ${ok.twy} facing the ${this.describe(x)}, it will have to give way`);
         // "Follow" needs traffic going our way; one crossing our route or coming toward us can't be followed.
-        const rel = cmd.kind === 'follow' ? this.relation(ac, x) : null;
-        if (rel === 'crossing' || rel === 'headOn') return unable(`we can't follow the ${this.describe(x)}, it is ${rel === 'headOn' ? 'coming toward us' : 'crossing our route'}. ${this.g.icao ? 'Give way to it' : 'Behind it'}?`);
+        const rel = this.relation(ac, x);
+        if (!rel) return unable(`the ${this.describe(x)} is not on our way`);
+        if (cmd.kind === 'follow' && (rel === 'crossing' || rel === 'headOn')) return unable(`we can't follow the ${this.describe(x)}, it is ${rel === 'headOn' ? 'coming toward us' : 'crossing our route'}. ${this.g.icao ? 'Give way to it' : 'Behind it'}?`);
         const loop = this.circularWait(ac, x);
         if (loop) {
           const last = loop[loop.length - 1];

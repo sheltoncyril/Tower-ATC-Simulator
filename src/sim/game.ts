@@ -1016,7 +1016,9 @@ export class Game {
     // Another runway for an aircraft on final: a new landing clearance or "runway (number) approved, continue".
     const switching = (cmd.kind === 'clearLand' || cmd.kind === 'continueApproach') && ac.phase === 'final' && !!cmd.runway && cmd.runway.toUpperCase() !== ac.runway.name;
     // "Follow" traffic that can't be followed (crossing, head-on) gets the pilot's reason (taxi.ts relation()).
-    const following = cmd.kind === 'follow' && ac.phase === 'taxi';
+    // A typed sequencing instruction naming its traffic is checked against that traffic, not against
+    // the default offer for the nearest one.
+    const following = ac.phase === 'taxi' && (cmd.kind === 'follow' || (!!cmd.traffic && (cmd.kind === 'behind' || cmd.kind === 'giveWay')));
     if (!amending && !following && !(switching && ac.emergency) && !this.available(ac).includes(cmd.kind)) {
       if (cmd.kind === 'clearTakeoff' && ac.phase === 'taxi' && ac.kind === 'departure' && !ac.takeoffCleared) {
         const why = this.takeoffWhileTaxiing(ac);

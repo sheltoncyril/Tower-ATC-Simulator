@@ -174,5 +174,19 @@ describe('which sequencing words are offered depends on how the traffic meets th
     expect(g.suggestions(a).traffic).toBe(x.callsign);
     expect(g.available(a)).toEqual(expect.arrayContaining(['follow', 'behind']));
   });
-});
 
+  it('typed instructions are checked against the traffic they name, not the default one', () => {
+    const g = quietGame('san-day', { readbackErrorChance: 0 });
+    const lead = place(g, g.spawnDeparture()!, ['BW', 'B5', 'B4', 'B3'], 250);
+    const a = place(g, g.spawnDeparture()!, ['BW', 'B5', 'B4', 'B3'], 100);
+    const joining = place(g, g.spawnDeparture()!, ['HB4', 'B4', 'B3']);
+    expect(g.taxiRelation(a, joining)).toBe('merging');
+    // "Behind" the joining aircraft works even though the nearest traffic (the lead) only offers follow.
+    expect(g.issue({ callsign: a.callsign, kind: 'behind', traffic: joining.callsign }).ok).toBe(true);
+    expect(a.sequence?.cs).toBe(joining.callsign);
+    // Traffic behind us is no traffic to follow: queried, nothing set.
+    expect(g.issue({ callsign: lead.callsign, kind: 'follow', traffic: a.callsign }).ok).toBe(false);
+    expect(pilotSaid(g, lead).at(-1)).toMatch(/is not on our way/);
+    expect(lead.sequence ?? null).toBeNull();
+  });
+});
