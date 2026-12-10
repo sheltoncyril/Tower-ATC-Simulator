@@ -8,6 +8,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-10
+
+### Fixed
+- Multiplayer no longer gives up on a short network blip. The game shows "Reconnecting…" and waits up to
+  15 seconds for the link to come back by itself.
+- If the link is lost for good, the host can invite the other player back into the same running shift
+  ("Invite again", or the Reconnect button at the top). The other player rejoins with everything back in
+  step, including the whole radio log.
+
 ## [0.11.0] - 2026-12-10
 
 ### Changed

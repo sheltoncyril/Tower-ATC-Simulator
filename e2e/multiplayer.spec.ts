@@ -85,3 +85,60 @@ test('connection settings keep an own TURN relay in this browser', async ({ page
   await page.locator('[data-mpx=relay-clear]').click();
   expect(await page.evaluate(() => localStorage.getItem('atc.customRelay'))).toBeNull();
 });
+
+test('after the link is lost, the host invites the partner back into the running shift', async ({ browser }) => {
+  const ctxA = await browser.newContext();
+  const ctxB = await browser.newContext();
+  const host = await ctxA.newPage();
+  const guest = await ctxB.newPage();
+  const errors: string[] = [];
+  for (const p of [host, guest]) p.on('pageerror', (e) => errors.push(e.message));
+  for (const p of [host, guest]) await p.route('https://jetway.h0ld.me/**', (r) => r.abort());
+
+  /** Exchange the two codes; the host dialog must already be showing its invite button. */
+  const pair = async () => {
+    await host.locator('[data-mpx=invite]').click();
+    const invite = host.locator('.mp-code');
+    await expect(invite).toHaveValue(/^ATC1\./, { timeout: 15_000 });
+    await guest.locator('.mp-invite').fill(await invite.inputValue());
+    await guest.locator('[data-mpx=reply]').click();
+    const reply = guest.locator('.mp-code');
+    await expect(reply).toHaveValue(/^ATC1\./, { timeout: 15_000 });
+    await host.locator('.mp-reply').fill(await reply.inputValue());
+    await host.locator('[data-mpx=connect]').click();
+  };
+
+  await host.goto('/');
+  await host.locator('[data-mp=host]').click();
+  await host.locator('.mp-level').selectOption('san-day');
+  await host.locator('.mp-role').selectOption('tower');
+  await guest.goto('/');
+  await guest.locator('[data-mp=join]').click();
+  await pair();
+  await expect(guest.locator('.role-badge')).toHaveText(/Ground/, { timeout: 20_000 });
+
+  // The link drops for good (the data channel closes on both ends).
+  await guest.evaluate(() => (window as any).__atc.net.link.dc.close());
+  await expect(host.locator('.mp-dialog h2')).toHaveText('Connection lost', { timeout: 10_000 });
+  await expect(guest.locator('.mp-dialog h2')).toHaveText('Connection lost', { timeout: 10_000 });
+  // The host keeps the shift running meanwhile, with its radio log.
+  const tBefore = await host.evaluate(() => (window as any).__atc.game.t);
+  const callsBefore = await host.evaluate(() => (window as any).__atc.game.log.length);
+
+  await host.locator('[data-mpx=again]').click();
+  await expect(host.locator('.mp-dialog h2')).toHaveText('Invite your partner back');
+  await guest.locator('[data-mpx=again]').click();
+  await pair();
+
+  await expect(guest.locator('.role-badge')).toHaveText(/^Ground$/, { timeout: 20_000 });
+  await expect(host.locator('.role-badge')).toHaveText(/^Tower$/);
+  // Same shift, not a new one: the clock carried on, and the guest has the whole radio log again.
+  await expect.poll(async () => guest.evaluate(() => (window as any).__atc.game.t), { timeout: 10_000 }).toBeGreaterThan(tBefore);
+  await expect
+    .poll(async () => guest.evaluate(() => (window as any).__atc.game.log.length), { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(callsBefore);
+  await expect.poll(async () => guest.evaluate(() => (window as any).__atc.game.log.some((m: any) => /Ground is back on frequency/.test(m.text))), { timeout: 10_000 }).toBe(true);
+  expect(errors).toEqual([]);
+  await ctxA.close();
+  await ctxB.close();
+});
