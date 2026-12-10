@@ -22,6 +22,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   off or cross) costs 150 points, and a takeoff or landing reaching it ends the shift. Leaving it waiting
   with the runway free for 45 seconds counts as a delayed inspection.
 
+## [0.12.3] - 2026-12-10
+
+### Fixed
+- The radio log can be scrolled back. It used to jump to the bottom every frame, so earlier calls could
+  not be read. Now it stays where you scrolled while new calls arrive, and a "new" button counts them and
+  jumps back to the latest. Works with the mouse wheel, touch (phone Radio tab) and the keyboard:
+  Page Up / Page Down scroll it (even while typing, and from the phone Strips tab they open Radio), End
+  returns to the latest.
+
 ## [0.12.2] - 2026-12-10
 
 ### Fixed
