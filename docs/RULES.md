@@ -504,7 +504,12 @@ Simulator rules:
   (Doc 4444 4.5.7.5.1.1). The runway-only restriction of 12.2.7 is about line-up and does not apply to a
   push; at US airports this is ramp wording, as P1. The crew waits for the named aircraft however far
   away it still is, then pushes. Offered only while traffic will pass behind; a typed one naming traffic
-  that will not pass behind is refused.
+  that will not pass behind is refused. Telling the traffic it waits for to give way to / follow / pass
+  behind the pushing aircraft would have each wait for the other: that pilot queries it ("confirm give
+  way to the ...? We understood the ... was told to push back after we pass"), the instruction is not
+  taken and it costs **-20** (`conflictingInstruction`, as §5's circular waits; smaller than a
+  see-and-avoid stop). A plain "pushback approved" (**P**) on a conditional push drops the condition, so
+  such a wait can always be broken.
 - **P10 (wait timer).** The strip's wait timer counts only while the crew waits for the controller:
   asking for push, push held, ready to taxi. It does not run while the tug connects, pushes, the
   engines start, or a conditional push waits for its traffic (before, it ran from the approval and
