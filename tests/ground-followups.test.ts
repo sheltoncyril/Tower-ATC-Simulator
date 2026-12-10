@@ -112,6 +112,26 @@ describe('hold a push and resume it', () => {
     expect(runUntil(g, () => ac.push!.state === 'ready', 300)).toBe(true);
   });
 
+  it('a push held mid-way before taxiing traffic gets there: the traffic stops and asks, no penalty, also after P resumes it', () => {
+    const g = sanWithPush();
+    const dep = departureAt(g, 'G25');
+    g.issue({ callsign: dep.callsign, kind: 'pushback' });
+    runUntil(g, () => dep.push!.state === 'pushing', TUG_CONNECT + 2);
+    runUntil(g, () => false, 5);
+    g.issue({ callsign: dep.callsign, kind: 'holdPosition' });
+    expect(dep.push!.state).toBe('held');
+    const arr = arrivalTaxiing(g, 'G20');
+    expect(runUntil(g, () => pilotSaid(g, arr).some((t) => /request instructions/.test(t)), 300)).toBe(true);
+    expect(arr.speed).toBe(0);
+    expect(pilotSaid(g, arr).at(-1)).toMatch(/holding short of .* stopped on its push from Gate 25, request instructions\.$/);
+    expect(g.scoreEvents.filter((e) => e.rule === 'groundConflict')).toEqual([]);
+    g.issue({ callsign: dep.callsign, kind: 'pushback' });
+    runUntil(g, () => dep.push!.state === 'ready', 300);
+    g.issue({ callsign: dep.callsign, kind: 'taxi' });
+    expect(runUntil(g, () => arr.phase === 'parked', 600)).toBe(true);
+    expect(g.scoreEvents.filter((e) => e.rule === 'groundConflict')).toEqual([]);
+  });
+
   it('held pushes are not offered "hold position" again, and a held push still blocks the lane spot for others', () => {
     const g = sanWithPush();
     const ac = departureAt(g, 'G23');

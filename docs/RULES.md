@@ -489,7 +489,11 @@ Simulator rules:
 - **P8 (hold a push, added in v0.8.0).** A push that is approved (tug connecting, or waiting for traffic)
   or under way can be stopped with "hold position" (key **H**; ICAO 1.4.8 e reply "HOLDING", FAA
   "holding position"): the tug stops where it is. "Pushback approved" (**P**) again resumes it; the tug is
-  already connected, so the push goes on within a second. A held push still blocks its taxilane spot.
+  already connected, so the push goes on within a second. A held push still blocks its taxilane spot:
+  taxiing traffic stops short of it and asks for instructions ("holding short of the Iberia Airbus 320
+  stopped on its push from Stand 57, request instructions"), with no `groundConflict` penalty, because the
+  controller stopped the push before the traffic got there. Resuming it while that traffic is already
+  stopped is not a conflict either. Only a push still moving when the traffic has to stop is penalised (P4).
 - **P9 (conditional push).** "Behind the (traffic) passing behind, pushback approved behind" (ICAO) /
   "behind the (traffic), push back approved" (US ramp wording), key **Y**, typed "DAL45 behind UAL12 push
   back approved". It follows the order of a conditional clearance in Doc 4444 12.2.7 / SERA.8015(ec)
