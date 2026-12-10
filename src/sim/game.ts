@@ -410,6 +410,8 @@ export const FIRE_RESPONSE = 90;
 /** The controller should press the crash alarm within this many seconds of the crew's request. */
 export const FIRE_ALERT_GRACE = 30;
 const KT = 1.94384;
+/** Traffic leaving the runway less than this far ahead of a fast departure is a near collision, not a save. */
+const NEAR_MISS_GAP = 300;
 /**
  * Bird strikes on the climb-out. FAA/USDA Wildlife Strike Report 1990–2025: 47.2 strikes per 100,000
  * movements at Part 139 airports in 2025, 34% of bird strikes during departure, 71% below 500 ft: about
@@ -473,6 +475,8 @@ export const PENALTY = {
   unnecessaryStop: -60,
   /** The same at 80 kt or more: a high-energy stop risks an overrun, burst tyres and a brake fire. */
   unnecessaryHighSpeedStop: -150,
+  /** Traffic on the runway ahead of a rolling departure (stopped in time; reaching it is a serious incident). */
+  runwayIncursion: -150,
   /** The crew asked for fire services and the controller did not alert them within 30 s. */
   fireLate: -100,
   /** FAA 3-10-6: no anticipating separation while traffic is in line up and wait. */
@@ -649,6 +653,11 @@ export class Game {
   private emergencyForNextDeparture: EmergencyKind | null = null;
   private liftoffs: Liftoff[] = [];
   private sepPairs = new Map<string, number>();
+  /**
+   * Traffic on the runway ahead of a departure that is already rolling: the controller can still stop the
+   * takeoff (7110.65 3-9-11; Doc 4444 7.4.1.4.1). Keyed "rolling id-intruder id".
+   */
+  private incursions = new Map<string, { a: number; b: number; t: number; gap: number }>();
   private validExits = new Map<string, { runwayNode: string; hold: string }[]>();
   private usedCallsigns = new Set<string>();
 
@@ -3758,6 +3767,16 @@ export class Game {
         // In the way: any part over the runway, or inside the protected strip and not leaving it (an
         // aircraft past the hold line on its way in is an incursion; one turning off beyond the edge is not).
         if (this.overRunway(ra, b) || (inRunwayStrip(ra, b.pos) && !this.leavingRunway(ra, b))) {
+          // A takeoff can still be stopped: a penalty now, a serious incident only if it reaches the traffic.
+          if (a.kind === 'departure' && (a.phase === 'takeoff' || a.phase === 'stopped')) {
+            const key = `${a.id}-${b.id}`;
+            if (!this.incursions.has(key)) {
+              this.incursions.set(key, { a: a.id, b: b.id, t: this.t, gap });
+              this.penalize(b, 'runwayIncursion', `Runway incursion: ${b.callsign} on runway ${this.activeName.get(ra.id)} ahead of ${a.callsign}, which is ${a.phase === 'takeoff' ? 'taking off' : 'stopping'}`);
+              if (a.phase === 'takeoff') this.sys(`RUNWAY INCURSION: ${b.callsign} is on the runway ${Math.round(Math.max(0, gap))} m ahead of ${a.callsign}. Stop the takeoff now (S)!`, 'bad');
+            }
+            continue;
+          }
           const what = a.phase === 'takeoff' ? 'taking off' : 'landing';
           const blind = a.flags.has('blindLanding')
             ? ` In ${Math.round(this.wx.state.visibilityM)} m visibility the crew of ${a.callsign} could not see ${b.callsign}: you had to send it around.`
@@ -3772,6 +3791,7 @@ export class Game {
         }
       }
     }
+    if (this.resolveIncursions()) return;
     // Collisions and airborne separation.
     for (let i = 0; i < acs.length; i++) {
       for (let j = i + 1; j < acs.length; j++) {
@@ -3805,6 +3825,63 @@ export class Game {
         }
       }
     }
+  }
+
+  /**
+   * Follow each incursion ahead of a takeoff: stopped short of the traffic is a save, the traffic clearing
+   * the runway in time ends it, and reaching the traffic (on the ground or overflying it below 200 ft) is a
+   * serious incident. Returns true when the game ended.
+   */
+  private resolveIncursions(): boolean {
+    for (const [key, inc] of this.incursions) {
+      const a = this.aircraft.find((x) => x.id === inc.a);
+      const b = this.aircraft.find((x) => x.id === inc.b);
+      if (!a || !b) {
+        this.incursions.delete(key);
+        continue;
+      }
+      const ra = runwayById(this.airport, a.runwayId);
+      const gap = this.alongFrom(a.runway, b.pos) - this.alongFrom(a.runway, a.pos);
+      const inWay = !this.isAirborne(b) && b.phase !== 'parked' && (this.overRunway(ra, b) || (inRunwayStrip(ra, b.pos) && !this.leavingRunway(ra, b)));
+      if (a.phase === 'stopped' && a.speed === 0 && gap > 0) {
+        this.incursions.delete(key);
+        this.sys(`${a.callsign} stopped ${Math.round(gap)} m short of ${b.callsign}: collision avoided.`, 'good');
+        continue;
+      }
+      if (!inWay) {
+        this.incursions.delete(key);
+        // Cleared only just in front of a fast-moving departure: a collision narrowly avoided (ICAO severity A).
+        // Measured to where the traffic was on the runway.
+        const last = inc.gap - a.speed * this.stepDt;
+        if (last > 0 && last < NEAR_MISS_GAP && a.speed > 20 && !(this.isAirborne(a) && a.alt >= 60)) {
+          this.gameOver(
+            'Runway incursion',
+            `${this.who(b)} cleared runway ${this.activeName.get(ra.id)} only ${Math.round(last)} m ahead of ${a.callsign} at ${Math.round(a.speed * KT)} kt: a collision narrowly avoided. Once traffic is on the runway ahead of a takeoff, stop it: "cancel takeoff clearance" / "stop immediately" (7110.65 3-9-11, Doc 4444 12.3.4.11).`,
+            [a, b],
+            b.pos,
+          );
+          return true;
+        }
+        this.sys(`${b.callsign} is clear of runway ${this.activeName.get(ra.id)}.`, 'warn');
+        continue;
+      }
+      inc.gap = gap;
+      if (gap <= 40) {
+        if (this.isAirborne(a) && a.alt >= 60) {
+          this.incursions.delete(key);
+          continue;
+        }
+        const how = this.isAirborne(a) ? `overflew ${b.callsign} at ${Math.round(a.alt * 3.28084)} ft` : `reached ${b.callsign} on the runway`;
+        this.gameOver(
+          'Runway incursion',
+          `${this.who(b)} was on runway ${this.activeName.get(ra.id)}, ${this.placeName(b.pos)}, and ${a.callsign}, taking off, ${how}. Once traffic is on the runway ahead of a takeoff, stop it: "cancel takeoff clearance" / "stop immediately" (7110.65 3-9-11, Doc 4444 12.3.4.11).`,
+          [a, b],
+          b.pos,
+        );
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Aircraft on their own published procedures to/from different runways are separated by design. */

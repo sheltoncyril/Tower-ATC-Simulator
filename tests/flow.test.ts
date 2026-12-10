@@ -59,7 +59,7 @@ describe('departures', () => {
     expect(g.score).toBeGreaterThan(0);
   });
 
-  it('taking off while a landing aircraft is still on the runway is a serious incident', () => {
+  it('taking off while a landing aircraft is still on the runway is a runway incursion', () => {
     const g = quietGame();
     const dep = g.spawnDeparture()!;
     g.issue({ callsign: dep.callsign, kind: 'taxi' });
@@ -69,7 +69,9 @@ describe('departures', () => {
     expect(runUntil(g, () => arr.phase === 'landing', 120)).toBe(true);
     g.issue({ callsign: dep.callsign, kind: 'clearTakeoff' });
     runUntil(g, () => !!g.over, 120);
-    expect(g.over?.reason).toBe('Runway incursion');
+    // Penalised; the lander turned off well ahead, so no collision (stopping it would have been the fix).
+    expect(g.scoreEvents.some((e) => e.rule === 'runwayIncursion')).toBe(true);
+    expect(g.over).toBeNull();
   });
 
   it('crossing a runway requires a clearance (KLGA)', () => {

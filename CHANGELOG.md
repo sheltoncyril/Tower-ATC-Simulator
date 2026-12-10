@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-10
+## [0.10.0] - 2026-12-10
 
 ### Multiplayer through firewalls
 - When a firewall blocks a direct link between the two players, the game now connects through a relay
@@ -18,6 +18,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - **Connection settings** in the Host and Join dialogs let you enter a TURN relay of your own, saved in
   this browser only.
 - A failed connection now says whether a relay was tried and what to do next.
+
+## [0.9.0] - 2026-12-10
+
+### Stop a takeoff to save a runway incursion
+- If traffic gets onto the runway ahead of a departure that is already rolling, the shift no longer ends at
+  once. The incursion costs 150 points, the radio tells you to stop the takeoff, and you can still press **S**
+  ("cancel takeoff clearance, traffic on the runway" / "stop immediately"). If the departure stops short of
+  the traffic, it is a save.
+- The shift still ends if the departure reaches the traffic, overflies it below 200 ft, or the traffic only
+  clears less than 300 m ahead of a fast-moving departure.
+- Landing aircraft are unchanged: traffic on the runway ahead of a landing is still an immediate serious incident.
 
 ## [0.8.1] - 2026-12-09
 
