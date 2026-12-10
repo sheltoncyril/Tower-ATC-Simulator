@@ -8,6 +8,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-10
+
+### Added
+- A paused shift now says so. The map dims and a "Paused" card appears in the middle until you resume with
+  its Resume button, Space, Enter or Esc, so a pause can no longer be mistaken for a frozen aircraft.
+  Resuming goes back to the speed you paused from. The card stays out of the way of replays, tutorial
+  steps waiting for Next, the end of a shift and multiplayer guests (the host keeps the clock).
+
 ## [0.18.1] - 2026-12-10
 
 ### Fixed
