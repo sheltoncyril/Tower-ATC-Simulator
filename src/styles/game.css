@@ -7,6 +7,8 @@
 .tb-title b { font-family: var(--font-data); font-size: var(--fs-md); font-weight: 700; color: var(--text-1); }
 .tb-sep { width: 1px; height: 24px; background: var(--rule); flex: none; }
 .tb-stats { display: flex; align-items: center; gap: var(--s-4); white-space: nowrap; }
+.tb-ro, .tb-mp { display: contents; }
+button.role-badge { cursor: pointer; }
 .clock b { font-size: var(--fs-lg); letter-spacing: 0.02em; }
 .speed { display: inline-flex; }
 .speed .btn { min-width: 34px; }

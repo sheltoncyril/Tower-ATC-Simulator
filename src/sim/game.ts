@@ -2034,20 +2034,21 @@ export class Game {
     return this.alongFrom(r.ends[0], p);
   }
 
-  private accessCache = new Map<string, { s: number; name: string }[]>();
+  private accessCache = new Map<string, { s: number; name: string; side: Vec }[]>();
 
   /** Where taxiways join the runway, in metres from the ends[0] threshold, with the taxiway's name. */
-  runwayAccess(r: Runway): { s: number; name: string }[] {
+  runwayAccess(r: Runway): { s: number; name: string; side: Vec }[] {
     const hit = this.accessCache.get(r.id);
     if (hit) return hit;
     const onRunway = new Set(r.nodes);
-    const out: { s: number; name: string }[] = [];
+    const out: { s: number; name: string; side: Vec }[] = [];
     for (const id of r.nodes) {
       const e = this.airport.edges.find((x) => (x.from === id || x.to === id) && !x.runway && !x.name.startsWith('_') && !onRunway.has(x.from === id ? x.to : x.from));
       const n = this.airport.nodes.get(id);
-      if (!e || !n) continue;
+      const other = e && this.airport.nodes.get(e.from === id ? e.to : e.from);
+      if (!e || !n || !other) continue;
       const s = this.runwayAlong(r, n.pos);
-      if (s > 30 && s < r.length - 30) out.push({ s, name: e.name });
+      if (s > 30 && s < r.length - 30) out.push({ s, name: e.name, side: other.pos });
     }
     out.sort((p, q) => p.s - q.s);
     this.accessCache.set(r.id, out);
@@ -2219,19 +2220,24 @@ export class Game {
         this.opsAtc(phrase);
         this.opsSay(this.icao ? `Vacating runway ${name}, ${cs}.` : `Exiting runway ${name}, ${cs}.`);
         insp.state = 'vacating';
-        insp.holdPos = this.opsSidePoint(r, insp.pos);
+        const here = insp.from + insp.progress;
+        const near = [...this.runwayAccess(r)].sort((p, q) => Math.abs(p.s - here) - Math.abs(q.s - here))[0];
+        insp.holdPos = this.opsSidePoint(r, insp.pos, near?.side);
         return { ok: true, message: phrase };
       }
     }
   }
 
   /** A point beside the runway, off the strip, level with `p`. */
-  private opsSidePoint(r: Runway, p: Vec): Vec {
+  private opsSidePoint(r: Runway, p: Vec, toward?: Vec): Vec {
     const [a, b] = r.ends;
     const d = sub(b.threshold, a.threshold);
     const len = Math.hypot(d.x, d.y) || 1;
-    const off = r.width / 2 + OPS_STANDOFF;
-    return { x: p.x + (-d.y / len) * off, y: p.y + (d.x / len) * off };
+    const n = { x: -d.y / len, y: d.x / len };
+    // The side the taxiway is on, when there is one.
+    const sign = toward && (toward.x - p.x) * n.x + (toward.y - p.y) * n.y < 0 ? -1 : 1;
+    const off = (r.width / 2 + OPS_STANDOFF) * sign;
+    return { x: p.x + n.x * off, y: p.y + n.y * off };
   }
 
   private startInspection(runwayId: string, reason: DisruptionKind, cause?: string, span?: [number, number]): void {
@@ -2241,7 +2247,8 @@ export class Game {
     const r = runwayById(this.airport, runwayId);
     const d = sub(r.ends[1].threshold, r.ends[0].threshold);
     const sect = this.inspectionSpan(r, span);
-    const holdPos = this.opsSidePoint(r, this.runwayPoint(r, Math.max(sect.from, 60)));
+    const entry = this.runwayAccess(r).find((x) => x.s === sect.from);
+    const holdPos = this.opsSidePoint(r, this.runwayPoint(r, Math.max(sect.from, 60)), entry?.side);
     this.inspection = { runwayId, reason, state: 'request', since: this.t, calledAt: this.t, freeFor: 0, holdPos, progress: 0, ...sect, pos: { ...holdPos }, hdg: headingOf(d), delayed: false, exempt };
     const name = this.activeName.get(runwayId);
     const why = cause ?? (reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris');

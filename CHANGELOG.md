@@ -18,6 +18,24 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   that taxiway, and the section is shaded on the map. Shorter checks give the runway back sooner. The
   whole runway is still closed while the vehicle is on it.
 
+## [0.17.0] - 2026-12-10
+
+### Added
+- Invite a partner into a shift you are already playing. Quick settings now have a **Multiplayer**
+  section: **Invite a partner into this shift** makes an invite code without stopping the shift, you pick
+  Tower or Ground, and your partner joins the shift as it is (choosing **Join a shift** on their menu).
+- Swap Tower and Ground mid-shift. Either player asks from the Multiplayer section (or the position
+  badge in the top bar); the other sees **Swap positions?** and agrees or keeps their position (Esc, or no
+  answer within 30 seconds, means no). The host makes the change, so both screens always agree. Every
+  flight stays where it is.
+- Reconnect from inside the shift: **Invite them back** / **Rejoin the host** after a lost link, and
+  **Reconnect with a new code** to start a misbehaving link over. Positions are kept, swaps included.
+
+### Fixed
+- The top bar no longer rebuilds its buttons on every frame, which could swallow a click on the
+  position badge or Reconnect.
+- Keys pressed while a dialog is open over the shift no longer issue instructions behind it.
+
 ## [0.16.0] - 2026-12-10
 
 ### Added
