@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findTaxiRoute } from '../src/sim/airport';
-import { type Aircraft, COMMAND_KEYS, type Game } from '../src/sim/game';
+import { type Aircraft, COMMAND_KEYS, type Game, PENALTY } from '../src/sim/game';
 import { parseCommand } from '../src/sim/phraseology';
 import { TUG_CONNECT } from '../src/sim/pushback';
 import { candidates } from '../src/sim/suggest';
@@ -188,6 +188,43 @@ describe('conditional push: behind the traffic passing behind (Y)', () => {
     expect(dist(dep.pos, stand)).toBeLessThan(2);
     expect(runUntil(g, () => dep.push!.state === 'ready', 300)).toBe(true);
     expect(g.scoreEvents.filter((e) => e.rule === 'groundConflict')).toEqual([]);
+  });
+
+  it('telling the traffic to give way to a push that waits for it: the pilot queries it, -20, nothing changes', () => {
+    const g = sanWithPush();
+    g.airport.region = 'ICAO';
+    const dep = departureAt(g, 'G23');
+    const arr = arrivalTaxiing(g, 'G20', 'L6');
+    expect(g.issue({ callsign: dep.callsign, kind: 'pushbackBehind' }).ok).toBe(true);
+    expect(g.available(arr)).toContain('giveWay');
+    const r = g.issue({ callsign: arr.callsign, kind: 'giveWay', traffic: dep.callsign });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/hold .*push \(H\)/);
+    expect(pilotSaid(g, arr).at(-1)).toMatch(/confirm give way to the .*\? We understood the .* was told to push back after we pass\./);
+    expect(arr.sequence ?? null).toBeNull();
+    expect(g.scoreEvents.filter((e) => e.rule === 'conflictingInstruction').map((e) => e.points)).toEqual([PENALTY.conflictingInstruction]);
+    expect(PENALTY.conflictingInstruction).toBeGreaterThan(PENALTY.groundConflict);
+    // The original plan still works: the arrival passes, then the push.
+    expect(runUntil(g, () => dep.push!.state === 'ready', 400)).toBe(true);
+    expect(g.scoreEvents.filter((e) => e.rule === 'groundConflict')).toEqual([]);
+  });
+
+  it('a circular wait between a conditional push and a give way can always be broken: P drops the condition', () => {
+    const g = sanWithPush();
+    const dep = departureAt(g, 'G23');
+    const arr = arrivalTaxiing(g, 'G20');
+    g.issue({ callsign: dep.callsign, kind: 'pushbackBehind' });
+    // Forced (as from an older save): each waits for the other.
+    arr.sequence = { kind: 'giveWay', cs: dep.callsign };
+    runUntil(g, () => false, 120);
+    expect(dep.push!.state).toBe('approved');
+    expect(pilotSaid(g, arr).some((t) => /appears to be holding for us, request instructions/.test(t))).toBe(true);
+    expect(g.available(dep)).toContain('pushback');
+    expect(g.issue({ callsign: dep.callsign, kind: 'pushback' }).ok).toBe(true);
+    expect(dep.push!.after ?? null).toBeNull();
+    expect(runUntil(g, () => dep.push!.state === 'ready', 300)).toBe(true);
+    g.issue({ callsign: dep.callsign, kind: 'taxi' });
+    expect(runUntil(g, () => arr.phase === 'parked', 600)).toBe(true);
   });
 
   it('ICAO wording: condition first, reiterated at the end', () => {
