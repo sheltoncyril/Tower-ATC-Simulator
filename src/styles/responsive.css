@@ -63,6 +63,7 @@
   .game { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: var(--topbar-h) minmax(0, 1fr) minmax(220px, 36dvh) auto; grid-template-areas: 'top top' 'map map' 'strips log' 'tx tx'; }
   .strips { grid-area: strips; border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); }
   .log { grid-area: log; border-top: 1px solid var(--rule); }
+  .log-jump { grid-area: log; }
 }
 
 /* ---------- Phones: one panel, switched by tabs ---------- */
@@ -75,8 +76,8 @@
 
 @media (max-width: 700px), (max-height: 560px) {
   .mtabs { grid-area: tabs; display: flex; background: var(--surface-1); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-  .strips, .log { grid-area: panel; }
-  .game:not(.tab-radio) .log, .game.tab-radio .strips { display: none; }
+  .strips, .log, .log-jump { grid-area: panel; }
+  .game:not(.tab-radio) .log, .game:not(.tab-radio) .log-jump, .game.tab-radio .strips { display: none; }
   .strips h2 { top: 0; }
 }
 
