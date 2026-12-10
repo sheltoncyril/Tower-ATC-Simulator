@@ -8,6 +8,16 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-12-10
+
+### Fixed
+- Pilot voices and the radio kept talking after you paused or the shift ended. Pausing (or the end of the
+  shift) now stops the call being spoken and drops the queued ones; they are still in the radio log. After
+  you resume, only new calls are spoken. A tutorial step that stops the clock while you read is not a pause,
+  so its call still plays.
+- Players still heard a loud pop at the end of every pilot call. The squelch click and radio hiss around
+  each call (added in 0.14.0) are gone, and the soft beep that announced each call before 0.14.0 is back.
+
 ## [0.21.4] - 2026-12-10
 
 ### Fixed
