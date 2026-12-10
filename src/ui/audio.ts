@@ -19,6 +19,12 @@ const defaultSynth = (): SpeechSynthesisLike | null => ('speechSynthesis' in glo
 /** Most pilot calls queued for speech at once. */
 export const MAX_SPEECH_BACKLOG = 2;
 
+/**
+ * Peak level of the squelch click at either end of a pilot call, before the volume slider. Kept well
+ * under the voice (a quarter of the 0.06 it used to be) so the click frames the call without masking it.
+ */
+export const SQUELCH_GAIN = 0.015;
+
 /** Volume slider steps (0 to 1). */
 export const VOLUME_STEP = 0.1;
 
@@ -159,7 +165,7 @@ export class Sound {
     } else u.lang = 'en-US';
     // A little life in every call: pace drifts a few per cent, and a pilot in trouble talks faster and higher.
     const jitter = 1 + (Math.random() - 0.5) * 0.06;
-    u.rate = Math.round(p.rate * jitter * (urgent ? 1.08 : 1) * 100) / 100;
+    u.rate = Math.round(p.rate * jitter * (urgent ? 1.05 : 1) * 100) / 100;
     u.volume = loudness(this.vol);
     u.pitch = Math.min(2, Math.round((p.pitch + (urgent ? 0.06 : 0)) * 100) / 100);
     this.speaking++;
@@ -221,7 +227,7 @@ export class Sound {
   private keyMic(): void {
     const ctx = this.ac();
     if (!ctx) return;
-    this.burst(ctx, 0.05, 0.05, 2500);
+    this.burst(ctx, 0.04, SQUELCH_GAIN * 0.8, 2500);
     this.stopBed(ctx);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer(ctx);
@@ -251,7 +257,7 @@ export class Sound {
     const ctx = this.ac();
     if (!ctx) return;
     this.stopBed(ctx);
-    this.burst(ctx, 0.16, 0.06, 1400);
+    this.burst(ctx, 0.1, SQUELCH_GAIN, 1400);
   }
 
   /** Stops speech and forgets the queue (leaving a shift). */
