@@ -8,6 +8,20 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-10
+
+### Added
+- Quick settings during a shift. A **Settings** button in the top bar opens a panel with sound on / off,
+  a volume slider, pilot voices on / off and the display style, so nothing needs a trip back to the menu.
+  The button shows a crossed-out speaker while the sound is off.
+- Volume keys: **,** and **.** turn the volume down and up in steps of 10%, and **Shift + M** turns sound
+  off and on. The panel shows the new level for a moment after each key.
+- A volume slider in the menu's Settings too. Volume, sound on / off and pilot voices are kept in this
+  browser, and pilot voices follow the volume as well as the sound effects.
+
+### Changed
+- The menu's "Sound effects" switch is now "Sound": it always turned pilot voices off as well.
+
 ## [0.15.0] - 2026-12-10
 
 ### Added
