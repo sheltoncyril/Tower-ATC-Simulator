@@ -58,32 +58,28 @@ You need a free Cloudflare account. Nothing here asks for a card.
    DNS record itself) and at `https://tower-atc-relay.<your-subdomain>.workers.dev` as a fallback.
    Once it answers, set `RELAY_URL` in `src/net/ice.ts` to `https://jetway.h0ld.me/`.
 
-The deploy token needs to manage the `jetway.h0ld.me` record. If the deploy fails with an
-authentication or permission error on the route, edit the token (**My Profile → API Tokens →
-Edit**) and add **Zone → DNS → Edit** and **Zone → Workers Routes → Edit** for the `h0ld.me` zone.
+The deploy token needs to manage the `twr` and `jetway` records on `h0ld.me`. Create it from the
+**Edit Cloudflare Workers** template and add **Zone → DNS → Edit** for the `h0ld.me` zone. If a deploy
+fails with an authentication or permission error on the route, edit the token (**My Profile → API
+Tokens → Edit**) and check those two.
 
 ## Domains
 
 | Address | What | Where it runs |
 | --- | --- | --- |
-| `twr.h0ld.me` | the game | GitHub Pages (custom domain), DNS on Cloudflare |
-| `jetway.h0ld.me` | relay credential Worker | Cloudflare Workers (custom domain) |
+| `twr.h0ld.me` | the game | Cloudflare Workers static assets (`wrangler.jsonc`, `dist/`) |
+| `jetway.h0ld.me` | relay credential Worker | Cloudflare Workers (`relay/wrangler.jsonc`) |
+| `sheltoncyril.github.io/Tower-ATC-Simulator/` | the game, old address | GitHub Pages (still deployed during the move) |
 
-The game's domain, one time:
+The site deploys from `.github/workflows/deploy-cloudflare.yml` after CI passes on master, with the
+same `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Wrangler creates the `twr` DNS record
+itself, so there is nothing to add by hand; there must not already be a `twr` record in the zone.
+`public/_headers` adds security headers (no framing, no sniffing, HSTS, microphone only for the
+game's own voice input).
 
-1. In Cloudflare, open **h0ld.me → DNS → Records → Add record**: type **CNAME**, name **twr**,
-   target **sheltoncyril.github.io**, proxy status **DNS only** (grey cloud, so GitHub can issue the
-   HTTPS certificate). Save.
-2. In GitHub, open the repository's **Settings → Pages → Custom domain**, enter `twr.h0ld.me` and
-   save. When the DNS check passes (minutes, sometimes an hour), tick **Enforce HTTPS**.
-3. Recommended, against domain takeover: in your GitHub **account** settings open **Pages → Add a
-   domain**, enter `h0ld.me`, and add the TXT record it shows in Cloudflare DNS, then press **Verify**.
-
-After step 2, `sheltoncyril.github.io/Tower-ATC-Simulator/` redirects to `twr.h0ld.me`. Browsers keep
-saved progress and settings per address, so progress saved on the old address does not carry over.
-
-To rotate a leaked or old key: create a new TURN key, update the two `TURN_KEY_*` secrets, run the
-workflow again, then delete the old key in the dashboard.
+Browsers keep saved progress and settings per address, so progress saved on the GitHub Pages address
+does not carry over to `twr.h0ld.me`. Once everyone has moved, GitHub Pages can be switched off in
+**Settings → Pages** and `deploy.yml` removed.
 
 ## Your own relay
 

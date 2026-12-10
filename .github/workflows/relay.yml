@@ -25,7 +25,7 @@ jobs:
       - name: Check secrets
         if: env.HAS_SECRETS != 'true'
         run: echo "::notice::Relay secrets are not set; skipping the Worker deploy."
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.HAS_SECRETS == 'true'
       - name: Deploy Worker
         if: env.HAS_SECRETS == 'true'
