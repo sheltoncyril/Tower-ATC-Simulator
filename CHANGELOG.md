@@ -8,6 +8,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-10
+
+### Fixed
+- Pilot voices spoke far too fast. They now talk at a calm, clear radio pace (0.88x to 1x of the
+  device voice's own speed, instead of 1.05x to 1.3x), and a pilot in an emergency only speeds up a
+  little.
+- The squelch click at the start and end of every pilot call was too loud. It is now a quarter of its
+  old level and shorter, so it frames the call without drowning it. It still follows the volume slider.
+
 ## [0.21.1] - 2026-12-10
 
 ### Fixed
