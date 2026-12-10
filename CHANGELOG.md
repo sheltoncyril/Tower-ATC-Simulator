@@ -8,6 +8,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+### Multiplayer through firewalls
+- When a firewall blocks a direct link between the two players, the game now connects through a relay
+  (Cloudflare's TURN service) instead of failing. A direct link is still used whenever it works, and
+  the radio log says which way you are connected. Relay passwords are fresh for each code and expire
+  on their own; the relay key itself never reaches the website.
+- **Connection settings** in the Host and Join dialogs let you enter a TURN relay of your own, saved in
+  this browser only.
+- A failed connection now says whether a relay was tried and what to do next.
+
 ## [0.8.1] - 2026-12-09
 
 ### Fixed

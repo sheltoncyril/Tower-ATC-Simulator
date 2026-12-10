@@ -1,0 +1,17 @@
+// Cloudflare Worker that hands out short-lived TURN relay credentials (see worker.js).
+// Deployed by .github/workflows/relay.yml; secrets come from the repository's Actions secrets.
+{
+  "name": "tower-atc-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "ratelimits": [
+    {
+      // At most 10 credential requests per minute from one IP address. A player needs one per code.
+      "name": "RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ],
+  "observability": { "enabled": true }
+}

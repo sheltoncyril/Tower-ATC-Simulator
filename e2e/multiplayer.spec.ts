@@ -7,6 +7,8 @@ test('two players connect peer to peer and split Tower and Ground', async ({ bro
   const guest = await ctxB.newPage();
   const errors: string[] = [];
   for (const p of [host, guest]) p.on('pageerror', (e) => errors.push(e.message));
+  // Keep the test offline: the relay Worker is unreachable, so the game must fall back to a direct link.
+  for (const p of [host, guest]) await p.route('**/*.workers.dev/**', (r) => r.abort());
 
   await host.goto('/');
   await host.locator('[data-mp=host]').click();
@@ -28,6 +30,8 @@ test('two players connect peer to peer and split Tower and Ground', async ({ bro
 
   await expect(host.locator('.role-badge')).toHaveText(/Tower/, { timeout: 20_000 });
   await expect(guest.locator('.role-badge')).toHaveText(/Ground/, { timeout: 20_000 });
+  // Both browsers are on this machine, so they connect directly and say so.
+  await expect.poll(async () => host.evaluate(() => (window as any).__atc.game.log.some((m: any) => /Connected directly/.test(m.text))), { timeout: 10_000 }).toBe(true);
 
   // Ground (the guest) taxis the first departure; the host's simulation carries it out.
   const taxi = guest.locator('.strip .cmd-taxi').first();
@@ -45,4 +49,21 @@ test('two players connect peer to peer and split Tower and Ground', async ({ bro
   expect(errors).toEqual([]);
   await ctxA.close();
   await ctxB.close();
+});
+
+test('connection settings keep an own TURN relay in this browser', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('[data-mp=join]').click();
+  await page.locator('.mp-relay summary').click();
+  await page.locator('.mp-turn-urls').fill('stun:wrong.example');
+  await page.locator('.mp-turn-user').fill('me');
+  await page.locator('.mp-turn-pass').fill('pw');
+  await page.locator('[data-mpx=relay-save]').click();
+  await expect(page.locator('.mp-relay-status')).toHaveText(/not a TURN address/);
+  await page.locator('.mp-turn-urls').fill('turn:relay.example:3478');
+  await page.locator('[data-mpx=relay-save]').click();
+  await expect(page.locator('.mp-relay-status')).toHaveText(/Saved/);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('atc.customRelay')!).urls)).toBe('turn:relay.example:3478');
+  await page.locator('[data-mpx=relay-clear]').click();
+  expect(await page.evaluate(() => localStorage.getItem('atc.customRelay'))).toBeNull();
 });
