@@ -160,6 +160,8 @@ export class App {
   private selected: string | null = null;
   private hover: string | null = null;
   private speedIdx = 1;
+  /** The speed to go back to after a pause. */
+  private resumeIdx = 1;
   private lastFrame = 0;
   private logCount = 0;
   private stripSig = '';
@@ -207,6 +209,7 @@ export class App {
     home: HTMLElement;
     inbound: HTMLElement;
     logJump: HTMLElement;
+    pause: HTMLElement;
   };
 
   constructor(root: HTMLElement) {
@@ -1088,6 +1091,13 @@ export class App {
           <canvas role="img" aria-label="Airport surface map. The flight strips list the same traffic."></canvas>
           <div class="popup hidden" role="group"></div>
           <div class="tutorial hidden" role="status" aria-live="polite"></div>
+          <div class="pause-scrim hidden" aria-hidden="true"></div>
+          <div class="pause-card hidden" role="group" aria-labelledby="pause-title" aria-describedby="pause-desc">
+            <div class="pc-head">${ICON.pause}<h2 id="pause-title">Paused</h2></div>
+            <p id="pause-desc">The clock is stopped. No aircraft will move until you resume.</p>
+            <button class="btn primary" data-act="resume">${ICON.play}Resume</button>
+            <p class="pc-keys"><kbd>Space</kbd> <kbd>Enter</kbd> or <kbd>Esc</kbd> to resume</p>
+          </div>
           <div class="sr-only announce" aria-live="polite"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
@@ -1132,6 +1142,7 @@ export class App {
       home: q('.home-pill'),
       inbound: q('.inbound'),
       logJump: q('.log-jump'),
+      pause: q('.pause-card'),
     };
     this.dom.log.addEventListener('scroll', () => this.onLogScroll(), { passive: true });
     this.logFollow = true;
@@ -1326,6 +1337,8 @@ export class App {
       } else if (t.dataset.act === 'replayplay') {
         if (this.replay?.player.done) this.replay.player.seek(this.replay.player.start);
         this.speedIdx = this.speedIdx === 0 ? 1 : 0;
+      } else if (t.dataset.act === 'resume') {
+        this.resume();
       } else if (t.dataset.act === 'close') {
         this.closeOverlay();
       } else if (t.dataset.act === 'next') {
@@ -1518,6 +1531,12 @@ export class App {
     // Enter and Space belong to whichever button, tab or field has focus.
     const onControl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches('button, select, textarea, a, [role=tab]');
     if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
+    // The pause card: Space, Enter or Esc resumes (Space is handled with the speed keys below).
+    if (this.pauseCardShown() && !this.volumePopOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !typing))) {
+      e.preventDefault();
+      this.resume();
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.volumePopOpen()) return this.toggleVolumePop(false, true);
       if (typing) this.dom.input.blur();
@@ -1573,7 +1592,8 @@ export class App {
     }
     if (e.key === ' ') {
       e.preventDefault();
-      this.speedIdx = this.speedIdx === 0 ? 1 : 0;
+      if (this.speedIdx === 0) this.resume();
+      else this.speedIdx = 0;
       return;
     }
     // Down / ] and Up / [ step through the aircraft in strip order. Tab stays free for moving focus.
@@ -2658,6 +2678,7 @@ export class App {
     this.updateStrips();
     this.updateLog();
     this.updateTutorial();
+    this.updatePauseCard();
     if (!this.dom.popup.classList.contains('hidden')) this.updatePopup();
     this.tower3d?.update(g, this.selected, (a) => this.renderer!.colorFor(a));
     if ((g.over || g.won) && !this.endShown) this.showEnd();
@@ -2902,6 +2923,38 @@ export class App {
       line.style.cursor = 'pointer';
     }
     return line;
+  }
+
+  /** Back to the speed the player paused from. */
+  private resume(): void {
+    this.speedIdx = this.resumeIdx || 1;
+  }
+
+  private pauseCardShown(): boolean {
+    return !this.dom.pause.classList.contains('hidden');
+  }
+
+  /**
+   * A paused shift says so plainly: a card over the map that the player dismisses to resume. Not shown where
+   * something else already explains the stop: a replay (its own play button), a tutorial step waiting for
+   * Next, the end of the shift, a dialog on top, or a multiplayer guest (the host keeps the clock).
+   */
+  private updatePauseCard(): void {
+    const g = this.game!;
+    if (this.speedIdx !== 0) this.resumeIdx = this.speedIdx;
+    const step = g.level.tutorial ? g.tutorial[g.tutorialIndex] : undefined;
+    const show =
+      this.speedIdx === 0 && !this.replay && !g.over && !g.won && !this.endShown && this.net?.mode !== 'guest' && !step?.manual && this.dom.overlay.classList.contains('hidden');
+    if (show === this.pauseCardShown()) return;
+    this.dom.pause.classList.toggle('hidden', !show);
+    this.root.querySelector('.pause-scrim')?.classList.toggle('hidden', !show);
+    const a = document.activeElement;
+    if (show) {
+      // Take the focus unless the player is typing an instruction (they may plan while paused).
+      if (!a || a === document.body || (a instanceof HTMLElement && a.matches('[data-speed], [data-act=close]'))) (this.dom.pause.querySelector('[data-act=resume]') as HTMLElement).focus();
+    } else if (a && this.dom.pause.contains(a)) {
+      (a as HTMLElement).blur();
+    }
   }
 
   private updateTutorial(): void {
