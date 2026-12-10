@@ -1789,7 +1789,9 @@ export class App {
   private opsLabel(k: CommandKind): string {
     const g = this.game!;
     const rw = g.inspection ? g.activeName.get(g.inspection.runwayId) ?? '' : '';
-    if (k === 'opsEnter') return g.icao ? `Enter runway ${rw}` : `Proceed on runway ${rw}`;
+    const insp = g.inspection;
+    const at = insp && insp.progress === 0 && insp.from > 1 ? ` at ${insp.fromName}` : '';
+    if (k === 'opsEnter') return g.icao ? `Enter runway ${rw}${at}` : `Proceed on runway ${rw}${at}`;
     if (k === 'opsHold') return `Hold short of ${rw}`;
     return g.icao ? `Vacate runway ${rw}` : `Exit runway ${rw}`;
   }
