@@ -151,3 +151,87 @@ test('after the link is lost, the host invites the partner back into the running
   await ctxA.close();
   await ctxB.close();
 });
+
+test('a solo shift takes on a partner mid-shift, and the two swap positions by agreement', async ({ browser }) => {
+  const ctxA = await browser.newContext();
+  const ctxB = await browser.newContext();
+  const host = await ctxA.newPage();
+  const guest = await ctxB.newPage();
+  const errors: string[] = [];
+  for (const p of [host, guest]) p.on('pageerror', (e) => errors.push(e.message));
+  for (const p of [host, guest]) await p.route('https://jetway.h0ld.me/**', (r) => r.abort());
+  const log = (p: typeof host, re: RegExp) => p.evaluate((src) => (window as any).__atc.game.log.some((m: any) => new RegExp(src).test(m.text)), re.source);
+
+  // A solo shift, already under way.
+  await host.goto('/');
+  await host.locator('.level-card').nth(1).click();
+  await host.locator('[data-speed="4"]').click();
+  await expect(host.locator('.strip').first()).toBeVisible({ timeout: 15_000 });
+  const tSolo = await host.evaluate(() => (window as any).__atc.game.t);
+
+  await host.evaluate(() => (window as any).__atc.showPartnerDialog());
+  await expect(host.locator('.partner-dialog')).toContainText('on your own');
+  await host.locator('[data-partner=invite]').click();
+  await expect(host.locator('.mp-dialog h2')).toHaveText('Invite a partner');
+  await host.locator('.mp-role').selectOption('ground');
+  await host.locator('[data-mpx=invite]').click();
+  const invite = host.locator('.mp-code');
+  await expect(invite).toHaveValue(/^ATC1\./, { timeout: 15_000 });
+  await guest.goto('/');
+  await guest.locator('[data-mp=join]').click();
+  await guest.locator('.mp-invite').fill(await invite.inputValue());
+  await guest.locator('[data-mpx=reply]').click();
+  const reply = guest.locator('.mp-code');
+  await expect(reply).toHaveValue(/^ATC1\./, { timeout: 15_000 });
+  await host.locator('.mp-reply').fill(await reply.inputValue());
+  await host.locator('[data-mpx=connect]').click();
+
+  await expect(host.locator('.role-badge')).toHaveText(/^Ground$/, { timeout: 20_000 });
+  await expect(guest.locator('.role-badge')).toHaveText(/^Tower$/, { timeout: 20_000 });
+  // The same shift carried on: the guest's clock is past where the solo shift already was.
+  await expect.poll(() => guest.evaluate(() => (window as any).__atc.game.t), { timeout: 10_000 }).toBeGreaterThan(tSolo);
+  await expect.poll(() => log(guest, /second controller joined the shift and works Tower/), { timeout: 10_000 }).toBe(true);
+  await expect(host.locator('.freq')).toHaveText('GND');
+
+  // The guest asks to swap; the host says no (Escape).
+  await guest.locator('[data-partner-open]').click();
+  await guest.locator('[data-partner=swap]').click();
+  await expect(guest.locator('[data-partner=swap]')).toBeDisabled();
+  await expect(host.locator('.swap-dialog')).toContainText('You would work Tower');
+  await host.keyboard.press('Escape');
+  await expect(guest.locator('.feedback')).toContainText('keep the positions', { timeout: 10_000 });
+  await expect(guest.locator('[data-partner=swap]')).toBeEnabled();
+  await expect(host.locator('.role-badge')).toHaveText(/^Ground$/);
+
+  // Asked again, the host agrees: the host makes the change and both sides follow.
+  await guest.locator('[data-partner=swap]').click();
+  await host.locator('.swap-dialog [data-mpx=accept]').click();
+  await expect(host.locator('.role-badge')).toHaveText(/^Tower$/, { timeout: 10_000 });
+  await expect(guest.locator('.role-badge')).toHaveText(/^Ground$/, { timeout: 10_000 });
+  await expect(guest.locator('.partner-status')).toContainText('You work Ground, your partner Tower');
+  await expect(host.locator('.freq')).toHaveText(/^TWR/);
+  await expect.poll(() => log(guest, /swapped positions/), { timeout: 10_000 }).toBe(true);
+  // The host now refuses Ground's instructions from the guest's side and accepts its own Tower ones.
+  expect(await host.evaluate(() => (window as any).__atc.net.guestRole)).toBe('ground');
+  await guest.keyboard.press('Escape');
+
+  // The host asks for a fresh link: the guest is offered a rejoin, and the shift carries on.
+  await host.locator('[data-partner-open]').click();
+  await host.locator('[data-partner=restart]').click();
+  await expect(host.locator('.mp-dialog h2')).toHaveText('Invite your partner back');
+  await expect(guest.locator('.mp-dialog h2')).toHaveText('Connection lost', { timeout: 15_000 });
+  await host.locator('[data-mpx=invite]').click();
+  await expect(invite).toHaveValue(/^ATC1\./, { timeout: 15_000 });
+  await guest.locator('[data-mpx=again]').click();
+  await guest.locator('.mp-invite').fill(await invite.inputValue());
+  await guest.locator('[data-mpx=reply]').click();
+  await expect(reply).toHaveValue(/^ATC1\./, { timeout: 15_000 });
+  await host.locator('.mp-reply').fill(await reply.inputValue());
+  await host.locator('[data-mpx=connect]').click();
+  // Back with the positions as swapped.
+  await expect(guest.locator('.role-badge')).toHaveText(/^Ground$/, { timeout: 20_000 });
+  await expect(host.locator('.role-badge')).toHaveText(/^Tower$/);
+  expect(errors).toEqual([]);
+  await ctxA.close();
+  await ctxB.close();
+});

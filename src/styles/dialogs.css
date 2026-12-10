@@ -134,3 +134,9 @@ details summary:hover { color: var(--text-1); }
 .info-sec dd.t-warn { color: var(--warn); }
 .info-sec dd.t-bad { color: var(--text-em); }
 .card.info > .btn.ghost:last-child { align-self: flex-end; }
+
+/* ---------- Multiplayer controls in a running shift (invite, reconnect, swap positions) ---------- */
+.partner-status { margin: 0; font-size: var(--fs-xs); color: var(--text-2); line-height: 1.45; }
+.partner-status b { color: var(--text-1); }
+.partner-btns { display: flex; flex-direction: column; gap: var(--s-1); margin-top: var(--s-2); }
+.partner-btns .btn { width: 100%; justify-content: center; }

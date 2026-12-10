@@ -10,6 +10,7 @@ import { PeerLink } from '../net/peer';
 import { SnapDecoder, SnapEncoder } from '../net/delta';
 import { SnapBuffer } from '../net/smooth';
 import type { NetMsg } from '../net/protocol';
+import { RoleSwap, otherRole } from '../net/roleswap';
 import { debrief } from '../sim/debrief';
 import { parseCommand } from '../sim/phraseology';
 import { type Suggestion, suggest } from '../sim/suggest';
@@ -184,6 +185,8 @@ export class App {
   private lastSession: { mode: 'host' | 'guest'; levelId: string; hostRole: Role; guestRole: Role } | null = null;
   /** The link dropped and WebRTC is trying to recover it. */
   private linkShaky = false;
+  /** A request to swap Tower and Ground, either way (src/net/roleswap.ts). */
+  private swap = new RoleSwap();
   private net: { mode: 'host' | 'guest'; link: PeerLink; sentLog: number; lastSnap: number; guestRole: Role; snaps?: SnapBuffer; enc?: SnapEncoder; dec?: SnapDecoder; lastKey?: number } | null = null;
   private dom!: {
     canvas: HTMLCanvasElement;
@@ -532,15 +535,20 @@ export class App {
     });
   }
 
-  /** Host a new shift, or with `resume`, invite the partner back into the shift that is running. */
-  private showHostDialog(resume?: { hostRole: Role; guestRole: Role }): void {
+  /**
+   * Host a new shift, or with `resume`, bring a partner into the shift that is running: back in with
+   * the positions they had, or (no roles given) into a solo shift for the first time.
+   */
+  private showHostDialog(resume?: { hostRole?: Role; guestRole?: Role }): void {
     if (!PeerLink.supported()) return void this.mpDialog('<h2>Multiplayer</h2><p>This browser does not support WebRTC data channels.</p>');
     const levels = LEVELS.filter((l) => !l.tutorial);
+    const back = !!resume?.hostRole;
     const d = this.mpDialog(`
-      <h2>${resume ? 'Invite your partner back' : 'Host a shift'}</h2>
-      ${resume ? `<p>The shift keeps running while you reconnect. Your partner rejoins as ${ROLE_NAMES[resume.guestRole]}.</p>` : ''}
+      <h2>${back ? 'Invite your partner back' : resume ? 'Invite a partner' : 'Host a shift'}</h2>
+      ${back ? `<p>The shift keeps running while you reconnect. Your partner rejoins as ${ROLE_NAMES[resume!.guestRole ?? 'tower']}.</p>` : ''}
+      ${resume && !back ? '<p>Your shift keeps running while you connect. Your partner joins it as it is now and works the other position. They choose <b>Join a shift</b> on their menu.</p>' : ''}
       <label${resume ? ' class="hidden"' : ''}>Shift <select class="mp-level">${levels.map((l) => `<option value="${l.id}">${esc(l.airport)} · ${esc(l.title)}</option>`).join('')}</select></label>
-      <label${resume ? ' class="hidden"' : ''}>You work <select class="mp-role"><option value="tower">Tower (runways)</option><option value="ground">Ground (taxiways)</option></select></label>
+      <label${back ? ' class="hidden"' : ''}>You work <select class="mp-role"><option value="tower">Tower (runways)</option><option value="ground">Ground (taxiways)</option></select></label>
       <button class="btn primary" data-mpx="invite">Create invite code</button>
       <div class="mp-step hidden" data-step="2">
         <p><b>1.</b> Send this invite code to your partner:</p>
@@ -572,7 +580,7 @@ export class App {
             link.onState = (s) => this.onLinkState(s);
             this.role = hostRole;
             this.lastSession = { mode: 'host', levelId: level.id, hostRole, guestRole };
-            if (resume && this.game) this.resumeAsHost();
+            if (resume && this.game) this.resumeAsHost(back);
             else this.start(level);
             this.reportLinkPath();
           } else if (st === 'closed') this.onNetClosed();
@@ -643,7 +651,7 @@ export class App {
         // A fresh game either way: on a rejoin the host's first snapshot brings the whole shift back.
         this.start(levelById(m.levelId));
         // (The radio log is the host's, so say this outside it.)
-        if (m.resume) this.feedback('Rejoined the shift. Everything is back in step with the host.', 'ok');
+        if (m.resume) this.feedback(`Joined the shift in progress. You work ${ROLE_NAMES[m.role]}, in step with the host.`, 'ok');
         this.reportLinkPath();
         if (!m.version || !compatibleVersions(m.version, VERSION)) {
           const host = m.version ? `v${m.version}` : 'an older version';
@@ -658,6 +666,17 @@ export class App {
         net.snaps.push(net.dec.decode(m.d), m.w, performance.now());
       } else if (m.t === 'result' && this.game) {
         this.feedback(m.r.ok ? `✓ ${m.r.message}` : m.r.message, m.r.ok ? 'ok' : 'bad');
+      } else if (m.t === 'roles' && this.game) {
+        // The host swapped the positions: it decides, the guest follows.
+        this.swap.settled();
+        this.closeSwapPrompt();
+        if (this.lastSession) this.lastSession = { ...this.lastSession, hostRole: m.hostRole, guestRole: m.role };
+        this.setRole(m.role);
+      } else if (m.t === 'swapAsk') {
+        this.onSwapAsk();
+      } else if (m.t === 'swapAnswer' && !m.ok) {
+        this.swap.settled();
+        this.feedback('Your partner wants to keep the positions as they are.', 'bad');
       }
       return;
     }
@@ -665,7 +684,188 @@ export class App {
     if (m.t === 'cmd' && this.game) {
       const r = this.game.issue(m.cmd, net.guestRole);
       net.link.send({ t: 'result', r, callsign: m.cmd.callsign });
+    } else if (m.t === 'swapAsk') {
+      this.onSwapAsk();
+    } else if (m.t === 'swapAnswer') {
+      // Only an open request of the host's own can be answered; a late or stray answer changes nothing.
+      if (!this.swap.asking) return;
+      this.swap.settled();
+      if (m.ok) this.applySwap();
+      else this.feedback('Your partner wants to keep the positions as they are.', 'bad');
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Swapping Tower and Ground (src/net/roleswap.ts): either side asks, the other agrees, the host swaps.
+  // ---------------------------------------------------------------------------
+
+  /** Ask the partner to swap positions. */
+  requestSwap(): void {
+    const net = this.net;
+    if (!net?.link.open || !this.game) return void this.feedback('Swapping positions needs a connected partner.', 'bad');
+    if (!this.swap.ask(performance.now())) {
+      return void this.feedback(this.swap.asking ? 'Already asked: waiting for your partner to answer.' : 'Your partner asked first: answer their request.', 'bad');
+    }
+    net.link.send({ t: 'swapAsk' });
+    this.feedback(`Asked your partner to swap: you would work ${ROLE_NAMES[otherRole(this.role)]}. Waiting for their answer…`, 'info');
+    this.refreshPartnerPanels();
+  }
+
+  /** The partner asks to swap. */
+  private onSwapAsk(): void {
+    const net = this.net;
+    if (!net || !this.game) return;
+    const what = this.swap.incoming(performance.now());
+    if (what === 'crossed') {
+      // Both asked at once: that is a yes from each side. The host makes it so.
+      if (net.mode === 'host') this.applySwap();
+      return;
+    }
+    if (what !== 'prompt') return;
+    const d = this.menuDialog(
+      'swap-dialog',
+      'mp-card',
+      `<h2>Swap positions?</h2>
+      <p>Your partner asks to swap. You would work <b>${ROLE_NAMES[otherRole(this.role)]}</b> and they would take <b>${ROLE_NAMES[this.role]}</b>. Every flight stays where it is.</p>
+      <button class="btn primary" data-mpx="accept">Swap positions</button>`,
+      'Keep my position',
+      () => this.answerSwap(false),
+    );
+    (d.querySelector('[data-mpx=accept]') as HTMLElement).onclick = () => {
+      d.remove();
+      this.answerSwap(true);
+    };
+    // It pops up mid-shift: hold focus on the card, so an Enter meant for the radio box answers nothing.
+    const card = d.querySelector('.card') as HTMLElement;
+    card.tabIndex = -1;
+    card.focus();
+  }
+
+  /** Answer the partner's request (Escape, the close button or a timeout all say no). */
+  private answerSwap(ok: boolean): void {
+    const net = this.net;
+    if (!this.swap.answer() || !net) return;
+    if (net.mode === 'guest') net.link.send({ t: 'swapAnswer', ok });
+    else if (ok) this.applySwap();
+    else net.link.send({ t: 'swapAnswer', ok: false });
+  }
+
+  private closeSwapPrompt(): void {
+    this.root.querySelector('.swap-dialog')?.remove();
+  }
+
+  /** Host: swap the two positions and tell the guest. */
+  private applySwap(): void {
+    const net = this.net;
+    const g = this.game;
+    if (net?.mode !== 'host' || !g) return;
+    this.swap.reset();
+    this.closeSwapPrompt();
+    const hostRole = net.guestRole;
+    net.guestRole = this.role;
+    if (this.lastSession) this.lastSession = { ...this.lastSession, hostRole, guestRole: net.guestRole };
+    net.link.send({ t: 'roles', role: net.guestRole, hostRole });
+    g.sys('Tower and Ground swapped positions. Each flight keeps its frequency: whoever works that position now answers it.', 'good');
+    this.setRole(hostRole);
+  }
+
+  /** The frequency label beside the radio box follows this player's position. */
+  private updateFreq(): void {
+    const freq = this.root.querySelector('.freq');
+    if (freq && this.game) freq.textContent = this.role === 'ground' ? 'GND' : `TWR ${freqFor(this.game.airport.icao)}`;
+  }
+
+  /**
+   * The multiplayer controls for a running shift: invite a partner into a solo shift, bring a lost
+   * one back (or start the link over when it misbehaves), and ask to swap positions. Shown in the
+   * in-game Multiplayer dialog; any element carrying `.partner-sec` is kept up to date.
+   */
+  private partnerSectionHtml(): string {
+    const g = this.game;
+    if (!g) return '';
+    const net = this.net;
+    const s = this.lastSession;
+    const ended = g.over || g.won || !!this.replay;
+    const partner = net ? (net.mode === 'host' ? net.guestRole : otherRole(this.role)) : s ? (s.mode === 'host' ? s.guestRole : s.hostRole) : null;
+    let status: string;
+    const btns: string[] = [];
+    if (net?.link.open) {
+      status = `Connected${this.linkShaky ? ', reconnecting…' : ''}. You work <b>${ROLE_NAMES[this.role]}</b>, your partner <b>${ROLE_NAMES[partner ?? 'solo']}</b>.`;
+      btns.push(`<button class="btn primary" type="button" data-partner="swap"${this.swap.asking || ended ? ' disabled' : ''}>${this.swap.asking ? 'Swap asked, waiting…' : `Swap: I work ${ROLE_NAMES[otherRole(this.role)]}`}</button>`);
+      btns.push(`<button class="btn" type="button" data-partner="restart">${net.mode === 'host' ? 'Reconnect with a new code' : 'Rejoin with a new code'}</button>`);
+    } else if (s) {
+      status = `Your partner (${ROLE_NAMES[partner ?? 'solo']}) is not connected. You are working both positions.`;
+      btns.push(`<button class="btn primary" type="button" data-partner="reconnect"${ended ? ' disabled' : ''}>${s.mode === 'host' ? 'Invite them back' : 'Rejoin the host'}</button>`);
+    } else {
+      status = 'You are working Tower and Ground on your own.';
+      const why = g.level.tutorial ? 'Not during the tutorial.' : ended ? 'This shift is over.' : !PeerLink.supported() ? 'This browser does not support WebRTC.' : '';
+      btns.push(`<button class="btn primary" type="button" data-partner="invite"${why ? ' disabled' : ''}>Invite a partner into this shift</button>`);
+      if (why) status += ` <span class="muted">${why}</span>`;
+    }
+    return `<p class="partner-status">${status}</p><div class="partner-btns">${btns.join('')}</div>`;
+  }
+
+  /** Fill and wire a container for the multiplayer controls. */
+  private mountPartnerSection(box: HTMLElement): void {
+    box.classList.add('partner-sec');
+    box.innerHTML = box.dataset.html = this.partnerSectionHtml();
+    box.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-partner]');
+      if (!b || b.disabled) return;
+      this.partnerAction(b.dataset.partner!);
+    };
+  }
+
+  private refreshPartnerPanels(): void {
+    this.root.querySelectorAll<HTMLElement>('.partner-sec').forEach((box) => {
+      const html = this.partnerSectionHtml();
+      if (box.dataset.html === html) return;
+      box.innerHTML = html;
+      box.dataset.html = html;
+    });
+  }
+
+  private partnerAction(what: string): void {
+    const s = this.lastSession;
+    if (what === 'swap') return this.requestSwap();
+    this.root.querySelector('.partner-dialog')?.remove();
+    if (what === 'invite') return this.showHostDialog({});
+    if (what === 'restart' && this.net) {
+      // Start the link over: drop this one quietly (the partner sees it end and is offered a rejoin).
+      const net = this.net;
+      net.link.onState = () => {};
+      net.link.close();
+      this.net = null;
+      this.linkShaky = false;
+      this.swap.reset();
+      this.role = 'solo';
+      this.stripSig = '';
+      this.updateFreq();
+      this.game?.sys('Link to the other controller closed to reconnect. You are working both positions meanwhile.', 'warn');
+    }
+    if (!s) return;
+    if (s.mode === 'host') this.showHostDialog({ hostRole: s.hostRole, guestRole: s.guestRole });
+    else this.showJoinDialog();
+  }
+
+  /** The in-game Multiplayer dialog (the position badge in the top bar opens it). */
+  showPartnerDialog(): void {
+    // A swap request on screen is answered first.
+    if (!this.game || this.swap.prompting) return;
+    const d = this.menuDialog('partner-dialog', 'mp-card', '<h2>Multiplayer</h2><div class="partner-box"></div>', 'Close');
+    this.mountPartnerSection(d.querySelector('.partner-box') as HTMLElement);
+    d.querySelector<HTMLElement>('.partner-box .btn:not([disabled])')?.focus();
+  }
+
+  /** This player now works `role`: redraw everything that depends on it. */
+  private setRole(role: Role): void {
+    if (role === this.role) return;
+    this.role = role;
+    this.stripSig = '';
+    if (this.dom?.popup) this.dom.popup.dataset.sig = '';
+    this.updateFreq();
+    this.feedback(`You now work ${ROLE_NAMES[role]}${role === 'tower' ? ' (runways)' : role === 'ground' ? ' (taxiways)' : ''}.`, 'ok');
+    this.refreshPartnerPanels();
   }
 
   /** Tell the player whether the link is direct or relayed (a relay adds a little delay). */
@@ -712,7 +912,7 @@ export class App {
   }
 
   /** Host: the partner is back. Send the running shift over from scratch. */
-  private resumeAsHost(): void {
+  private resumeAsHost(back = true): void {
     const net = this.net;
     const g = this.game;
     if (!net || !g) return;
@@ -724,7 +924,11 @@ export class App {
     net.link.onMessage = (m) => this.onNetMessage(m);
     this.stripSig = '';
     net.link.send({ t: 'welcome', levelId: g.level.id, role: net.guestRole, hostRole: this.role, version: VERSION, resume: true });
-    g.sys(`${ROLE_NAMES[net.guestRole]} is back on frequency.`, 'good');
+    this.swap.reset();
+    this.stripSig = '';
+    this.updateFreq();
+    g.sys(back ? `${ROLE_NAMES[net.guestRole]} is back on frequency.` : `A second controller joined the shift and works ${ROLE_NAMES[net.guestRole]}. You work ${ROLE_NAMES[this.role]}.`, 'good');
+    this.refreshPartnerPanels();
   }
 
   private onNetClosed(): void {
@@ -732,11 +936,15 @@ export class App {
     const hadRelay = this.net.link.ice.relay !== 'none';
     this.net = null;
     this.linkShaky = false;
+    this.swap.reset();
+    this.closeSwapPrompt();
+    this.root.querySelector('.partner-dialog')?.remove();
     if (this.game) {
       this.feedback('Connection to the other controller lost. You are now working both positions.', 'bad');
       this.game.sys('Connection to the other controller lost. You are working both positions until you reconnect.', 'warn');
       this.role = 'solo';
       this.stripSig = '';
+      this.updateFreq();
       if (this.lastSession && !this.game.over && !this.game.won) this.showLostDialog();
     } else {
       const st = this.root.querySelector('.mp-dialog .mp-status');
@@ -812,7 +1020,7 @@ export class App {
         <button class="btn ghost" data-act="menu" title="Back to menu">${ICON.back}<span class="lbl">Menu</span></button>
         <span class="tb-sep"></span>
         <div class="tb-title"><b>${g.airport.icao}</b> <span>${esc(g.level.title)}</span></div>
-        <div class="tb-stats"></div>
+        <div class="tb-stats"><span class="tb-ro"></span><span class="tb-mp"></span></div>
         <span class="tb-sep"></span>
         <div class="speed seg" role="group" aria-label="Simulation speed">
           ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${s === 0 ? ICON.pause : `${s}×`}</button>`).join('')}
@@ -887,6 +1095,7 @@ export class App {
     this.bindInput(wrap);
     this.dom.top.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('[data-reconnect]')) this.showLostDialog();
+      else if ((e.target as HTMLElement).closest('[data-partner-open]')) this.showPartnerDialog();
     });
     if (!this.speech.available()) this.dom.mic.style.display = 'none';
     if (window.matchMedia('(max-width: 700px)').matches) this.dom.input.placeholder = 'Type an instruction';
@@ -1246,6 +1455,8 @@ export class App {
       if (e.key === 'Escape' && !this.endShown) this.closeOverlay();
       return;
     }
+    // A dialog over the shift (multiplayer, a swap request) has the keyboard: no instructions behind it.
+    if (this.root.querySelector('.menu-dialog')) return;
     const typing = document.activeElement === this.dom.input;
     // Enter and Space belong to whichever button, tab or field has focus.
     const onControl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches('button, select, textarea, a, [role=tab]');
@@ -2202,6 +2413,11 @@ export class App {
     this.lastFrame = now;
     this.fps.tick(now);
     const guest = this.net?.mode === 'guest';
+    if (this.swap.prompting && this.swap.promptExpired(now)) {
+      this.closeSwapPrompt();
+      this.net?.link.send({ t: 'swapAnswer', ok: false });
+      this.feedback('The swap request timed out, so you keep your position.', 'info');
+    }
     // The guest plays the host's snapshots back smoothly (src/net/smooth.ts).
     if (this.net?.mode === 'guest' && this.net.snaps && !this.replay) this.net.snaps.step(g, now, dtReal * 1000);
     if (this.replay) {
@@ -2299,10 +2515,23 @@ export class App {
     const html = `<span class="ro clock"><small>Local</small><b>${hh}:${mm}:${ss}</b></span>
       <span class="ro"><small>Score</small><b class="${g.score < 0 ? 'neg' : ''}">${Math.round(g.score)}</b></span>
       <span class="ro"><small>Flights</small><b>${g.completed}<i>/${g.level.tutorial ? '3' : g.level.goal}</i></b></span>
-      <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>${this.role !== 'solo' ? `<span class="role-badge" title="Your position">${ROLE_NAMES[this.role]}${this.net ? (this.linkShaky ? ' (reconnecting…)' : '') : ' (offline)'}</span>` : ''}${
+      <span class="ro ga" title="Go-arounds"><small>Go-arounds</small><b>${g.stats.goArounds}</b></span>`;
+    // Kept apart from the ticking numbers: a button rebuilt every frame would swallow clicks.
+    const mp = `${this.role !== 'solo' ? `<button type="button" class="role-badge" data-partner-open title="Your position. Multiplayer: swap positions or reconnect">${ROLE_NAMES[this.role]}${this.net ? (this.linkShaky ? ' (reconnecting…)' : '') : ' (offline)'}</button>` : ''}${
       !this.net && this.lastSession && !g.over && !g.won ? '<button class="role-badge" data-reconnect title="Bring the other controller back into this shift">Reconnect</button>' : ''
     }`;
-    if (this.dom.top.innerHTML !== html) this.dom.top.innerHTML = html;
+    const ro = this.dom.top.querySelector('.tb-ro') as HTMLElement;
+    if (ro.dataset.html !== html) {
+      ro.innerHTML = html;
+      ro.dataset.html = html;
+    }
+    const mpBox = this.dom.top.querySelector('.tb-mp') as HTMLElement;
+    // Compare with what was written, not innerHTML: the browser spells attributes back differently.
+    if (mpBox.dataset.html !== mp) {
+      mpBox.innerHTML = mp;
+      mpBox.dataset.html = mp;
+    }
+    this.refreshPartnerPanels();
     this.root.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
       const on = +b.dataset.speed! === this.speedIdx;
       if (b.classList.contains('on') === on && b.hasAttribute('aria-pressed')) return;

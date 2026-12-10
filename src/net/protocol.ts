@@ -12,10 +12,16 @@ export type HostMsg =
   /** A compact snapshot: only what changed since the last one (src/net/delta.ts). */
   | { t: 'snapd'; d: SnapDelta; w: number }
   | { t: 'result'; r: CommandResult; callsign?: string }
-  | { t: 'speed'; idx: number };
+  | { t: 'speed'; idx: number }
+  /** The positions after an agreed swap (src/net/roleswap.ts): `role` is the guest's, `hostRole` the host's. */
+  | { t: 'roles'; role: Role; hostRole: Role }
+  | SwapMsg;
+
+/** Either direction: asking to swap Tower and Ground, and the answer. */
+export type SwapMsg = { t: 'swapAsk' } | { t: 'swapAnswer'; ok: boolean };
 
 /** Guest to host. */
-export type GuestMsg = { t: 'cmd'; cmd: Command } | { t: 'text'; text: string; selected?: string } | { t: 'hello' };
+export type GuestMsg = { t: 'cmd'; cmd: Command } | { t: 'text'; text: string; selected?: string } | { t: 'hello' } | SwapMsg;
 
 export type NetMsg = HostMsg | GuestMsg;
 
