@@ -8,6 +8,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-10
+
+### Fixed
+- Deadlock on the ramp: a push held most of the way out, with taxiing traffic stopped behind it, could
+  never be finished. After P the tug waited for the stopped traffic, the traffic waited for the tug, and
+  the held aircraft only offered "hold position". A push resumed part-way now goes on past traffic that
+  is standing still (it is waiting for the push), and still waits for traffic that is moving.
+
 ## [0.13.0] - 2026-12-10
 
 ### Changed

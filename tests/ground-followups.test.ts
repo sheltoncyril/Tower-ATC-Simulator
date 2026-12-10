@@ -132,6 +132,32 @@ describe('hold a push and resume it', () => {
     expect(g.scoreEvents.filter((e) => e.rule === 'groundConflict')).toEqual([]);
   });
 
+  it('Gatwick: a push held most of the way out, traffic stopped behind it, P finishes the push (no deadlock)', () => {
+    const g = quietGame('lgw-summer', { pushback: true, readbackErrorChance: 0, blockedChance: 0 });
+    const ibe = departureAt(g, 'G57');
+    g.issue({ callsign: ibe.callsign, kind: 'pushback' });
+    runUntil(g, () => ibe.push!.state === 'pushing', TUG_CONNECT + 2);
+    runUntil(g, () => ibe.push!.progress > 0.6, 120);
+    g.issue({ callsign: ibe.callsign, kind: 'holdPosition' });
+    const wzz = g.spawnDeparture()!;
+    wzz.push = undefined;
+    wzz.phase = 'taxi';
+    wzz.route = findTaxiRoute(g.airport, 'L3', 'H26L')!;
+    wzz.seg = 0;
+    wzz.pos = { ...g.airport.nodes.get('L3')!.pos };
+    runUntil(g, () => false, 300);
+    // Stuck behind the tug: the held push is the only way on.
+    expect(wzz.speed).toBe(0);
+    const stuckSeg = wzz.seg;
+    expect(g.available(ibe)).toContain('pushback');
+    g.issue({ callsign: ibe.callsign, kind: 'pushback' });
+    expect(runUntil(g, () => ibe.push!.state === 'ready', 200)).toBe(true);
+    g.issue({ callsign: ibe.callsign, kind: 'taxi' });
+    expect(runUntil(g, () => ibe.phase === 'holding' && ibe.waitReason === 'holdingPoint', 600)).toBe(true);
+    expect(runUntil(g, () => wzz.seg > stuckSeg, 300)).toBe(true);
+    expect(g.over).toBeNull();
+  });
+
   it('held pushes are not offered "hold position" again, and a held push still blocks the lane spot for others', () => {
     const g = sanWithPush();
     const ac = departureAt(g, 'G23');

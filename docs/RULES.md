@@ -494,6 +494,9 @@ Simulator rules:
   stopped on its push from Stand 57, request instructions"), with no `groundConflict` penalty, because the
   controller stopped the push before the traffic got there. Resuming it while that traffic is already
   stopped is not a conflict either. Only a push still moving when the traffic has to stop is penalised (P4).
+  A push resumed part-way (the aircraft already partly in the taxilane) does not wait for traffic that is
+  standing still near its spot: that traffic is waiting for it, and waiting for each other would never end.
+  It still waits for traffic that is moving (P3).
 - **P9 (conditional push).** "Behind the (traffic) passing behind, pushback approved behind" (ICAO) /
   "behind the (traffic), push back approved" (US ramp wording), key **Y**, typed "DAL45 behind UAL12 push
   back approved". It follows the order of a conditional clearance in Doc 4444 12.2.7 / SERA.8015(ec)

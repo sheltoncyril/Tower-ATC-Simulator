@@ -139,6 +139,9 @@ export class PushRules {
       if (o.phase !== 'taxi') continue;
       // Taxiing traffic told to give way to / follow this aircraft holds for it: push.
       if (o.sequence?.cs === ac.callsign) continue;
+      // A push resumed part-way: the aircraft is already partly in the taxilane, so stopped traffic
+      // is waiting for it (it cannot pass): finish the push rather than wait for each other for ever.
+      if (p.progress > 0 && o.speed < 0.5) continue;
       if (dist(o.pos, end) < LANE_CLEAR) return o;
       if (o.speed < 0.5) continue;
       const ahead = this.routeDistanceTo(o, p.node);
