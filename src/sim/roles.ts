@@ -8,10 +8,11 @@ import type { Aircraft, CommandKind, Game } from './game';
  * JO 7110.65 3-1-3 / 3-7-2: only the local (tower) controller may authorise use of an active runway,
  * including crossings. "Expedite" belongs to both: Tower for a runway crossing ("cross runway X
  * without delay" / "expedite crossing"), Ground otherwise; Game.issue checks which one applies.
+ * Vehicles going onto a runway (the inspection vehicle) are Tower's too: 3-1-3 d, on the local control frequency.
  */
 export type Role = 'solo' | 'tower' | 'ground';
 
-const TOWER: readonly CommandKind[] = ['clearLand', 'goAround', 'cross', 'lineUp', 'lineUpBehind', 'clearTakeoff', 'cancelTakeoff', 'alertFire', 'correctReadback', 'expedite', 'continueApproach', 'exitVia'];
+const TOWER: readonly CommandKind[] = ['clearLand', 'goAround', 'cross', 'lineUp', 'lineUpBehind', 'clearTakeoff', 'cancelTakeoff', 'alertFire', 'correctReadback', 'expedite', 'continueApproach', 'exitVia', 'opsEnter', 'opsHold', 'opsVacate'];
 const GROUND: readonly CommandKind[] = ['pushback', 'pushbackBehind', 'taxi', 'holdPosition', 'continueTaxi', 'correctReadback', 'holdShortOf', 'follow', 'giveWay', 'behind', 'expedite'];
 
 export const ROLE_NAMES: Record<Role, string> = { solo: 'Tower and Ground', tower: 'Tower', ground: 'Ground' };

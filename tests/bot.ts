@@ -19,6 +19,8 @@ export function botTick(g: Game): void {
   const arrivalSoon = (rid: string, within: number) =>
     finals.some((f) => conflicts(f.runwayId, rid) && f.finalDist < within);
 
+  // Airport operations waiting to inspect a runway: let the vehicle on as soon as nothing is using it.
+  if (g.opsAvailable().includes('opsEnter') && g.inspectionRunwayFree()) g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
   for (const ac of g.aircraft) {
     const cmds = g.available(ac);
     const cs = ac.callsign;

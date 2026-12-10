@@ -268,7 +268,16 @@ export type CommandKind =
   | 'continueApproach'
   | 'exitVia'
   | 'pushback'
-  | 'pushbackBehind';
+  | 'pushbackBehind'
+  | 'opsEnter'
+  | 'opsHold'
+  | 'opsVacate';
+
+/** The airport operations vehicle that inspects runways (callsign as typed, and as said on the radio). */
+export const OPS_CALLSIGN = 'OPS1';
+export const OPS_SPOKEN = 'Ops 1';
+/** Instructions to the inspection vehicle (Game.opsAvailable). */
+export const OPS_COMMANDS: readonly CommandKind[] = ['opsEnter', 'opsHold', 'opsVacate'];
 
 export interface Command {
   callsign: string;
@@ -318,6 +327,9 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   exitVia: 'Exit the runway at (taxiway)',
   pushback: 'Pushback approved',
   pushbackBehind: 'Behind (traffic), pushback approved',
+  opsEnter: 'Ops vehicle: enter / proceed on the runway',
+  opsHold: 'Ops vehicle: hold short of the runway',
+  opsVacate: 'Ops vehicle: vacate the runway',
 };
 
 export const COMMAND_KEYS: Record<CommandKind, string> = {
@@ -343,6 +355,11 @@ export const COMMAND_KEYS: Record<CommandKind, string> = {
   pushback: 'P',
   // Same letter as the conditional line-up: Y is "behind (traffic) ..." wherever the aircraft is.
   pushbackBehind: 'Y',
+  // The inspection vehicle uses the letters of the matching aircraft instructions: X lets it onto
+  // the runway (as "cross"), H holds it short (as "hold position"), R takes it off (as "exit").
+  opsEnter: 'X',
+  opsHold: 'H',
+  opsVacate: 'R',
 };
 
 // ---------------------------------------------------------------------------
@@ -469,6 +486,11 @@ export const PENALTY = {
   /** Kept using a runway that airport operations needed to inspect. */
   inspectionDelayed: -60,
   /**
+   * Let the inspection vehicle onto a runway that was not free: traffic on it, cleared onto it, or landing
+   * or taking off (FAA 7110.65 3-1-5 a: the runway must be free of vehicles before a takeoff or landing).
+   */
+  vehicleIncursion: -150,
+  /**
    * FAA 7110.65 3-9-11: once the roll has started, cancel a takeoff clearance only for safety. A stop with
    * nothing in the way, below 80 kt.
    */
@@ -573,13 +595,29 @@ export interface ReadbackError {
   at: number;
 }
 
-/** Airport operations inspecting a runway after a bird strike or debris report. */
+/**
+ * Airport operations inspecting a runway after a bird strike or debris report. The vehicle (Ops 1) waits
+ * beside the runway and asks the tower to enter; it goes on only when the controller lets it.
+ * FAA 7110.65 3-1-3 / 3-7-2 ¶5 note ("a clearance is required for vehicles to operate on any active,
+ * inactive, or closed runway"), 3-7-1 b 2 ("PROCEED ON RUNWAY (number)", never an unconditional
+ * instruction for airfield checks); ICAO: "ENTER RUNWAY (number), REPORT VACATED" (Doc 4444 ch. 7 and 12,
+ * e.g. CASA AC 139-14 radiotelephony manual for ground operators 3.7.3).
+ */
 export interface Inspection {
   runwayId: string;
   reason: DisruptionKind;
-  /** pending: waiting for the controller to give the runway up; active: vehicle on the runway. */
-  state: 'pending' | 'active';
+  /**
+   * request: holding short, asking to enter; held: told to hold short; active: on the runway, driving
+   * it; vacating: told to vacate, leaving the runway (it asks again once off).
+   */
+  state: 'request' | 'held' | 'active' | 'vacating';
   since: number;
+  /** When the vehicle last called the tower (it reminds the controller if nobody answers). */
+  calledAt: number;
+  /** Seconds the runway was free while the vehicle waited without being let on. */
+  freeFor: number;
+  /** Where the vehicle waits beside the runway. */
+  holdPos: Vec;
   /** Metres driven along the runway. */
   progress: number;
   pos: Vec;
@@ -592,7 +630,15 @@ export interface Inspection {
 /** Inspection vehicle speed along the runway (about 40 kt, a careful look). */
 const INSPECTION_SPEED = 20;
 /** How long the controller has to give the runway to airport operations before it counts as delayed. */
-const INSPECTION_GRACE = 120;
+const INSPECTION_GRACE = 180;
+/** Seconds of a free runway, with the vehicle waiting for it, before that counts as a delayed inspection. */
+const INSPECTION_IDLE = 45;
+/** The vehicle asks again when it has heard nothing for this long (longer once told to hold short). */
+const OPS_REMIND = 60;
+const OPS_REMIND_HELD = 120;
+/** How far beside the runway edge the vehicle waits, and how fast it drives off when told to vacate. */
+const OPS_STANDOFF = 45;
+const OPS_VACATE_SPEED = 8;
 
 /** A heavy or super lifting off, remembered for departure wake intervals. */
 export interface Liftoff {
@@ -853,6 +899,16 @@ export class Game {
   issue(cmd: Command, role: Role = 'solo'): CommandResult {
     if (this.over || this.won) return { ok: false, message: 'The shift has ended.' };
     this.inputs.push({ n: this.stepCount, cmd: { ...cmd }, role });
+    if (cmd.callsign === OPS_CALLSIGN || OPS_COMMANDS.includes(cmd.kind)) {
+      if (cmd.callsign !== OPS_CALLSIGN) return { ok: false, message: `"${COMMAND_LABELS[cmd.kind]}" is for the inspection vehicle, Ops 1.` };
+      if (!roleCan(role, cmd.kind)) return { ok: false, message: `Runway vehicles are Tower's job: you are working ${ROLE_NAMES[role]}.` };
+      this.issuer = role === 'solo' ? undefined : role;
+      try {
+        return this.issueOps(cmd);
+      } finally {
+        this.issuer = undefined;
+      }
+    }
     const ac = this.byCallsign(cmd.callsign);
     if (!ac) return { ok: false, message: `No aircraft ${cmd.callsign} on frequency.` };
     cmd = this.taxi.normalize(ac, cmd);
@@ -1647,7 +1703,7 @@ export class Game {
       !!this.oppositeEmergency(this.arrRunway.id, this.arrEnd) ||
       !!this.disabledOn(this.arrRunway.id);
     // An emergency waits only while the inspection vehicle is actually on the landing runway.
-    const vehicleOn = this.inspection?.state === 'active' && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id);
+    const vehicleOn = !!this.inspection && this.vehicleOnRunway() && this.runwaysConflict(this.inspection.runwayId, this.arrRunway.id);
     const next = (vehicleOn ? undefined : due.find((e) => e.priority)) ?? (closed ? undefined : due[0]);
     if (!next) return;
     if (!next.ac) next.ac = this.baseAircraft('arrival', this.rng.chance(this.level.heavyChance));
@@ -1889,18 +1945,38 @@ export class Game {
     if (!insp) return;
     const r = runwayById(this.airport, insp.runwayId);
     const name = this.activeName.get(r.id);
-    if (insp.state === 'pending') {
-      if (this.runwayFreeForInspection(insp.runwayId)) {
-        insp.state = 'active';
-        insp.since = this.t;
-        const [a, b] = r.ends;
-        insp.pos = { ...a.threshold };
-        insp.hdg = headingOf(sub(b.threshold, a.threshold));
-        this.sys(`Ops 1 is on runway ${name} for the inspection. Runway ${name} is closed.`, 'warn');
-      } else if (!insp.delayed && this.t - insp.since > INSPECTION_GRACE) {
+    if (insp.state === 'request' || insp.state === 'held') {
+      if (this.runwayFreeForInspection(insp.runwayId)) insp.freeFor += dt;
+      if (!insp.delayed && (insp.freeFor > INSPECTION_IDLE || this.t - insp.since > INSPECTION_GRACE)) {
         insp.delayed = true;
-        this.penalize(null, 'inspectionDelayed', `Runway ${name} inspection delayed: the runway was kept in use for over 2 minutes`);
+        this.penalize(
+          null,
+          'inspectionDelayed',
+          insp.freeFor > INSPECTION_IDLE ? `Runway ${name} inspection delayed: Ops 1 was kept waiting with the runway free` : `Runway ${name} inspection delayed: the runway was kept in use for over 3 minutes`,
+        );
       }
+      if (this.t - insp.calledAt > (insp.state === 'held' ? OPS_REMIND_HELD : OPS_REMIND)) {
+        insp.state = 'request';
+        insp.calledAt = this.t;
+        this.opsSay(`Tower, ${OPS_SPOKEN}, still holding short of runway ${name}, ${this.opsRequestWords(name)} for the inspection.`, 'warn');
+      }
+      return;
+    }
+    if (insp.state === 'vacating') {
+      const d = sub(insp.holdPos, insp.pos);
+      const len = Math.hypot(d.x, d.y);
+      const step = OPS_VACATE_SPEED * dt;
+      if (len <= step) {
+        insp.pos = { ...insp.holdPos };
+        insp.state = 'held';
+        insp.calledAt = this.t;
+        this.opsSay(
+          this.icao
+            ? `${OPS_SPOKEN}, runway ${name} vacated, inspection not complete, holding short.`
+            : `Tower, ${OPS_SPOKEN} is clear of runway ${name}, inspection not complete, holding short.`,
+        );
+        this.sys(`Ops 1 is off runway ${name} but has not finished. Let it back on (X) when the runway is free.`, 'warn');
+      } else insp.pos = { x: insp.pos.x + (d.x / len) * step, y: insp.pos.y + (d.y / len) * step };
       return;
     }
     insp.progress += INSPECTION_SPEED * dt;
@@ -1909,20 +1985,180 @@ export class Game {
     insp.pos = { x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f };
     if (f >= 1) {
       this.inspection = null;
-      const found = insp.reason === 'birdStrike' ? 'bird remains removed' : 'debris removed';
-      this.sys(`Ops 1 is off runway ${name}: inspection complete, ${found}. Runway ${name} is open.`, 'good');
+      // Debris is not always found (a reported "piece of metal" may have blown off); bird remains usually are.
+      const found = insp.reason === 'birdStrike' ? 'bird remains removed' : Math.floor(this.t) % 3 === 0 ? 'nothing found' : 'debris found and removed';
+      this.opsSay(
+        this.icao
+          ? `${OPS_SPOKEN}, runway ${name} vacated, inspection complete, ${found}, runway is available.`
+          : `Tower, ${OPS_SPOKEN} is clear of runway ${name}, inspection complete, ${found}, runway is open.`,
+        'good',
+      );
+      this.sys(`Inspection complete. Runway ${name} is open again.`, 'good');
     }
+  }
+
+  /** How the vehicle asks for the runway: ICAO "request enter runway", FAA "request to proceed on runway". */
+  private opsRequestWords(name: string | undefined): string {
+    return this.icao ? `request enter runway ${name}` : `request to proceed on runway ${name}`;
+  }
+
+  /** A transmission from the inspection vehicle. */
+  private opsSay(text: string, tone: RadioMsg['tone'] = 'normal'): void {
+    this.log.push({ t: this.t, who: 'pilot', callsign: OPS_CALLSIGN, text, tone });
+  }
+
+  /** A controller transmission to the inspection vehicle. */
+  private opsAtc(text: string): void {
+    this.log.push({ t: this.t, who: 'atc', callsign: OPS_CALLSIGN, text, ...(this.issuer ? { by: this.issuer } : {}) });
+  }
+
+  /** The inspection vehicle is physically on the runway (driving it, or still leaving it). */
+  vehicleOnRunway(): boolean {
+    const insp = this.inspection;
+    if (!insp) return false;
+    if (insp.state === 'active') return true;
+    return insp.state === 'vacating' && inRunwayStrip(runwayById(this.airport, insp.runwayId), insp.pos);
+  }
+
+  /** Instructions the inspection vehicle can be given now (keys X, H, R). */
+  opsAvailable(): CommandKind[] {
+    switch (this.inspection?.state) {
+      case 'request':
+        return ['opsEnter', 'opsHold'];
+      case 'held':
+        return ['opsEnter'];
+      case 'active':
+        return ['opsVacate'];
+      default:
+        return [];
+    }
+  }
+
+  /** The vehicle's strip status line. */
+  opsStatus(): string {
+    const insp = this.inspection;
+    if (!insp) return '';
+    const name = this.activeName.get(insp.runwayId);
+    switch (insp.state) {
+      case 'request':
+        return `Requesting runway ${name} for an inspection`;
+      case 'held':
+        return `Holding short of runway ${name}`;
+      case 'active':
+        return `Inspecting runway ${name} (${Math.round((100 * insp.progress) / runwayById(this.airport, insp.runwayId).length)}%)`;
+      case 'vacating':
+        return `Vacating runway ${name}`;
+    }
+  }
+
+  /** True when the inspection vehicle could go onto its runway now without conflicting with traffic. */
+  inspectionRunwayFree(): boolean {
+    return !!this.inspection && this.runwayFreeForInspection(this.inspection.runwayId);
+  }
+
+  /** What is in the way on (or about to use) the runway, for the penalty message. */
+  private inspectionBlocker(runwayId: string): string {
+    const r = runwayById(this.airport, runwayId);
+    for (const o of this.aircraft) {
+      if (o.phase === 'parked' || !this.runwaysConflict(o.runwayId, runwayId)) continue;
+      if (o.phase === 'final' && o.landingCleared) return `${o.callsign} cleared to land`;
+      if (o.phase === 'takeoff') return `${o.callsign} taking off`;
+      if (o.phase === 'landing') return `${o.callsign} landing`;
+      if (o.kind === 'departure' && o.takeoffCleared && !this.isAirborne(o)) return `${o.callsign} cleared for takeoff`;
+      if (o.phase === 'lineup' || o.phase === 'lined') return `${o.callsign} lined up`;
+    }
+    const on = this.aircraft.find((o) => o.phase !== 'parked' && !this.isAirborne(o) && inRunwayStrip(r, o.pos));
+    if (on) return `${on.callsign} on it`;
+    const x = this.aircraft.find((o) => o.phase === 'taxi' && o.crossCleared.has(runwayId) && this.nextCrossing(o) === runwayId);
+    return x ? `${x.callsign} cleared to cross` : 'traffic on it';
+  }
+
+  /** An instruction to the inspection vehicle (callsign OPS1). */
+  private issueOps(cmd: Command): CommandResult {
+    const insp = this.inspection;
+    if (!insp) return { ok: false, message: `${OPS_SPOKEN} is not on frequency: no runway inspection is under way.` };
+    const r = runwayById(this.airport, insp.runwayId);
+    const name = this.activeName.get(r.id) ?? r.ends[0].name;
+    const names = r.ends.map((e) => e.name);
+    if (cmd.runway && !names.includes(cmd.runway.toUpperCase())) {
+      this.opsSay(`Say again the runway for ${OPS_SPOKEN}? We are inspecting runway ${name}.`, 'warn');
+      return { ok: false, message: `Wrong runway: Ops 1 is inspecting runway ${name}.` };
+    }
+    if (!this.opsAvailable().includes(cmd.kind)) {
+      const why =
+        insp.state === 'active'
+          ? `Ops 1 is already on runway ${name}. To get it off, tell it to vacate (R).`
+          : insp.state === 'vacating'
+            ? `Ops 1 is already vacating runway ${name}.`
+            : cmd.kind === 'opsVacate'
+              ? `Ops 1 is not on the runway: it is holding short of ${name}.`
+              : cmd.kind === 'opsHold'
+                ? `Ops 1 is already holding short of runway ${name}.`
+                : `That is not an instruction for Ops 1. Try "enter runway ${name}", "hold short" or "vacate runway".`;
+      return { ok: false, message: why };
+    }
+    const cs = OPS_SPOKEN;
+    switch (cmd.kind) {
+      case 'opsEnter': {
+        const free = this.runwayFreeForInspection(insp.runwayId);
+        const blocker = free ? '' : this.inspectionBlocker(insp.runwayId);
+        // FAA 7110.65 3-7-1 b 2: "PROCEED ON RUNWAY (number)"; ICAO: "ENTER RUNWAY (number), REPORT VACATED".
+        const phrase = this.icao ? `${cs}, enter runway ${name}, report vacated.` : `${cs}, proceed on runway ${name}, report clear of the runway.`;
+        this.opsAtc(phrase);
+        this.opsSay(this.icao ? `Entering runway ${name}, report vacated, ${cs}.` : `Proceeding on runway ${name}, ${cs}.`);
+        if (!free) this.penalize(null, 'vehicleIncursion', `Let Ops 1 onto runway ${name} with ${blocker}`);
+        insp.state = 'active';
+        const [a, b] = r.ends;
+        const f = Math.min(1, insp.progress / r.length);
+        insp.pos = { x: a.threshold.x + (b.threshold.x - a.threshold.x) * f, y: a.threshold.y + (b.threshold.y - a.threshold.y) * f };
+        insp.hdg = headingOf(sub(b.threshold, a.threshold));
+        this.sys(`Ops 1 is on runway ${name}. Runway ${name} is closed until it reports vacated.`, 'warn');
+        return { ok: true, message: phrase };
+      }
+      case 'opsHold': {
+        const phrase = `${cs}, hold short of runway ${name}.`;
+        this.opsAtc(phrase);
+        this.opsSay(`Holding short of runway ${name}, ${cs}.`);
+        insp.state = 'held';
+        insp.calledAt = this.t;
+        return { ok: true, message: phrase };
+      }
+      default: {
+        // FAA 7110.65 3-7-2 ¶10: "EXIT (runway) ... WITHOUT DELAY"; ICAO "VACATE RUNWAY, REPORT VACATED".
+        const phrase = this.icao ? `${cs}, vacate runway ${name} immediately, report vacated.` : `${cs}, exit runway ${name} without delay, report clear of the runway.`;
+        this.opsAtc(phrase);
+        this.opsSay(this.icao ? `Vacating runway ${name}, ${cs}.` : `Exiting runway ${name}, ${cs}.`);
+        insp.state = 'vacating';
+        insp.holdPos = this.opsSidePoint(r, insp.pos);
+        return { ok: true, message: phrase };
+      }
+    }
+  }
+
+  /** A point beside the runway, off the strip, level with `p`. */
+  private opsSidePoint(r: Runway, p: Vec): Vec {
+    const [a, b] = r.ends;
+    const d = sub(b.threshold, a.threshold);
+    const len = Math.hypot(d.x, d.y) || 1;
+    const off = r.width / 2 + OPS_STANDOFF;
+    return { x: p.x + (-d.y / len) * off, y: p.y + (d.x / len) * off };
   }
 
   private startInspection(runwayId: string, reason: DisruptionKind, cause?: string): void {
     if (this.inspection) return;
     this.armedDisruption = null;
     const exempt = this.aircraft.filter((o) => (o.phase === 'lineup' || o.phase === 'lined') && this.runwaysConflict(o.runwayId, runwayId)).map((o) => o.callsign);
-    this.inspection = { runwayId, reason, state: 'pending', since: this.t, progress: 0, pos: { x: 0, y: 0 }, hdg: 0, delayed: false, exempt };
+    const r = runwayById(this.airport, runwayId);
+    const [a, b] = r.ends;
+    const d = sub(b.threshold, a.threshold);
+    const len = Math.hypot(d.x, d.y) || 1;
+    const holdPos = this.opsSidePoint(r, { x: a.threshold.x + (d.x / len) * 60, y: a.threshold.y + (d.y / len) * 60 });
+    this.inspection = { runwayId, reason, state: 'request', since: this.t, calledAt: this.t, freeFor: 0, holdPos, progress: 0, pos: { ...holdPos }, hdg: headingOf(d), delayed: false, exempt };
     const name = this.activeName.get(runwayId);
     const why = cause ?? (reason === 'birdStrike' ? 'a reported bird strike' : 'reported debris');
+    this.opsSay(`Tower, ${OPS_SPOKEN}, holding short of runway ${name}, ${this.opsRequestWords(name)} for a runway inspection after ${why}.`, 'warn');
     this.sys(
-      `Airport operations need runway ${name} for an inspection after ${why}. Stop clearing aircraft onto it; Ops 1 will enter as soon as it is free. Approach is holding new arrivals for it.`,
+      `Airport operations need runway ${name} inspected. Stop clearing aircraft onto it. Select OPS 1 (top of the strips): X lets it on once the runway is free, H holds it short. Approach is holding new arrivals.`,
       'warn',
     );
   }
@@ -1946,7 +2182,7 @@ export class Game {
   private checkClosedRunway(ac: Aircraft, kind: CommandKind): void {
     const insp = this.inspection;
     if (!insp) return;
-    if (kind === 'clearTakeoff' && insp.state === 'pending' && insp.exempt.includes(ac.callsign)) return;
+    if (kind === 'clearTakeoff' && !this.vehicleOnRunway() && insp.exempt.includes(ac.callsign)) return;
     const onto =
       kind === 'clearLand' || kind === 'clearTakeoff' || kind === 'lineUp' || kind === 'lineUpBehind'
         ? this.runwaysConflict(ac.runwayId, insp.runwayId)
@@ -1970,7 +2206,7 @@ export class Game {
   runwayClosed(runwayId: string, ac?: Aircraft): boolean {
     const insp = this.inspection;
     if (!insp || !this.runwaysConflict(insp.runwayId, runwayId)) return false;
-    return !(ac && insp.state === 'pending' && insp.exempt.includes(ac.callsign));
+    return !(ac && !this.vehicleOnRunway() && insp.exempt.includes(ac.callsign));
   }
 
   // -------------------------------------------------------------------------
@@ -3250,7 +3486,7 @@ export class Game {
       })),
       wx: { state: { ...this.wx.state }, reported: { ...this.wx.reported }, atisIndex: this.wx.atisIndex, cells: this.wx.cells.map((c) => ({ ...c })) },
       liftoffs: [...this.liftoffs],
-      inspection: this.inspection ? { ...this.inspection, pos: { ...this.inspection.pos }, exempt: [...this.inspection.exempt] } : null,
+      inspection: this.inspection ? { ...this.inspection, pos: { ...this.inspection.pos }, holdPos: { ...this.inspection.holdPos }, exempt: [...this.inspection.exempt] } : null,
       runways: { arrival: this.arrEnd.name, departure: this.depEnd.name, change: this.runwayChange ? { ...this.runwayChange } : null },
       logFrom,
       log: this.log.slice(logFrom),
@@ -3289,7 +3525,7 @@ export class Game {
     this.wx.atisIndex = s.wx.atisIndex;
     this.wx.cells = s.wx.cells;
     this.liftoffs = s.liftoffs;
-    this.inspection = s.inspection ? { ...s.inspection, pos: { ...s.inspection.pos } } : null;
+    this.inspection = s.inspection ? { ...s.inspection, pos: { ...s.inspection.pos }, holdPos: { ...s.inspection.holdPos }, exempt: [...s.inspection.exempt] } : null;
     if (s.runways.arrival !== this.arrEnd.name || s.runways.departure !== this.depEnd.name) this.applyRunwayConfig(s.runways.arrival, s.runways.departure);
     this.runwayChange = s.runways.change ? { ...s.runways.change } : null;
     this.log.length = Math.min(this.log.length, s.logFrom);
@@ -3516,7 +3752,7 @@ export class Game {
     if (b && b.phase === 'final') return 'traffic landing on the runway';
     if (b && !this.isAirborne(b) && ahead(b.pos)) return 'traffic on the runway';
     const insp = this.inspection;
-    if (insp?.state === 'active' && this.runwaysConflict(insp.runwayId, ac.runwayId)) return 'vehicle on the runway';
+    if (insp && this.vehicleOnRunway() && this.runwaysConflict(insp.runwayId, ac.runwayId)) return 'vehicle on the runway';
     for (const o of this.aircraft) {
       if (o === ac) continue;
       if (o.phase === 'taxi' && o.crossCleared.has(ac.runwayId) && this.nextCrossing(o) === ac.runwayId) return 'traffic crossing the runway';
@@ -3735,7 +3971,7 @@ export class Game {
   private checkSafety(): void {
     const acs = this.aircraft;
     const insp = this.inspection;
-    if (insp?.state === 'active') {
+    if (insp && this.vehicleOnRunway()) {
       const r = runwayById(this.airport, insp.runwayId);
       for (const a of acs) {
         if (this.isAirborne(a) || a.phase === 'parked' || !inRunwayStrip(r, a.pos)) continue;
@@ -4065,6 +4301,11 @@ export class Game {
       case 'continueApproach':
       case 'exitVia':
         return this.arrivalPhrase(ac, { callsign: ac.callsign, kind }) ?? `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
+      case 'opsEnter':
+      case 'opsHold':
+      case 'opsVacate':
+        // Instructions to the inspection vehicle are worded in issueOps.
+        return `${cs}, ${COMMAND_LABELS[kind].toLowerCase()}.`;
     }
   }
 

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { findTaxiRoute, routeTaxiways } from '../src/sim/airport';
 import { Game, PENALTY } from '../src/sim/game';
 import { LEVELS, levelById } from '../src/sim/levels';
-import { quietGame, runUntil } from './helpers';
+import { parseCommand } from '../src/sim/phraseology';
+import { suggest } from '../src/sim/suggest';
+import { quietGame, runUntil, runUntilOps } from './helpers';
 
 describe('taxiway closures (NOTAM)', () => {
   it('routes never use a closed taxiway, and the shift opens with a NOTAM', () => {
@@ -64,16 +66,30 @@ describe('runway inspections', () => {
     return d;
   }
 
-  it('a bird strike report closes the runway, the vehicle drives it, then it reopens', () => {
+  it('a bird strike report: the vehicle asks to enter and waits for the tower, drives the runway, then reports', () => {
     const g = birdGame();
     const d = departAndReport(g);
     expect(g.log.some((m) => m.callsign === d.callsign && /flock of birds/.test(m.text))).toBe(true);
     expect(g.inspection!.reason).toBe('birdStrike');
+    expect(g.inspection!.state).toBe('request');
+    expect(g.log.some((m) => m.callsign === 'OPS1' && m.who === 'pilot' && /Tower, Ops 1, holding short of runway 27, request to proceed on runway 27/.test(m.text))).toBe(true);
     expect(g.runwayClosed(g.depRunway.id)).toBe(true);
-    expect(runUntil(g, () => g.inspection?.state === 'active', 60)).toBe(true);
+    // Nothing happens until the controller lets it on, however long it waits.
+    runUntil(g, () => false, 30);
+    expect(g.inspection!.state).toBe('request');
+    expect(g.vehicleOnRunway()).toBe(false);
+    expect(g.opsAvailable()).toEqual(['opsEnter', 'opsHold']);
+    const r = g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    expect(r.ok).toBe(true);
+    expect(r.message).toBe('Ops 1, proceed on runway 27, report clear of the runway.');
+    expect(g.log.some((m) => m.callsign === 'OPS1' && m.who === 'pilot' && /Proceeding on runway 27, Ops 1/.test(m.text))).toBe(true);
+    expect(g.inspection!.state).toBe('active');
+    expect(g.vehicleOnRunway()).toBe(true);
+    expect(g.opsAvailable()).toEqual(['opsVacate']);
     expect(runUntil(g, () => g.inspection === null, 400)).toBe(true);
-    expect(g.log.some((m) => /inspection complete/.test(m.text))).toBe(true);
+    expect(g.log.some((m) => m.callsign === 'OPS1' && /is clear of runway 27, inspection complete, bird remains removed, runway is open/.test(m.text))).toBe(true);
     expect(g.runwayClosed(g.depRunway.id)).toBe(false);
+    expect(g.scoreEvents.some((e) => e.rule === 'vehicleIncursion' || e.rule === 'inspectionDelayed')).toBe(false);
     expect(g.over).toBeNull();
   });
 
@@ -88,10 +104,34 @@ describe('runway inspections', () => {
   it('landing on the runway while the vehicle is on it is a serious incident', () => {
     const g = birdGame();
     departAndReport(g);
-    runUntil(g, () => g.inspection?.state === 'active', 60);
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
     const a = g.spawnArrival({ dist: 3000, force: true })!;
     g.issue({ callsign: a.callsign, kind: 'clearLand' });
     runUntil(g, () => !!g.over, 200);
+    expect(g.over?.reason).toBe('Runway incursion');
+  });
+
+  it('letting the vehicle onto a runway with traffic lined up is penalised, and a takeoff into it ends the shift', () => {
+    const g = birdGame();
+    const d1 = g.spawnDeparture()!;
+    const d2 = g.spawnDeparture()!;
+    g.issue({ callsign: d1.callsign, kind: 'taxi' });
+    g.issue({ callsign: d2.callsign, kind: 'taxi' });
+    runUntil(g, () => g.available(d1).includes('clearTakeoff'), 600);
+    g.issue({ callsign: d1.callsign, kind: 'clearTakeoff' });
+    runUntil(g, () => g.available(d2).includes('lineUp'), 120);
+    g.issue({ callsign: d2.callsign, kind: 'lineUp' });
+    expect(runUntil(g, () => !!g.inspection, 300)).toBe(true);
+    runUntil(g, () => d2.phase === 'lined', 60);
+    expect(g.inspectionRunwayFree()).toBe(false);
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    const e = g.scoreEvents.find((x) => x.rule === 'vehicleIncursion');
+    expect(e?.points).toBe(PENALTY.vehicleIncursion);
+    expect(e?.reason).toMatch(new RegExp(`${d2.callsign} lined up`));
+    // The departure was exempt while the vehicle waited; with it on the runway, it is not.
+    expect(g.runwayClosed(g.depRunway.id, d2)).toBe(true);
+    g.issue({ callsign: d2.callsign, kind: 'clearTakeoff' });
+    runUntil(g, () => !!g.over, 120);
     expect(g.over?.reason).toBe('Runway incursion');
   });
 
@@ -109,12 +149,100 @@ describe('runway inspections', () => {
     expect(runUntil(g, () => !!g.inspection, 300)).toBe(true);
     expect(g.inspection!.exempt).toContain(d2.callsign);
     expect(runUntil(g, () => g.scoreEvents.some((e) => e.points === PENALTY.inspectionDelayed), 200)).toBe(true);
-    expect(g.inspection?.state).toBe('pending');
+    expect(g.inspection?.state).toBe('request');
+    // It kept asking.
+    expect(g.log.filter((m) => m.callsign === 'OPS1' && /still holding short of runway 27/.test(m.text)).length).toBeGreaterThan(0);
     // Already lined up when the strike was reported: it may still go first, without penalty.
     expect(g.runwayClosed(g.depRunway.id, d2)).toBe(false);
     g.issue({ callsign: d2.callsign, kind: 'clearTakeoff' });
     expect(g.scoreEvents.some((e) => e.points === PENALTY.clearedClosed)).toBe(false);
-    expect(runUntil(g, () => g.inspection?.state === 'active', 120)).toBe(true);
+    expect(runUntilOps(g, () => g.inspection?.state === 'active', 120)).toBe(true);
+    expect(g.scoreEvents.some((e) => e.rule === 'vehicleIncursion')).toBe(false);
+  });
+
+  it('leaving the vehicle waiting with the runway free delays the inspection', () => {
+    const g = birdGame();
+    departAndReport(g);
+    runUntil(g, () => g.inspectionRunwayFree(), 60);
+    runUntil(g, () => false, 50);
+    const e = g.scoreEvents.find((x) => x.rule === 'inspectionDelayed');
+    expect(e?.reason).toMatch(/kept waiting with the runway free/);
+  });
+
+  it('hold short, then vacate for traffic: the vehicle leaves, asks again and finishes from where it stopped', () => {
+    const g = birdGame();
+    departAndReport(g);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsHold' }).message).toBe('Ops 1, hold short of runway 27.');
+    expect(g.inspection!.state).toBe('held');
+    expect(g.log.some((m) => m.callsign === 'OPS1' && /Holding short of runway 27, Ops 1/.test(m.text))).toBe(true);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsHold' }).ok).toBe(false);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsVacate' }).ok).toBe(false);
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    runUntil(g, () => false, 20);
+    const progress = g.inspection!.progress;
+    expect(progress).toBeGreaterThan(0);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsVacate' }).message).toBe('Ops 1, exit runway 27 without delay, report clear of the runway.');
+    expect(g.inspection!.state).toBe('vacating');
+    expect(g.vehicleOnRunway()).toBe(true);
+    expect(runUntil(g, () => g.inspection!.state === 'held', 30)).toBe(true);
+    expect(g.vehicleOnRunway()).toBe(false);
+    expect(g.log.some((m) => m.callsign === 'OPS1' && /clear of runway 27, inspection not complete/.test(m.text))).toBe(true);
+    expect(g.inspection!.progress).toBe(progress);
+    g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+    expect(runUntil(g, () => !g.inspection, 400)).toBe(true);
+    expect(g.over).toBeNull();
+  });
+
+  it('ICAO wording: enter runway, report vacated', () => {
+    const g = quietGame('dub-morning', { disruptions: [{ at: 0, kind: 'birdStrike' }] });
+    const d = g.spawnDeparture()!;
+    g.issue({ callsign: d.callsign, kind: 'taxi' });
+    runUntil(g, () => g.available(d).includes('clearTakeoff'), 900);
+    g.issue({ callsign: d.callsign, kind: 'clearTakeoff' });
+    expect(runUntil(g, () => !!g.inspection, 300)).toBe(true);
+    const rw = g.activeName.get(g.inspection!.runwayId);
+    expect(g.log.some((m) => m.callsign === 'OPS1' && new RegExp(`request enter runway ${rw}`).test(m.text))).toBe(true);
+    runUntil(g, () => g.inspectionRunwayFree(), 60);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsEnter' }).message).toBe(`Ops 1, enter runway ${rw}, report vacated.`);
+    expect(runUntil(g, () => !g.inspection, 600)).toBe(true);
+    expect(g.log.some((m) => m.callsign === 'OPS1' && new RegExp(`Ops 1, runway ${rw} vacated, inspection complete`).test(m.text))).toBe(true);
+  });
+
+  it('only Tower may move the vehicle, and only while an inspection is under way', () => {
+    const g = birdGame();
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsEnter' }).ok).toBe(false);
+    departAndReport(g);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsEnter' }, 'ground').ok).toBe(false);
+    expect(g.issue({ callsign: 'OPS1', kind: 'opsEnter', runway: '09' }, 'tower').ok).toBe(true);
+  });
+
+  it('typed phraseology to Ops 1', () => {
+    const g = birdGame();
+    expect(parseCommand('ops 1 proceed on runway 27', g).ok).toBe(false);
+    departAndReport(g);
+    const cmd = (t: string, sel?: string) => {
+      const p = parseCommand(t, g, sel);
+      return p.ok ? p.command : p.error;
+    };
+    expect(cmd('Ops 1, proceed on runway 27')).toEqual({ callsign: 'OPS1', kind: 'opsEnter', runway: '27' });
+    expect(cmd('ops one enter runway two seven report vacated')).toEqual({ callsign: 'OPS1', kind: 'opsEnter', runway: '27' });
+    expect(cmd('OPS1 hold short of runway 27')).toEqual({ callsign: 'OPS1', kind: 'opsHold', runway: '27' });
+    expect(cmd('operations 1, vacate runway 27 immediately')).toEqual({ callsign: 'OPS1', kind: 'opsVacate', runway: '27' });
+    expect(cmd('exit runway 27 without delay', 'OPS1')).toEqual({ callsign: 'OPS1', kind: 'opsVacate', runway: '27' });
+    expect(cmd('hold short', 'OPS1')).toEqual({ callsign: 'OPS1', kind: 'opsHold' });
+    const a = g.spawnArrival({ dist: 9000, force: true })!;
+    // An aircraft named while the vehicle is selected: the instruction is for the aircraft.
+    expect((parseCommand(`${a.callsign} go around`, g, 'OPS1') as { command: { callsign: string } }).command.callsign).toBe(a.callsign);
+  });
+
+  it('autocomplete offers the vehicle and its instructions', () => {
+    const g = birdGame();
+    departAndReport(g);
+    expect(suggest('op', g).some((s) => s.callsign === 'OPS1' && !s.complete)).toBe(true);
+    const list = suggest('Ops 1 ', g);
+    expect(list.map((s) => s.text)).toEqual(['Ops 1 proceed on runway 27', 'Ops 1 hold short of runway 27']);
+    for (const s of list) expect(parseCommand(s.text, g).ok).toBe(true);
+    expect(suggest('x', g, { selected: 'OPS1' })[0].text).toBe('Ops 1 proceed on runway 27');
   });
 
   it('a go-around for the closed runway is a good call', () => {

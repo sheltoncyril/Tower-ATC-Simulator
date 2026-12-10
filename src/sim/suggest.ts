@@ -1,5 +1,5 @@
 import { AIRLINES } from './fleet';
-import { type Aircraft, COMMAND_KEYS, type CommandKind, type Game } from './game';
+import { type Aircraft, COMMAND_KEYS, type CommandKind, type Game, OPS_CALLSIGN, OPS_SPOKEN } from './game';
 import { type Role, roleCan } from './roles';
 
 /*
@@ -53,6 +53,9 @@ const ABBREVIATIONS: Partial<Record<CommandKind, string[]>> = {
   exitVia: ['ex', 'vac', 'tl', 'tr'],
   pushback: ['pb', 'push'],
   pushbackBehind: ['pbb', 'pushb'],
+  opsEnter: ['enter', 'proceed', 'pr'],
+  opsHold: ['hs', 'hold'],
+  opsVacate: ['vac', 'exit'],
 };
 
 const words = (s: string) =>
@@ -208,6 +211,28 @@ export function candidates(game: Game, ac: Aircraft, role: Role = 'solo'): Candi
   return out;
 }
 
+/** Instructions to the runway inspection vehicle (FAA 3-7-1 b 2 "PROCEED ON RUNWAY", ICAO "ENTER RUNWAY ... REPORT VACATED"). */
+export function opsCandidates(game: Game, role: Role = 'solo'): Candidate[] {
+  const insp = game.inspection;
+  if (!insp) return [];
+  const rw = game.activeName.get(insp.runwayId) ?? '';
+  const out: Candidate[] = [];
+  for (const k of game.opsAvailable()) {
+    if (!roleCan(role, k)) continue;
+    if (k === 'opsEnter') out.push({ kind: k, phrase: game.icao ? `enter runway ${rw}, report vacated` : `proceed on runway ${rw}` });
+    if (k === 'opsHold') out.push({ kind: k, phrase: `hold short of runway ${rw}` });
+    if (k === 'opsVacate') out.push({ kind: k, phrase: game.icao ? `vacate runway ${rw} immediately, report vacated` : `exit runway ${rw} without delay` });
+  }
+  return out;
+}
+
+/** "Ops 1", "ops1", "operations 1" at the start of the text: how many words it took. */
+function leadingOps(typed: string[], complete: boolean): number {
+  if (typed[0] === 'ops1' && (complete || typed.length > 1)) return 1;
+  if ((typed[0] === 'ops' || typed[0] === 'operations') && typed[1] === '1' && (complete || typed.length > 2)) return 2;
+  return 0;
+}
+
 /** The first letters of an instruction's words, numbers and taxiway names left out: "cleared to land" -> "ctl". */
 function initials(phrase: string): string {
   return words(phrase)
@@ -273,12 +298,26 @@ export function suggest(input: string, game: Game, opts: { selected?: string; ro
       .sort((a, b) => b.s - a.s || a.i - b.i)
       .map(({ c }) => ({ text: `${ac.callsign} ${c.phrase}`, label: c.phrase, hint: c.hint ?? COMMAND_KEYS[c.kind], complete: true, kind: c.kind, callsign: ac.callsign }));
 
+  const opsFor = (query: string[]): Suggestion[] =>
+    opsCandidates(game, role)
+      .map((c, i) => ({ c, s: score(query, c), i }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s || a.i - b.i)
+      .map(({ c }) => ({ text: `${OPS_SPOKEN} ${c.phrase}`, label: c.phrase, hint: COMMAND_KEYS[c.kind], complete: true, kind: c.kind, callsign: OPS_CALLSIGN }));
+  const opsUsed = game.inspection ? leadingOps(typed, trailing) : 0;
+  if (opsUsed) return opsFor(typed.slice(opsUsed)).slice(0, limit);
+
   const lead = leadingCallsign(game, typed, trailing || typed.length > 1);
   if (lead) return instructionsFor(lead.ac, typed.slice(lead.used)).slice(0, limit);
 
   const out: Suggestion[] = [];
   const sel = opts.selected ? game.byCallsign(opts.selected) : undefined;
   if (sel && typed.length) out.push(...instructionsFor(sel, typed));
+  if (opts.selected === OPS_CALLSIGN && typed.length) out.push(...opsFor(typed));
+  // The vehicle itself, while it is on frequency.
+  const q0 = typed.join('');
+  if (game.inspection && typed.length && typed.length <= 2 && !(typed.length === 2 && trailing) && ('ops1'.startsWith(q0) || 'operations1'.startsWith(q0)) && opsCandidates(game, role).length)
+    out.push({ text: `${OPS_SPOKEN} `, label: OPS_CALLSIGN, hint: 'runway inspection vehicle', complete: false, callsign: OPS_CALLSIGN });
   if (typed.length <= 2 && !(typed.length === 2 && trailing)) {
     const q = typed.join('');
     for (const ac of attentionOrder(game, role, opts.selected)) {

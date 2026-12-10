@@ -8,13 +8,36 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.12.4] - 2026-12-10
+## [0.13.1] - 2026-12-10
 
 ### Fixed
 - Deadlock on the ramp: a push held most of the way out, with taxiing traffic stopped behind it, could
   never be finished. After P the tug waited for the stopped traffic, the traffic waited for the tug, and
   the held aircraft only offered "hold position". A push resumed part-way now goes on past traffic that
   is standing still (it is waiting for the push), and still waits for traffic that is moving.
+
+## [0.13.0] - 2026-12-10
+
+### Changed
+- Runway inspections now need your clearance, as in real life. After a bird strike or a debris report the
+  airport operations vehicle, Ops 1, waits beside the runway and calls you: "Tower, Ops 1, holding short
+  of runway 27, request to proceed on runway 27 for a runway inspection". Its strip sits at the top of the
+  strip bay and the vehicle shows on the map. Select it (arrow keys, the strip, or the map) and press
+  **X** to let it on ("Ops 1, proceed on runway 27", or "enter runway 27, report vacated" outside the US),
+  **H** to hold it short, or **R** to send it off the runway again when traffic needs it. You can also
+  type it: "Ops 1, hold short of runway 27". When it is done it reports what it found.
+- Letting the vehicle onto a runway that is not free (traffic on it, lined up, or cleared to land, take
+  off or cross) costs 150 points, and a takeoff or landing reaching it ends the shift. Leaving it waiting
+  with the runway free for 45 seconds counts as a delayed inspection.
+
+## [0.12.3] - 2026-12-10
+
+### Fixed
+- The radio log can be scrolled back. It used to jump to the bottom every frame, so earlier calls could
+  not be read. Now it stays where you scrolled while new calls arrive, and a "new" button counts them and
+  jumps back to the latest. Works with the mouse wheel, touch (phone Radio tab) and the keyboard:
+  Page Up / Page Down scroll it (even while typing, and from the phone Strips tab they open Radio), End
+  returns to the latest.
 
 ## [0.12.2] - 2026-12-10
 

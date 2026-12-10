@@ -738,6 +738,41 @@ in split mode (3-1-3). No "report vacated" yet.
 
 ### (e) Code today: **Yes** (game.ts `reTaxi`, `askCrewsAboutTailwind`, `acceptsTailwind`; tests/runway-retaxi.test.ts)
 
+## 8e. Runway inspections: the vehicle needs the tower's clearance
+
+Added 2026-12-10 (v0.11.0). Before this, the inspection vehicle drove onto the runway by itself once it was
+free. That is not how it works: a vehicle needs a clearance for every runway.
+
+- **FAA.** 7110.65 3-7-2 ¶5 note: *"A clearance is required for vehicles to operate on any active, inactive,
+  or closed runway."* 3-7-1 b 2: *"Do not issue unconditional instructions when authorizing movement on a
+  runway/taxiway for the purpose of airfield checks or other airport operations"*; example *"Airport 1,
+  proceed on Runway 26R"*. 3-7-1 b 3: vehicles are told to *proceed* or *hold*, not *taxi* or *cleared*.
+  3-1-3: ground control needs local control's approval for any use of an active runway; 3-1-5 a: the
+  runway must be free of known vehicles before a departure starts its takeoff or an arrival crosses the
+  threshold. 3-7-2 ¶10: *"EXIT/PROCEED/CROSS (runway/taxiway) ... WITHOUT DELAY"*.
+  [chapter 3 section 7](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_7.html),
+  [section 1](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_1.html).
+  "Report clear of the runway" is the game's wording for the report request; 7110.65 gives no fixed phrase.
+- **ICAO.** Moving on the manoeuvring area needs an ATC clearance and two-way radio (Doc 4444 ch. 7,
+  control of persons and vehicles; the exact paragraph number was not re-read here, **UNVERIFIED**).
+  Phraseology as in CASA AC 139-14 *Radiotelephony manual for ground operators* 3.7.3: vehicle *"request
+  enter runway one six for inspection"*, tower *"enter runway one six, report vacated"*, vehicle *"vacated
+  runway one six"*; tower *"hold short of runway ..."* and *"vacate runway"*, reply *"runway vacated"*.
+- **Simulator rule** (`Game.issueOps`, `updateDisruptions`; tests/disruptions.test.ts):
+  - After a bird strike or debris report the vehicle, **OPS1** ("Ops 1"), waits beside the runway and asks
+    to enter. Its strip sits at the top of the bay. Nothing happens until the controller answers.
+  - **X** lets it on (FAA "Ops 1, proceed on runway 27, report clear of the runway"; ICAO "Ops 1, enter
+    runway 27, report vacated"). **H** holds it short. **R**, once it is on, sends it off ("exit runway 27
+    without delay" / "vacate runway 27 immediately"); it reports off, keeps its progress and asks again.
+  - It repeats its request after 60 s without an answer (120 s after a hold short).
+  - `vehicleIncursion` (−150): letting it on while anything is on the runway, lined up, cleared to land,
+    cleared for takeoff or cleared to cross. A takeoff or landing reaching it is a serious incident (game over).
+  - `inspectionDelayed` (−60, once): the runway free for 45 s in all with the vehicle still waiting, or the
+    vehicle kept off for over 3 minutes.
+  - `clearedClosed` (−100) is unchanged: no new landing, takeoff, line-up or crossing clearances on the
+    runway while the inspection is due, except a departure already lined up when it was called.
+  - On finishing it reports the result (bird remains removed, debris found and removed, or nothing found).
+
 ## 9. Go-around
 
 - **FAA 3-8-1:** "GO AROUND (additional instructions as necessary)". Example in 3-10-5: *"United four twenty three, go‐around, you appear to be aligned with the wrong runway."*
