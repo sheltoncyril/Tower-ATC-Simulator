@@ -230,3 +230,11 @@ describe('volume', () => {
     expect(s.volume).toBe(0);
   });
 });
+
+describe('pilot voice default', () => {
+  it('uses the device default voice in Firefox-based browsers and varied voices elsewhere', async () => {
+    const { defaultPilotVoice, DEVICE_DEFAULT, VARIED } = await import('../src/ui/audio');
+    expect(defaultPilotVoice('Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0')).toBe(DEVICE_DEFAULT);
+    expect(defaultPilotVoice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')).toBe(VARIED);
+  });
+});
