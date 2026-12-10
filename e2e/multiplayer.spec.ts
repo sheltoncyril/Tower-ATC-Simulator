@@ -8,7 +8,7 @@ test('two players connect peer to peer and split Tower and Ground', async ({ bro
   const errors: string[] = [];
   for (const p of [host, guest]) p.on('pageerror', (e) => errors.push(e.message));
   // Keep the test offline: the relay Worker is unreachable, so the game must fall back to a direct link.
-  for (const p of [host, guest]) await p.route('**/*.workers.dev/**', (r) => r.abort());
+  for (const p of [host, guest]) await p.route('https://jetway.h0ld.me/**', (r) => r.abort());
 
   await host.goto('/');
   await host.locator('[data-mp=host]').click();

@@ -5,7 +5,7 @@ off, taxi them safely across runways, keep things moving, and handle emergencies
 points; a serious incident (runway incursion, collision, near mid-air, fuel exhaustion) ends your
 shift.
 
-**Play:** https://sheltoncyril.github.io/Tower-ATC-Simulator/ (once GitHub Pages is enabled, see below)
+**Play:** https://twr.h0ld.me/ (also at https://sheltoncyril.github.io/Tower-ATC-Simulator/ during the move)
 
 ## Airports and shifts
 

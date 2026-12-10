@@ -8,6 +8,13 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-10
+
+### Changed
+- The multiplayer relay is now switched on, so players behind firewalls can connect. The game also has a
+  new home at https://twr.h0ld.me/ (the old address keeps working for now; saved progress stays with the
+  address it was saved on).
+
 ## [0.10.0] - 2026-12-10
 
 ### Multiplayer through firewalls

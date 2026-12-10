@@ -13,8 +13,8 @@
  * a direct connection fails. Traffic through it is encrypted end to end (DTLS).
  */
 
-/** The Cloudflare Worker that returns `{ iceServers }`. Empty until the Worker is deployed. */
-export const RELAY_URL = '';
+/** The Cloudflare Worker that returns `{ iceServers }` (relay/worker.js). */
+export const RELAY_URL = 'https://jetway.h0ld.me/';
 
 export const STUN: RTCIceServer[] = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 

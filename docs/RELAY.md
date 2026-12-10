@@ -56,7 +56,7 @@ You need a free Cloudflare account. Nothing here asks for a card.
 5. **Deploy.** Run **Actions → Deploy relay → Run workflow**. It also runs on every change to
    `relay/` merged to master. The Worker is served at `https://jetway.h0ld.me` (Wrangler creates that
    DNS record itself) and at `https://tower-atc-relay.<your-subdomain>.workers.dev` as a fallback.
-   Once it answers, set `RELAY_URL` in `src/net/ice.ts` to `https://jetway.h0ld.me/`.
+   `RELAY_URL` in `src/net/ice.ts` is `https://jetway.h0ld.me/`.
 
 The deploy token needs to manage the `twr` and `jetway` records on `h0ld.me`. Create it from the
 **Edit Cloudflare Workers** template and add **Zone → DNS → Edit** for the `h0ld.me` zone. If a deploy
