@@ -104,9 +104,9 @@ describe('relay Worker', () => {
   it('asks Cloudflare for short-lived credentials with the secret key, for the game site only', async () => {
     const upstream = vi.fn(async (_url: string, _init: RequestInit) => json(CF, 201));
     vi.stubGlobal('fetch', upstream);
-    const res = await worker.fetch(req('https://sheltoncyril.github.io'), env);
+    const res = await worker.fetch(req('https://twr.h0ld.me'), env);
     expect(res.status).toBe(200);
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://sheltoncyril.github.io');
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://twr.h0ld.me');
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     expect(parseIceServers(await res.json())).toHaveLength(2);
     const [url, init] = upstream.mock.calls[0];
@@ -121,8 +121,8 @@ describe('relay Worker', () => {
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
     expect((await worker.fetch(req('https://other.example'), env)).status).toBe(403);
-    expect((await worker.fetch(req('https://sheltoncyril.github.io', 'POST'), env)).status).toBe(405);
-    expect((await worker.fetch(req('https://sheltoncyril.github.io'), {})).status).toBe(503);
+    expect((await worker.fetch(req('https://twr.h0ld.me', 'POST'), env)).status).toBe(405);
+    expect((await worker.fetch(req('https://twr.h0ld.me'), {})).status).toBe(503);
     expect((await worker.fetch(req('http://localhost:4173', 'OPTIONS'), env)).status).toBe(204);
     expect(upstream).not.toHaveBeenCalled();
   });
@@ -137,7 +137,7 @@ describe('relay Worker', () => {
         return { success: left-- > 0 };
       },
     };
-    const r = () => new Request('https://w.test/', { headers: { Origin: 'https://sheltoncyril.github.io', 'CF-Connecting-IP': '203.0.113.7' } });
+    const r = () => new Request('https://w.test/', { headers: { Origin: 'https://twr.h0ld.me', 'CF-Connecting-IP': '203.0.113.7' } });
     expect((await worker.fetch(r(), { ...env, RATE_LIMITER })).status).toBe(200);
     const second = await worker.fetch(r(), { ...env, RATE_LIMITER });
     expect(second.status).toBe(429);
@@ -146,20 +146,20 @@ describe('relay Worker', () => {
     expect(upstream).toHaveBeenCalledTimes(1);
   });
 
-  it("answers the game's own domain and the old GitHub Pages address, not lookalikes", async () => {
+  it("answers the game's own domain only, not lookalikes or the old address", async () => {
     vi.stubGlobal('fetch', async () => json(CF, 201));
-    for (const o of ['https://twr.h0ld.me', 'https://sheltoncyril.github.io']) {
+    for (const o of ['https://twr.h0ld.me']) {
       const res = await worker.fetch(req(o), env);
       expect(res.status).toBe(200);
       expect(res.headers.get('Access-Control-Allow-Origin')).toBe(o);
     }
-    for (const o of ['https://twr.h0ld.me.evil.example', 'http://twr.h0ld.me', 'https://evil.h0ld.me', 'null', '']) {
+    for (const o of ['https://sheltoncyril.github.io', 'https://twr.h0ld.me.evil.example', 'http://twr.h0ld.me', 'https://evil.h0ld.me', 'null', '']) {
       expect((await worker.fetch(req(o), env)).status).toBe(403);
     }
   });
 
   it('reports an upstream failure as 502', async () => {
     vi.stubGlobal('fetch', async () => json({ error: 'bad key' }, 401));
-    expect((await worker.fetch(req('https://sheltoncyril.github.io'), env)).status).toBe(502);
+    expect((await worker.fetch(req('https://twr.h0ld.me'), env)).status).toBe(502);
   });
 });

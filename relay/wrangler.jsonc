@@ -1,5 +1,5 @@
 // Cloudflare Worker that hands out short-lived TURN relay credentials (see worker.js).
-// Deployed by .github/workflows/relay.yml; secrets come from the repository's Actions secrets.
+// Deployed by Cloudflare Workers Builds (root directory: relay); the TURN secrets live on the Worker.
 {
   "name": "tower-atc-relay",
   "main": "worker.js",

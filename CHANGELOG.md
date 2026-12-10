@@ -8,6 +8,11 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-10
+
+### Changed
+- The game's only home is now https://twr.h0ld.me/. The old GitHub Pages address forwards there.
+
 ## [0.10.1] - 2026-12-10
 
 ### Changed

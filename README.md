@@ -5,7 +5,7 @@ off, taxi them safely across runways, keep things moving, and handle emergencies
 points; a serious incident (runway incursion, collision, near mid-air, fuel exhaustion) ends your
 shift.
 
-**Play:** https://twr.h0ld.me/ (also at https://sheltoncyril.github.io/Tower-ATC-Simulator/ during the move)
+**Play:** https://twr.h0ld.me/
 
 ## Airports and shifts
 
@@ -139,16 +139,11 @@ airports, levels, commands, renderers and voice input.
 
 ### Deploying
 
-The game is moving to **https://twr.h0ld.me** on Cloudflare: `.github/workflows/deploy-cloudflare.yml`
-publishes `master` there after CI passes (config in `wrangler.jsonc`, setup in
-[docs/RELAY.md](docs/RELAY.md)). GitHub Pages keeps running at the old address during the move.
-
-#### GitHub Pages
+The game lives at **https://twr.h0ld.me** on Cloudflare (`wrangler.jsonc`, a static-assets Worker
+serving `dist/`), and the multiplayer relay at `jetway.h0ld.me` (`relay/`). Cloudflare Workers Builds
+deploys both from `master` on every push; there are no Cloudflare credentials in GitHub. Setup and
+safety notes are in [docs/RELAY.md](docs/RELAY.md).
 
 CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests with coverage, both builds and the
-browser smoke tests on every push and pull request. `.github/workflows/deploy.yml` deploys `master`
-to Pages after CI passes there.
-GitHub Pages has to be switched on once by the repository owner: **Settings → Pages → Build and
-deployment → Source: GitHub Actions**. If the deploy job still says the branch is not allowed,
-set **Settings → General → Default branch** to `master` (or allow `master` under
-Settings → Environments → github-pages).
+browser smoke tests on every push and pull request. The old GitHub Pages address only serves a page
+that forwards to twr.h0ld.me (`redirect/`, `.github/workflows/deploy.yml`).
