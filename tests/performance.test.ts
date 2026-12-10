@@ -65,7 +65,7 @@ describe('pilot voices keep up with the radio', () => {
     const s = voiced();
     for (let i = 0; i < 5; i++) s.say(`call ${i}`, false, synth);
     s.say('PAN PAN, PAN PAN, PAN PAN', true, synth);
-    expect(queue.map((u) => u.text)).toEqual(['PAN PAN, PAN PAN, PAN PAN']);
+    expect(queue.map((u) => u.text)).toEqual(['pan-pan, pan-pan, pan-pan']);
   });
 
   it('an urgent call cuts in even behind a single unfinished call', () => {
@@ -85,7 +85,7 @@ describe('pilot voices keep up with the radio', () => {
     b.onerror!();
     s.say('c', false, synth);
     s.say('d', false, synth);
-    expect(queue.map((u) => u.text)).toEqual(['PAN PAN', 'c']);
+    expect(queue.map((u) => u.text)).toEqual(['pan-pan', 'c']);
   });
 
   it('says nothing with voices off', () => {
