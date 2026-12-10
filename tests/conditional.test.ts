@@ -16,6 +16,13 @@ function atHoldingPoint(g: Game): Aircraft {
   expect(runUntil(g, () => d.waitReason === 'holdingPoint', 900)).toBe(true);
   return d;
 }
+/** The next departure, taxied up behind one already at the holding point (it queues on the taxiway). */
+function queuedBehind(g: Game): Aircraft {
+  const d = g.spawnDeparture()!;
+  g.issue({ callsign: d.callsign, kind: 'taxi' });
+  runUntil(g, () => false, 600);
+  return d;
+}
 const penalties = (g: Game, rule: string) => g.scoreEvents.filter((e) => e.rule === rule).length;
 const lastPilot = (g: Game, ac: Aircraft) => [...g.log].reverse().find((m) => m.who === 'pilot' && m.callsign === ac.callsign)?.text ?? '';
 const linePoint = (g: Game, d: Aircraft) => g.alongFrom(d.runway, g.airport.nodes.get(d.runway.thresholdNode)!.pos);
@@ -114,6 +121,7 @@ describe('ICAO conditional line-up (Gatwick, Doc 4444 12.2.7)', () => {
   it('with nobody to pass in front, it explains that a plain line-up is legal', () => {
     const g = quietGame('lgw-summer');
     const d = atHoldingPoint(g);
+    expect(g.lineUpBehindUnavailable(d)).toBeNull();
     const r = g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
     expect(r.ok).toBe(false);
     expect(r.message).toMatch(/plain "line up and wait"/);
@@ -131,20 +139,77 @@ describe('ICAO conditional line-up (Gatwick, Doc 4444 12.2.7)', () => {
     expect(penalties(g, 'conditionalMisuse')).toBe(1);
   });
 
-  it('behind a departure: lines up once it has rolled past', () => {
+  it('behind a departure: not while it only waits lined up; offered once it is cleared for take-off', () => {
     const g = quietGame('lgw-summer');
     const lead = atHoldingPoint(g);
     g.issue({ callsign: lead.callsign, kind: 'lineUp' });
     const d = atHoldingPoint(g);
+    runUntil(g, () => lead.phase === 'lined', 120);
+    // Lined up and waiting is not "departing": it may never go, so it cannot be the condition (Doc 4444 12.2.7).
+    expect(g.conditionTrafficFor(d)).toBeNull();
+    expect(g.available(d)).not.toContain('lineUpBehind');
+    expect(g.lineUpBehindUnavailable(d)).toMatch(/lined up and waiting, not departing yet/);
+    const r = g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/Clear it for take-off first/);
+    expect(penalties(g, 'conditionalMisuse')).toBe(0);
+    g.issue({ callsign: lead.callsign, kind: 'clearTakeoff' });
     expect(g.conditionTrafficFor(d)).toBe(lead);
+    expect(g.available(d)).toContain('lineUpBehind');
+    expect(g.lineUpBehindUnavailable(d)).toBeNull();
     g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
     expect(lastPilot(g, d)).toMatch(/^Behind the departing /);
-    runUntil(g, () => lead.phase === 'lined', 120);
-    runUntil(g, () => false, 30);
-    expect(d.phase).toBe('holding'); // the lead is still lined up in front
-    g.issue({ callsign: lead.callsign, kind: 'clearTakeoff' });
     expect(runUntil(g, () => d.phase === 'lineup' || d.phase === 'lined', 120)).toBe(true);
     expect(g.over).toBeNull();
+  });
+
+  it('a second aircraft at the same holding point cannot be chained behind a conditional one (one movement only)', () => {
+    const g = quietGame('lgw-summer');
+    const d1 = atHoldingPoint(g);
+    // Normally the next departure queues on the taxiway behind; force it to the holding point too
+    // (as at a holding point shared by two taxiways) to check the guard.
+    const d2 = queuedBehind(g);
+    d2.phase = 'holding';
+    d2.waitReason = 'holdingPoint';
+    expect(g.lineUpNode(d2)).toBe(g.lineUpNode(d1));
+    const a = g.spawnArrival({ dist: 3000, force: true })!;
+    expect(g.issue({ callsign: d1.callsign, kind: 'lineUpBehind' }).ok).toBe(true);
+    expect(g.available(d2)).not.toContain('lineUpBehind');
+    expect(g.lineUpBehindUnavailable(d2)).toMatch(new RegExp(`${d1.callsign} is already cleared to line up behind ${a.callsign}`));
+    const r = g.issue({ callsign: d2.callsign, kind: 'lineUpBehind' });
+    expect(r.ok).toBe(false);
+    // A plain line-up or take-off clearance would jump the queue in front of the conditional aircraft.
+    for (const kind of ['lineUp', 'clearTakeoff'] as const) {
+      const p = g.issue({ callsign: d2.callsign, kind });
+      expect(p.ok).toBe(false);
+      expect(p.message).toMatch(/one aircraft at a time/);
+    }
+    expect(d2.phase).toBe('holding');
+    expect(penalties(g, 'conditionalMisuse')).toBe(0);
+  });
+
+  it('a pilot whose condition is met never lines up into an occupied spot: the condition lapses', () => {
+    const g = quietGame('lgw-summer');
+    const lead = atHoldingPoint(g);
+    const d1 = queuedBehind(g);
+    d1.phase = 'holding';
+    d1.waitReason = 'holdingPoint';
+    const d2 = queuedBehind(g);
+    g.issue({ callsign: lead.callsign, kind: 'clearTakeoff' });
+    const r1 = g.issue({ callsign: d1.callsign, kind: 'lineUpBehind' });
+    expect(r1.ok).toBe(true);
+    // The lead is airborne (condition met) and, in the same moment, a third aircraft is in position
+    // at the same point (forced: a path the game itself refuses).
+    lead.phase = 'climb';
+    lead.alt = 300;
+    lead.pos = { ...g.airport.nodes.get(lead.runway.thresholdNode)!.pos, y: -5000 };
+    d2.phase = 'lined';
+    d2.waitReason = undefined;
+    d2.pos = { ...g.airport.nodes.get(g.lineUpNode(d2))!.pos };
+    const lapsed = runUntil(g, () => !d1.lineUpBehind, 5);
+    expect(lapsed).toBe(true);
+    expect(d1.phase).toBe('holding');
+    expect(g.log.some((m) => m.callsign === d1.callsign && /traffic in position on the runway, holding short/.test(m.text))).toBe(true);
   });
 
   it('C4: a dropped condition caught with "negative" earns a hearback and the pilot still waits', () => {
@@ -193,6 +258,7 @@ describe('FAA: no conditional line-up (7110.65 3-9-4 ¶1)', () => {
     const d = atHoldingPoint(g);
     g.spawnArrival({ dist: 3000, force: true });
     expect(g.available(d)).not.toContain('lineUpBehind');
+    expect(g.lineUpBehindUnavailable(d)).toMatch(/3-9-4 ¶1/);
     const r = g.issue({ callsign: d.callsign, kind: 'lineUpBehind' });
     expect(r.ok).toBe(false);
     expect(d.phase).toBe('holding');
