@@ -479,6 +479,13 @@ const RTO_REASON: Record<RtoCause, string> = {
   atc: 'as instructed',
 };
 
+/** Expedites without a reason that only get a note, per shift (PENALTY.expediteOveruse after). */
+export const EXPEDITE_FREE = 2;
+/** Traffic on final closer than this (NM) justifies expediting off or across its runway. */
+export const EXPEDITE_FINAL_NM = 6;
+/** A taxiing aircraft this close (m, along its route) behind justifies "taxi without delay". */
+export const EXPEDITE_QUEUE = 400;
+
 export const PENALTY = {
   noClearance: -150,
   /** JO 7210.3 2-1-30: a takeoff toward an arrival landing the opposite way on the same runway, inside the cutoff. */
@@ -523,6 +530,12 @@ export const PENALTY = {
    * queries it (14 CFR 91.123(a), SERA.8015(b)(2)) and does not comply; a small penalty.
    */
   conflictingInstruction: -20,
+  /**
+   * "Expedite" / "without delay" with nothing to justify it, past the first EXPEDITE_FREE of a shift.
+   * P/CG "EXPEDITE": "used by ATC when prompt compliance is required to avoid the development of an
+   * imminent situation"; said all the time it stops meaning anything. Light on purpose.
+   */
+  expediteOveruse: -5,
   /**
    * A taxiing aircraft had to stop on its own to avoid another (see and avoid, AIM 4-3-18 ¶2): met
    * head-on, or a push back across its path that it was not told about. Preventing that is the
@@ -1204,10 +1217,12 @@ export class Game {
         if (ac.phase === 'landing') {
           ac.expediteVacate = true;
           this.pilot(ac, this.icao ? `Expediting, ${ac.spoken}.` : `Without delay, ${ac.spoken}.`);
+          this.noteExpedite(ac, 'vacate');
           break;
         }
         const err = this.taxi.issue(ac, cmd);
         if (err) return { ok: false, message: err };
+        if (cmd.kind === 'expedite' && ac.expedite) this.noteExpedite(ac, ac.expedite.mode);
         break;
       }
       case 'cross': {
@@ -1215,6 +1230,7 @@ export class Game {
         ac.crossCleared.add(r);
         if (cmd.expedite) ac.expedite = { mode: 'cross', moved: false };
         this.pilot(ac, `Cross runway ${this.activeName.get(r)}${cmd.expedite ? (this.icao ? ', expediting' : ' without delay') : ''}, ${ac.spoken}.`);
+        if (cmd.expedite) this.noteExpedite(ac, 'cross');
         if (ac.waitingCross === r) ac.waitingCross = null;
         break;
       }
@@ -4285,6 +4301,49 @@ export class Game {
     if (ac.emergency) this.reward(ac, REWARD.emergency, 'Emergency handled safely');
   }
 
+  /** Expedites this shift that nothing justified (see expediteReason). */
+  private idleExpedites = 0;
+
+  /**
+   * What makes an expedite worth saying (P/CG "EXPEDITE": prompt compliance needed to avoid an
+   * imminent situation): traffic on final within EXPEDITE_FINAL_NM for the runway being vacated or
+   * crossed, a departure lined up or waiting at that runway, or, for taxi, aircraft held up behind
+   * or waiting for this one. Null when there is none.
+   */
+  expediteReason(ac: Aircraft, mode: 'vacate' | 'cross' | 'taxi'): string | null {
+    const runways = mode === 'vacate' ? [ac.runwayId] : [...ac.crossCleared];
+    for (const r of runways) {
+      for (const o of this.aircraft) {
+        if (o === ac || o.runwayId !== r) continue;
+        if (o.phase === 'final' && o.finalDist < EXPEDITE_FINAL_NM * 1852) return `${o.callsign} on final`;
+        if (o.kind === 'departure' && (o.phase === 'lined' || o.phase === 'takeoff' || (o.phase === 'holding' && o.waitReason === 'holdingPoint'))) return `${o.callsign} waiting to depart`;
+      }
+    }
+    if (mode === 'vacate') return null;
+    const next = ac.route[ac.seg + 1];
+    for (const o of this.aircraft) {
+      if (o === ac) continue;
+      if (o.sequence?.cs === ac.callsign || o.push?.after === ac.callsign) return `${o.callsign} waiting for it`;
+      if (o.push && this.push.blockingTraffic(o) === ac) return `${o.callsign} waiting to push`;
+      if (o.phase === 'taxi' && next) {
+        const d = this.push.routeDistanceTo(o, next);
+        if (d !== null && d < EXPEDITE_QUEUE) return `${o.callsign} taxiing behind`;
+      }
+    }
+    return null;
+  }
+
+  /** Count an expedite; past the free ones, an unjustified one costs PENALTY.expediteOveruse. */
+  private noteExpedite(ac: Aircraft, mode: 'vacate' | 'cross' | 'taxi'): void {
+    if (this.expediteReason(ac, mode)) return;
+    this.idleExpedites++;
+    if (this.idleExpedites <= EXPEDITE_FREE) {
+      this.sys(`Nothing is waiting on ${ac.callsign}: "expedite" is for when prompt compliance is needed (P/CG). Used routinely it costs points.`, 'warn');
+      return;
+    }
+    this.penalize(ac, 'expediteOveruse', `Expedite to ${ac.callsign} with no traffic waiting on it (${this.idleExpedites} this shift)`);
+  }
+
   private penalize(ac: Aircraft | null, rule: PenaltyRule, reason: string): void {
     const points = PENALTY[rule];
     this.score += points;
@@ -4839,6 +4898,7 @@ export class Game {
     if (ac.phase === 'landing') this.rerouteToExit(ac, o.name);
     const what = this.icao ? `${['First', 'Second', 'Third', 'Fourth', 'Fifth'][o.ordinal - 1] ?? 'Next'} ${o.side}` : `${o.side === 'left' ? 'Left' : 'Right'} ${o.name}`;
     this.pilot(ac, `${what}${cmd.expedite ? (this.icao ? ', expediting' : ', without delay') : ''}, ${ac.spoken}.`);
+    if (cmd.expedite) this.noteExpedite(ac, 'vacate');
     return null;
   }
 
