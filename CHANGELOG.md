@@ -16,6 +16,12 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   aircraft now stops short and asks for instructions, with no penalty, and resuming the push (P) with it
   already stopped is not a conflict either.
 
+## [0.12.1] - 2026-12-10
+
+### Changed
+- Multiplayer: every 10 seconds the host also sends the whole game state, not just the changes, so the
+  joining player's copy is fully refreshed regularly even if something ever went wrong.
+
 ## [0.12.0] - 2026-12-10
 
 ### Added
