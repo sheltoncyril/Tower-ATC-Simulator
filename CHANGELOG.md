@@ -8,7 +8,7 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-10
+## [0.21.0] - 2026-12-10
 
 ### Fixed
 - Aircraft could pass the inspection vehicle with nothing happening, for example landing on runway 22 at
@@ -24,6 +24,8 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 ### Changed
 - A runway that crosses the one being inspected is closed only if the inspected section reaches the
   intersection. Otherwise it stays in use.
+
+## [0.20.0] - 2026-12-10
 
 ### Expedite only when it matters
 - "Expedite" / "without delay" is for when prompt compliance is needed (FAA Pilot/Controller Glossary).
