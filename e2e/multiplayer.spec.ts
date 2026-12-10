@@ -33,6 +33,15 @@ test('two players connect peer to peer and split Tower and Ground', async ({ bro
   // Both browsers are on this machine, so they connect directly and say so.
   await expect.poll(async () => host.evaluate(() => (window as any).__atc.game.log.some((m: any) => /Connected directly/.test(m.text))), { timeout: 10_000 }).toBe(true);
 
+  // The info screen shows the link: direct, with a measured round trip and no addresses.
+  await guest.locator('body').press('i');
+  const info = guest.locator('.card.info');
+  await expect(info).toContainText('Joined');
+  await expect(info.locator('dd', { hasText: /^direct$/ })).toBeVisible({ timeout: 10_000 });
+  await expect(info).toContainText(/\d+ ms/, { timeout: 10_000 });
+  await expect(info.locator('.info-sec', { hasText: 'Multiplayer' })).not.toContainText(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
+  await guest.keyboard.press('Escape');
+
   // Ground (the guest) taxis the first departure; the host's simulation carries it out.
   const taxi = guest.locator('.strip .cmd-taxi').first();
   await expect(taxi).toBeVisible({ timeout: 30_000 });

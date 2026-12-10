@@ -5,7 +5,7 @@ import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type Command
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
-import { customRelayError, loadCustomRelay, saveCustomRelay } from '../net/ice';
+import { RELAY_URL, customRelayError, loadCustomRelay, relayForcedByUrl, saveCustomRelay } from '../net/ice';
 import { PeerLink } from '../net/peer';
 import { SnapDecoder, SnapEncoder } from '../net/delta';
 import { SnapBuffer } from '../net/smooth';
@@ -22,7 +22,8 @@ import { pickRadius, pinchStep, type Pt } from './gestures';
 import { applyDisplayStyle, canvasRatio, DISPLAY_STYLES, type DisplayStyle, isDisplayStyle } from './theme';
 import { whisperPrompt } from './wav';
 import { WhisperServerSpeechInput } from './whisper';
-import { VERSION, compatibleVersions, versionLabel } from '../version';
+import { COMMIT, VERSION, compatibleVersions, versionLabel } from '../version';
+import { type DiagRow, type DiagSection, FpsMeter, type RelayProbe, bytes, candidateSummary, deployOrigin, formatReport, probeRelay, recentErrors, redact, storageRows, webglInfo } from './diagnostics';
 
 const RELEASES_URL = 'https://github.com/sheltoncyril/Tower-ATC-Simulator/releases';
 
@@ -114,6 +115,8 @@ const ICON = {
   cube: svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
   send: svg('<path d="M4 12l16-8-6 16-2.5-6.5z"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
+  info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
+  copy: svg('<rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 011-1h10"/>'),
 };
 
 /** Difficulty as a 4-step meter rather than a colour, so colour stays reserved for traffic and safety. */
@@ -355,6 +358,7 @@ export class App {
       </div>
       <footer class="menu-foot">
         <span>Airport layouts are simplified for gameplay and are not for real-world navigation.</span>
+        <button class="btn ghost sm info-btn" type="button" data-info title="Version, connection and debugging info">${ICON.info}<span>Game info</span></button>
         <a class="version" href="${RELEASES_URL}" target="_blank" rel="noopener" title="Release notes">${versionLabel(true)}</a>
       </footer>`;
     const list = menu.querySelector('.levels')!;
@@ -423,6 +427,7 @@ export class App {
     };
     (menu.querySelector('[data-mp=host]') as HTMLElement).onclick = () => this.showHostDialog();
     (menu.querySelector('[data-mp=join]') as HTMLElement).onclick = () => this.showJoinDialog();
+    (menu.querySelector('[data-info]') as HTMLElement).onclick = () => this.showInfo();
   }
 
   /** "Continue your shift" card at the top of the menu when a shift was left unfinished. */
@@ -479,10 +484,11 @@ export class App {
   // Multiplayer setup
   // ---------------------------------------------------------------------------
 
-  private mpDialog(html: string): HTMLElement {
-    this.root.querySelector('.mp-dialog')?.remove();
-    const d = el('div', 'overlay mp-dialog', `<div class="card mp-card" role="dialog" aria-modal="true" aria-labelledby="mp-title">${html}<button class="btn ghost" data-mpx="close">Cancel</button></div>`);
-    d.querySelector('h2')?.setAttribute('id', 'mp-title');
+  /** A modal dialog over the menu: the menu goes inert, Escape or the close button shuts it, focus returns. */
+  private menuDialog(cls: string, cardCls: string, html: string, closeLabel: string, onClose: () => void = () => {}): HTMLElement {
+    this.root.querySelector('.menu-dialog')?.remove();
+    const d = el('div', `overlay menu-dialog ${cls}`, `<div class="card ${cardCls}" role="dialog" aria-modal="true" aria-labelledby="${cls}-title">${html}<button class="btn ghost" data-mpx="close">${closeLabel}</button></div>`);
+    d.querySelector('h2')?.setAttribute('id', `${cls}-title`);
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const behind = this.root.querySelector('.menu');
     behind?.setAttribute('inert', '');
@@ -500,13 +506,19 @@ export class App {
     obs.observe(this.root, { childList: true });
     (d.querySelector('[data-mpx=close]') as HTMLElement).onclick = () => {
       d.remove();
+      onClose();
+    };
+    return d;
+  }
+
+  private mpDialog(html: string): HTMLElement {
+    return this.menuDialog('mp-dialog', 'mp-card', html, 'Cancel', () => {
       // Leaving setup (or a reconnect that never connected) ends that half-made link.
       if (!this.game || (this.net && !this.net.link.open)) {
         this.net?.link.close();
         this.net = null;
       }
-    };
-    return d;
+    });
   }
 
   /** Host a new shift, or with `resume`, invite the partner back into the shift that is running. */
@@ -775,6 +787,7 @@ export class App {
     }
     this.lastSave = performance.now();
     this.lastFrame = performance.now();
+    this.fps.reset();
     cancelAnimationFrame(this.raf);
     this.raf = requestAnimationFrame((t) => this.frame(t));
   }
@@ -794,6 +807,7 @@ export class App {
           ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${s === 0 ? ICON.pause : `${s}×`}</button>`).join('')}
         </div>
         <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
+        <button class="btn ghost icon" data-act="info" title="Game info and diagnostics (I)" aria-label="Game info">${ICON.info}</button>
         <button class="btn ghost icon" data-act="help" title="Help (?)" aria-label="Help">${ICON.help}</button>
       </header>
       <h1 class="sr-only">${g.airport.icao} tower: ${esc(g.level.title)}</h1>
@@ -1012,6 +1026,8 @@ export class App {
         void this.toggleTower3D();
       } else if (t.dataset.act === 'help') {
         this.showHelp();
+      } else if (t.dataset.act === 'info') {
+        this.showInfo();
       } else if (t.dataset.act === 'retry') {
         this.start(this.game!.level);
       } else if (t.dataset.act === 'replay') {
@@ -1178,6 +1194,11 @@ export class App {
     }
     if (e.key === '?') {
       this.showHelp();
+      return;
+    }
+    if ((e.key === 'i' || e.key === 'I') && !this.root.querySelector('.menu-dialog')) {
+      e.preventDefault();
+      this.showInfo();
       return;
     }
     if (e.key === 'Home') {
@@ -1787,6 +1808,221 @@ export class App {
     for (const sel of ['.topbar', '.main', '.mtabs', '.radio']) this.root.querySelector(sel)?.toggleAttribute('inert', on);
   }
 
+  // ---------------------------------------------------------------------------
+  // Info and diagnostics
+  // ---------------------------------------------------------------------------
+
+  private fps = new FpsMeter();
+  private relayProbe: RelayProbe | 'running' | null = null;
+  private infoTimer = 0;
+
+  /** Version, hosting, connection, performance and storage, for debugging and bug reports. Key I in a shift. */
+  showInfo(): void {
+    const body = `
+      <h2>Game info</h2>
+      <p class="info-lede">For debugging and bug reports. Passwords, relay credentials and network addresses are never shown or copied.</p>
+      <div class="info-actions">
+        <button class="btn primary" type="button" data-info-act="copy">${ICON.copy}Copy diagnostics</button>
+        <button class="btn" type="button" data-info-act="relay" title="Asks the relay for credentials once (it allows 10 a minute)">Test relay</button>
+        <span class="info-status" role="status" aria-live="polite"></span>
+      </div>
+      <textarea class="info-text hidden" readonly rows="8" aria-label="Diagnostics text"></textarea>
+      <div class="info-sections"></div>`;
+    let card: HTMLElement;
+    if (this.game) {
+      // A solo shift waits while you read, as with help; a shared one cannot.
+      if (!this.net) this.speedIdx = 0;
+      this.dom.overlay.innerHTML = `<div class="card info">${body}<button class="btn ghost" data-act="close">Close</button></div>`;
+      this.openOverlay();
+      card = this.dom.overlay.querySelector('.card.info') as HTMLElement;
+    } else {
+      card = this.menuDialog('info-dialog', 'info', body, 'Close').querySelector('.card') as HTMLElement;
+    }
+    const status = card.querySelector('.info-status') as HTMLElement;
+    const refresh = async () => {
+      const sections = await this.infoSections();
+      const box = card.querySelector('.info-sections');
+      if (box?.isConnected) box.innerHTML = renderSections(sections);
+      return sections;
+    };
+    (card.querySelector('[data-info-act=copy]') as HTMLElement).onclick = async () => {
+      const text = redact(formatReport(await refresh()));
+      try {
+        await navigator.clipboard.writeText(text);
+        status.textContent = 'Copied. Paste it into your bug report.';
+      } catch {
+        const ta = card.querySelector('.info-text') as HTMLTextAreaElement;
+        ta.value = text;
+        ta.classList.remove('hidden');
+        ta.focus();
+        ta.select();
+        status.textContent = 'Copying is blocked here: the text is selected below, press Ctrl+C (Cmd+C on a Mac).';
+      }
+    };
+    const relayBtn = card.querySelector('[data-info-act=relay]') as HTMLButtonElement;
+    relayBtn.onclick = async () => {
+      relayBtn.disabled = true;
+      this.relayProbe = 'running';
+      status.textContent = 'Testing the relay…';
+      void refresh();
+      this.relayProbe = await probeRelay(RELAY_URL);
+      status.textContent = this.relayProbe.ok ? `Relay answered in ${this.relayProbe.ms} ms.` : `Relay test failed: ${this.relayProbe.error}.`;
+      relayBtn.disabled = false;
+      void refresh();
+    };
+    void refresh();
+    clearInterval(this.infoTimer);
+    // Live values (frame rate, round trip) refresh every second while the screen is open.
+    this.infoTimer = window.setInterval(() => {
+      if (!card.isConnected || card.closest('.hidden')) clearInterval(this.infoTimer);
+      else void refresh();
+    }, 1000);
+  }
+
+  private async infoSections(): Promise<DiagSection[]> {
+    const g = this.game;
+    const yes = (b: boolean, warn = true): Pick<DiagRow, 'value' | 'tone'> => ({ value: b ? 'yes' : 'no', tone: b ? undefined : warn ? 'warn' : undefined });
+    const sections: DiagSection[] = [];
+
+    sections.push({
+      title: 'Build',
+      rows: [
+        { label: 'Version', value: versionLabel() },
+        { label: 'Commit', value: COMMIT || 'unknown' },
+        { label: 'Build', value: import.meta.env.DEV ? 'development' : 'production' },
+      ],
+    });
+
+    const forced = relayForcedByUrl();
+    sections.push({
+      title: 'Hosting',
+      rows: [
+        { label: 'Address', value: location.origin === 'null' ? location.protocol : location.origin },
+        { label: 'Served by', value: deployOrigin(location) },
+        { label: 'Relay-only test mode', value: forced ? 'on (?relay=force)' : 'off', tone: forced ? 'warn' : undefined },
+        { label: 'Online', ...yes(navigator.onLine) },
+        { label: 'Page open for', value: duration(performance.now() / 1000) },
+      ],
+    });
+
+    const net = this.net;
+    const mp: DiagRow[] = [
+      { label: 'Mode', value: net ? (net.mode === 'host' ? 'Hosting' : 'Joined') : 'Solo' },
+      { label: 'Your position', value: ROLE_NAMES[this.role] },
+      { label: 'WebRTC support', ...yes(PeerLink.supported()) },
+    ];
+    if (net) {
+      const d = await net.link.diagnostics();
+      const ice = net.link.ice;
+      const pathTxt = d.path === 'relay' ? 'via relay' : d.path === 'direct' ? 'direct' : 'not known yet';
+      mp.push(
+        { label: 'Partner position', value: net.mode === 'host' ? ROLE_NAMES[net.guestRole] : this.role === 'tower' ? 'Ground' : this.role === 'ground' ? 'Tower' : 'unknown' },
+        { label: 'Connection', value: `${d.connectionState} (ICE ${d.iceState}, channel ${d.channelState})`, tone: d.connectionState === 'connected' ? 'ok' : d.connectionState === 'failed' ? 'bad' : 'warn' },
+        { label: 'Connection type', value: pathTxt, tone: d.path === 'unknown' ? 'warn' : undefined },
+        { label: 'Relay offered', value: ice.relay === 'game' ? 'game relay' : ice.relay === 'custom' ? 'your own relay' : 'none (direct only)', tone: ice.relay === 'none' ? 'warn' : undefined },
+        { label: 'Paths allowed', value: d.policy === 'relay' ? 'relay only (forced)' : 'all' },
+        { label: 'Selected pair', value: d.localType ? `${d.localType} to ${d.remoteType ?? '?'} over ${d.protocol ?? '?'}${d.relayProtocol ? `, to relay over ${d.relayProtocol}` : ''}` : 'none yet' },
+        { label: 'Round trip', value: d.rttMs !== undefined ? `${d.rttMs} ms` : 'not measured yet', tone: d.rttMs !== undefined && d.rttMs > 250 ? 'warn' : undefined },
+        { label: 'Data sent / received', value: `${bytes(d.bytesSent ?? 0)} / ${bytes(d.bytesReceived ?? 0)}` },
+        { label: 'Send queue', value: bytes(net.link.buffered) },
+        { label: 'Your candidates', value: candidateSummary(d.localCandidates) },
+        { label: 'Partner candidates', value: candidateSummary(d.remoteCandidates) },
+      );
+      if (ice.note) mp.push({ label: 'Note', value: ice.note });
+    }
+    sections.push({ title: 'Multiplayer', rows: mp });
+
+    const p = this.relayProbe;
+    const custom = loadCustomRelay();
+    sections.push({
+      title: 'Relay',
+      rows: [
+        { label: 'Game relay', value: new URL(RELAY_URL).host },
+        {
+          label: 'Last test',
+          value: !p ? 'not tested (press Test relay)' : p === 'running' ? 'testing…' : p.ok ? `reachable, ${p.ms} ms, ${p.turnServers} TURN addresses (${p.transports?.join(', ')})` : `failed: ${p.error}${p.status ? ` (HTTP ${p.status})` : ''}, ${p.ms} ms`,
+          tone: p && p !== 'running' ? (p.ok ? 'ok' : 'bad') : undefined,
+        },
+        { label: 'Your own relay', value: custom ? 'set (address and password kept in this browser)' : 'not set' },
+      ],
+    });
+
+    const f = this.fps.stats();
+    const perf: DiagRow[] = [
+      { label: 'Frame rate', value: g && f ? `${f.fps.toFixed(0)} fps` : g ? 'measuring…' : 'only measured during a shift', tone: f && f.fps < 30 ? 'warn' : undefined },
+    ];
+    if (g && f) perf.push({ label: 'Frame time', value: `avg ${f.avgMs.toFixed(1)} ms, p95 ${f.p95Ms.toFixed(1)} ms, worst ${f.worstMs.toFixed(0)} ms` });
+    if (g && this.renderer) {
+      perf.push({ label: 'Map canvas', value: `${this.dom.canvas.width} × ${this.dom.canvas.height} px` });
+      perf.push({ label: 'Aircraft', value: String(g.aircraft.length) });
+    }
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    if (mem) perf.push({ label: 'JS memory', value: bytes(mem.usedJSHeapSize) });
+    perf.push({ label: 'CPU threads', value: String(navigator.hardwareConcurrency ?? 'unknown') });
+    const dm = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
+    if (dm) perf.push({ label: 'Device memory', value: `${dm} GB or more` });
+    sections.push({ title: 'Performance', rows: perf });
+
+    if (g) {
+      sections.push({
+        title: 'Shift',
+        rows: [
+          { label: 'Shift', value: `${g.level.id} (${g.airport.icao}, ${g.level.title})` },
+          { label: 'Seed', value: String(g.seed) },
+          { label: 'Sim time', value: `${duration(g.t)} (${g.stepCount} steps)` },
+          { label: 'Speed', value: SPEEDS[this.speedIdx] === 0 ? 'paused' : `${SPEEDS[this.speedIdx]}×` },
+          { label: 'Instructions given', value: String(g.inputs.length) },
+          { label: 'Score / flights', value: `${Math.round(g.score)} / ${g.completed} of ${g.level.goal}` },
+          { label: 'State', value: this.replay ? 'watching replay' : g.over ? 'ended (incident)' : g.won ? 'complete' : 'in progress' },
+          { label: '3D view', value: this.tower3d ? 'open' : 'closed' },
+        ],
+      });
+    }
+
+    const save = loadSave();
+    const saveRows: DiagRow[] = [
+      {
+        label: 'Saved shift',
+        value: save ? `${save.levelId}, ${duration(save.t)} in, saved ${new Date(save.savedAt).toLocaleString()}` : 'none',
+      },
+    ];
+    if (save) saveRows.push({ label: 'Saved by', value: save.build === SAVE_BUILD ? `${save.build} (this build, can continue)` : `${save.build} (older build, cannot continue)`, tone: save.build === SAVE_BUILD ? undefined : 'warn' });
+    saveRows.push({ label: 'Best scores', value: `${Object.keys(loadBest()).length} shifts` });
+    saveRows.push({ label: 'Settings', value: `${DISPLAY_STYLES[this.style]} style, sound ${this.sound.muted ? 'off' : 'on'}, voices ${this.sound.voices ? 'on' : 'off'}, voice input ${this.voice.engine}` });
+    let ls: Storage | undefined;
+    try {
+      ls = localStorage;
+    } catch {
+      ls = undefined;
+    }
+    saveRows.push(...storageRows(ls));
+    sections.push({ title: 'Saved data', rows: saveRows });
+
+    const gl = webglInfo();
+    const w = window as unknown as Record<string, unknown>;
+    sections.push({
+      title: 'Browser',
+      rows: [
+        { label: 'Browser', value: navigator.userAgent },
+        { label: 'Language', value: navigator.language },
+        { label: 'Window', value: `${innerWidth} × ${innerHeight} at ${devicePixelRatio}x, screen ${screen.width} × ${screen.height}` },
+        { label: 'Touch', value: navigator.maxTouchPoints > 0 ? `yes (${navigator.maxTouchPoints} points)` : 'no' },
+        { label: '3D view (WebGL)', value: gl.version === 'none' ? 'not supported' : `${gl.version}${gl.renderer ? `, ${gl.renderer}` : ''}`, tone: gl.version === 'none' ? 'warn' : undefined },
+        { label: 'Code compression', ...yes(typeof CompressionStream !== 'undefined') },
+        { label: 'Speech recognition', ...yes(!!(w.SpeechRecognition || w.webkitSpeechRecognition), false) },
+        { label: 'Pilot voices', ...yes('speechSynthesis' in window, false) },
+        { label: 'Clipboard', ...yes(!!navigator.clipboard, false) },
+      ],
+    });
+
+    const errs = recentErrors();
+    sections.push({
+      title: 'Recent errors',
+      rows: errs.length ? errs.map((e) => ({ label: new Date(e.at).toLocaleTimeString(), value: e.message, tone: 'bad' as const })) : [{ label: 'Errors', value: 'none since the page opened', tone: 'ok' }],
+    });
+    return sections;
+  }
+
   private showHelp(): void {
     this.speedIdx = 0;
     const g = this.game!;
@@ -1801,7 +2037,7 @@ export class App {
               ${(Object.keys(COMMAND_LABELS) as CommandKind[]).filter((k) => k !== (g.icao ? 'behind' : 'giveWay')).map((k) => `<tr><td><kbd>${COMMAND_KEYS[k]}</kbd></td><td>${COMMAND_LABELS[k]}</td></tr>`).join('')}
             </table>
             <h3>Keys</h3>
-            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route, the runway for an emergency on final (it may land on any suitable runway), or after a runway change the runway <kbd>T</kbd> re-taxis a departure to · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · mouse wheel zoom, drag to pan</p>
+            <p><kbd>↓</kbd> / <kbd>↑</kbd> (or <kbd>]</kbd> / <kbd>[</kbd>) next / previous aircraft, then its letter key for an instruction · <kbd>←</kbd> / <kbd>→</kbd> pick the exit for <kbd>R</kbd> (arrivals) or the intersection for <kbd>T</kbd> (departures, also while taxiing) · <kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd> pick the taxi route, the runway for an emergency on final (it may land on any suitable runway), or after a runway change the runway <kbd>T</kbd> re-taxis a departure to · <kbd>+</kbd> / <kbd>-</kbd> zoom · <kbd>Tab</kbd> move between controls · <kbd>Space</kbd> pause · <kbd>1</kbd>-<kbd>4</kbd> speed · <kbd>Enter</kbd> radio (suggestions: <kbd>↑</kbd> <kbd>↓</kbd> pick, <kbd>Tab</kbd> fill in, <kbd>Enter</kbd> send; short forms like <code>ctl</code>, <code>luaw</code>, <code>ga</code>) · <kbd>Esc</kbd> deselect (and back to the airport if you wandered off) · <kbd>Home</kbd> back to the airport · <kbd>I</kbd> game info (version, connection, diagnostics) · mouse wheel zoom, drag to pan</p>
           </div>
           <div>
             <h3>Radio phraseology</h3>
@@ -1835,6 +2071,7 @@ export class App {
     if (!g || !this.renderer) return;
     const dtReal = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    this.fps.tick(now);
     const guest = this.net?.mode === 'guest';
     // The guest plays the host's snapshots back smoothly (src/net/smooth.ts).
     if (this.net?.mode === 'guest' && this.net.snaps && !this.replay) this.net.snaps.step(g, now, dtReal * 1000);
@@ -2244,6 +2481,24 @@ export class App {
 
 function freqFor(icao: string): string {
   return ({ KSAN: '118.300', KLGA: '118.700', KLAX: '120.950', OMDB: '118.750', VOBL: '124.450', EGLL: '118.505', EIDW: '118.605', EGKK: '124.230', EDDF: '119.905', LFPG: '119.250', EDDM: '118.705', WSSS: '118.600' } as Record<string, string>)[icao] ?? '118.100';
+}
+
+function duration(sec: number): string {
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s % 60} s`;
+}
+
+/** The info screen's sections as definition lists; colour only marks a problem or a pass. */
+function renderSections(sections: DiagSection[]): string {
+  return sections
+    .map(
+      (s) => `<section class="info-sec" aria-label="${esc(s.title)}"><h3>${esc(s.title)}</h3><dl>${s.rows
+        .map((r) => `<dt>${esc(r.label)}</dt><dd${r.tone ? ` class="t-${r.tone}"` : ''}>${esc(r.value)}</dd>`)
+        .join('')}</dl></section>`,
+    )
+    .join('');
 }
 
 function withNote(text: string, note?: string): string {
