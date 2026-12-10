@@ -855,6 +855,8 @@ export class App {
     const s = this.lastSession;
     if (what === 'swap') return this.requestSwap();
     this.root.querySelector('.partner-dialog')?.remove();
+    // The next step is a dialog of its own: put the quick settings away.
+    this.toggleVolumePop(false);
     if (what === 'invite') return this.showHostDialog({});
     if (what === 'restart' && this.net) {
       // Start the link over: drop this one quietly (the partner sees it end and is offered a rejoin).
@@ -1072,6 +1074,10 @@ export class App {
             <label class="field qs-style">Display style <select class="qs-style-sel">
               ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}">${DISPLAY_STYLES[k]}</option>`).join('')}
             </select></label>
+          </section>
+          <section class="qs-sec" data-qs="multiplayer" aria-label="Multiplayer">
+            <h3 class="qs-sub">Multiplayer</h3>
+            <div class="qs-partner"></div>
           </section>
         </div>
         <p class="vp-keys"><kbd>,</kbd> <kbd>.</kbd> volume · <kbd>Shift</kbd> + <kbd>M</kbd> sound on / off · <kbd>Esc</kbd> close</p>
@@ -1364,6 +1370,7 @@ export class App {
     });
     this.dom.mic.onclick = () => this.listen();
     this.wireVolume(wrap);
+    this.mountPartnerSection(wrap.querySelector('.qs-partner') as HTMLElement);
     window.onkeydown = (e) => this.onKey(e);
   }
 
