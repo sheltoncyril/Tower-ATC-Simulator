@@ -4,6 +4,9 @@
   "name": "tower-atc-relay",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
+  // Served at jetway.h0ld.me (Wrangler creates the DNS record; the h0ld.me zone is on Cloudflare).
+  // The workers.dev address stays on as a fallback.
+  "routes": [{ "pattern": "jetway.h0ld.me", "custom_domain": true }],
   "workers_dev": true,
   "ratelimits": [
     {

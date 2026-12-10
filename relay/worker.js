@@ -16,7 +16,8 @@
  *   faked outside a browser, so each IP address is also rate limited (RATE_LIMITER binding).
  * - Answers are never cached, and errors say nothing about the key.
  */
-const DEFAULT_ORIGINS = 'https://sheltoncyril.github.io';
+// The game's own domain, plus the old GitHub Pages address while players move over.
+const DEFAULT_ORIGINS = 'https://twr.h0ld.me,https://sheltoncyril.github.io';
 // Credentials must outlive the shift: a TURN relay refuses to renew an allocation once they expire,
 // which would drop the game. Four hours covers any shift with room to spare.
 const TTL_SECONDS = 4 * 60 * 60;
