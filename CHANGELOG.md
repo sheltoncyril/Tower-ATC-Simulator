@@ -25,6 +25,12 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 - A runway that crosses the one being inspected is closed only if the inspected section reaches the
   intersection. Otherwise it stays in use.
 
+### Expedite only when it matters
+- "Expedite" / "without delay" is for when prompt compliance is needed (FAA Pilot/Controller Glossary).
+  It now counts as justified with traffic on final (6 NM) for the runway being vacated or crossed, a
+  departure waiting for that runway, or aircraft taxiing right behind or waiting for the expedited one.
+  The first two unjustified expedites in a shift get a note; each one after costs 5 points.
+
 ## [0.19.0] - 2026-12-10
 
 ### Added

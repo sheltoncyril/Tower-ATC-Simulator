@@ -454,6 +454,14 @@ Route plus first hold short plus readback with a dropped-hold-short trap is corr
   runs (up to 1,000 s within 30 m per shift); after it, none.
 - **Expedite.** FAA "taxi without delay" / ICAO "expedite taxi" (pilot "Without delay" / "Expediting"):
   1.3 × taxi speed until the next stop. Not offered to an aircraft stopped for an instruction.
+- **Expedite overuse (added in v0.20.0).** FAA Pilot/Controller Glossary, EXPEDITE: *"Used by ATC when
+  prompt compliance is required to avoid the development of an imminent situation."* Simulator rule: an
+  expedite (taxi, crossing or vacating, alone or inside a clearance) is justified by traffic on final
+  within 6 NM for the runway vacated or crossed, a departure lined up, rolling or waiting at that
+  runway, or (taxi) an aircraft taxiing within 400 m behind on the same route, told to give way to /
+  follow / pass behind it, or waiting to push for it. The first two unjustified ones in a shift only get
+  a note; each one after costs **-5** (`expediteOveruse`). Neither FAA nor ICAO sets a limit: this is an
+  interpretation of "prompt compliance is required", kept light on purpose.
 
 ### (f) Pushback and ramp conflicts (added 2026-12-09; src/sim/pushback.ts, src/sim/traffic.ts)
 
@@ -800,7 +808,7 @@ free. That is not how it works: a vehicle needs a clearance for every runway.
     length. The request and clearance name it: "request to proceed on runway 27 from B7 to B2", "proceed on
     runway 27 at B7". These spans are **game estimates**, not published figures: real inspections are scoped
     by the airport operator from the report. The whole runway stays closed while the vehicle is on it.
-  - Crossing runways (v0.20.0): a runway that crosses the inspected one is closed too only if the
+  - Crossing runways (v0.21.0): a runway that crosses the inspected one is closed too only if the
     inspected section reaches the intersection (within the crossing runway's half-width + 150 m); then
     approach holds its arrivals and clearances onto it count as `clearedClosed`. While the vehicle is in a
     crossing runway's strip it occupies that runway (FAA 7110.65 3-1-5 a; 3-7-2 ¶6: a vehicle cleared onto a
