@@ -97,3 +97,17 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: non
 .dtable tr:first-child td { border-top: 0; }
 .dtable td.num { text-align: right; font-family: var(--font-data); white-space: nowrap; padding-left: var(--s-3); color: var(--em); }
 .dtable td.key { width: 1%; padding-right: var(--s-3); }
+
+/* ---------- Volume slider ----------
+ * A range input with a neutral filled track (set --fill to the value, e.g. 60%).
+ * Neutral, not a hue: volume is a setting, not traffic or safety.
+ */
+.range { --fill: 100%; -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 24px; margin: 0; padding: 0; background: transparent; border: 0; cursor: pointer; }
+.range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text-1) var(--fill), var(--surface-4) var(--fill)); }
+.range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--surface-4); }
+.range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--text-1); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--text-1); border: 2px solid var(--surface-1); }
+.range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text-1); border: 2px solid var(--surface-1); }
+.range:focus-visible { outline: 2px solid var(--rule-focus); outline-offset: 2px; box-shadow: none; }
+.volume-field { display: flex; align-items: center; gap: var(--s-3); min-height: var(--control-h); font-size: var(--fs-sm); color: var(--text-1); }
+.volume-field output, .vol-pop output { width: 4.5ch; text-align: right; font-family: var(--font-data); font-size: var(--fs-xs); color: var(--text-2); }

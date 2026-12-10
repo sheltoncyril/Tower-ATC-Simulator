@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Sound, type SpeechSynthesisLike } from '../src/ui/audio';
+import { Sound, type SpeechSynthesisLike, clampVolume, loudness } from '../src/ui/audio';
 import { digitByDigit, groupForm, pilotVoice, radioText, usableVoices, type VoiceLike } from '../src/ui/radio-voice';
 
 describe('flight numbers are read the way pilots say them', () => {
@@ -138,6 +138,7 @@ describe('Sound.say', () => {
     lang = '';
     rate = 1;
     pitch = 1;
+    volume = 1;
     onstart: (() => void) | null = null;
     onend: (() => void) | null = null;
     onerror: ((e?: unknown) => void) | null = null;
@@ -181,5 +182,51 @@ describe('Sound.say', () => {
     s.preview(synth);
     expect(queue.length).toBe(2);
     expect(queue[0].voice?.name).not.toBe(queue[1].voice?.name);
+  });
+
+  it('pilot voices follow the volume slider', () => {
+    const s = new Sound();
+    s.voices = true;
+    s.volume = 0.5;
+    s.say('one', false, synth, { callsign: 'BAW256' });
+    expect(queue[0].volume).toBeCloseTo(0.25);
+  });
+
+  it('nothing is spoken when muted or turned right down', () => {
+    const s = new Sound();
+    s.voices = true;
+    s.muted = true;
+    s.say('one', false, synth, { callsign: 'BAW256' });
+    s.preview(synth);
+    s.muted = false;
+    s.volume = 0;
+    s.say('two', false, synth, { callsign: 'BAW256' });
+    expect(queue.length).toBe(0);
+    expect(s.silent).toBe(true);
+  });
+});
+
+describe('volume', () => {
+  it('keeps stored values in range and falls back on junk', () => {
+    expect(clampVolume(1.7)).toBe(1);
+    expect(clampVolume(-0.2)).toBe(0);
+    expect(clampVolume(0.333)).toBe(0.33);
+    expect(clampVolume('loud', 0.8)).toBe(0.8);
+    expect(clampVolume(undefined)).toBe(1);
+    expect(clampVolume(Number.NaN, 0.6)).toBe(0.6);
+  });
+
+  it('a step down in volume sounds like a step at both ends of the slider', () => {
+    expect(loudness(1)).toBe(1);
+    expect(loudness(0)).toBe(0);
+    expect(loudness(0.5)).toBeCloseTo(0.25);
+  });
+
+  it('steps by tenths and stops at the ends', () => {
+    const s = new Sound();
+    for (let i = 0; i < 15; i++) s.volume = s.volume + 0.1;
+    expect(s.volume).toBe(1);
+    for (let i = 0; i < 15; i++) s.volume = s.volume - 0.1;
+    expect(s.volume).toBe(0);
   });
 });

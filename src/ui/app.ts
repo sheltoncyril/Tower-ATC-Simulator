@@ -16,7 +16,7 @@ import { parseCommand } from '../sim/phraseology';
 import { type Suggestion, suggest } from '../sim/suggest';
 import { type SaveData, isSave, makeSave, restoreSave } from '../sim/save';
 import { tutorialSteps } from '../sim/tutorial';
-import { Sound } from './audio';
+import { Sound, VOLUME_STEP, clampVolume } from './audio';
 import { type GuideTab, commandTitle, guideHtml, penaltiesHtml, wireGuide } from './guide';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
@@ -120,6 +120,10 @@ const ICON = {
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.5M12 17v.5"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
   legend: svg('<rect x="3" y="4" width="5" height="4" rx="1"/><rect x="3" y="10" width="5" height="4" rx="1"/><rect x="3" y="16" width="5" height="4" rx="1"/><path d="M11 6h10M11 12h10M11 18h10"/>'),
+  sound: svg('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/>'),
+  soundLow: svg('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 010 7"/>'),
+  soundOff: svg('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>'),
+  sliders: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 011-1h10"/>'),
 };
 
@@ -226,6 +230,7 @@ export class App {
         const s = JSON.parse(saved);
         this.sound.muted = !!s.muted;
         this.sound.voices = !!s.voices;
+        this.sound.volume = clampVolume(s.volume, 1);
         if (isDisplayStyle(s.style)) this.style = s.style;
         if (s.voice?.engine === 'whisper' || s.voice?.engine === 'browser') this.voice = { engine: s.voice.engine, url: String(s.voice.url || this.voice.url) };
       } catch {
@@ -237,9 +242,23 @@ export class App {
     this.showMenu();
   }
 
+  /** Shows a settings volume slider's value beside it. */
+  private showVolume(range: HTMLInputElement): void {
+    const pct = Math.round(this.sound.volume * 100);
+    range.setAttribute('aria-valuetext', `${pct} per cent`);
+    range.style.setProperty('--fill', `${pct}%`);
+    const out = range.parentElement?.querySelector('output');
+    if (out) out.textContent = `${pct}%`;
+  }
+
   private saveSettings(): void {
-    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, voices: this.sound.voices, voice: this.voice, style: this.style }));
+    this.storeSettings();
     this.makeSpeech();
+  }
+
+  /** Writes the settings without restarting voice input (changes made during a shift). */
+  private storeSettings(): void {
+    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, volume: this.sound.volume, voices: this.sound.voices, voice: this.voice, style: this.style }));
   }
 
   private makeSpeech(): void {
@@ -335,7 +354,8 @@ export class App {
           <section class="panel settings">
             <h2>Settings</h2>
             <div class="panel-body">
-              <label class="switch">Sound effects <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
+              <label class="switch">Sound <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
+              <label class="volume-field">Volume <input type="range" class="range" id="opt-volume" min="0" max="100" step="${VOLUME_STEP * 100}" value="${Math.round(this.sound.volume * 100)}" style="--fill: ${Math.round(this.sound.volume * 100)}%" aria-valuetext="${Math.round(this.sound.volume * 100)} per cent"><output for="opt-volume">${Math.round(this.sound.volume * 100)}%</output></label>
               <label class="switch">Pilot voices (text-to-speech) <input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}></label>
               ${'speechSynthesis' in window ? '<div class="voice-note"><span>Each aircraft keeps its own voice, pace and accent, picked from the voices on this device.</span><button class="btn sm" type="button" id="opt-voice-test">Hear a sample</button></div>' : ''}
               <label class="field">Display style <select id="opt-style">
@@ -390,6 +410,12 @@ export class App {
       this.sound.muted = !(e.target as HTMLInputElement).checked;
       this.saveSettings();
     };
+    const vol = menu.querySelector('#opt-volume') as HTMLInputElement;
+    vol.oninput = () => {
+      this.sound.volume = +vol.value / 100;
+      this.showVolume(vol);
+    };
+    vol.onchange = () => this.saveSettings();
     (menu.querySelector('#opt-voices') as HTMLInputElement).onchange = (e) => {
       this.sound.voices = (e.target as HTMLInputElement).checked;
       this.saveSettings();
@@ -1025,10 +1051,31 @@ export class App {
         <div class="speed seg" role="group" aria-label="Simulation speed">
           ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${s === 0 ? ICON.pause : `${s}×`}</button>`).join('')}
         </div>
+        <button class="btn ghost qs-btn" data-act="quick" aria-expanded="false" aria-controls="quick-settings" title="Quick settings: sound, volume, pilot voices, display (, and . change the volume, Shift + M mutes)" aria-label="Quick settings">${ICON.sliders}<span class="lbl">Settings</span></button>
         <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
         <button class="btn ghost icon" data-act="info" title="Game info and diagnostics (I)" aria-label="Game info">${ICON.info}</button>
         <button class="btn ghost guide-btn" data-act="help" title="Beginner's guide: what everything means (?)" aria-label="Guide">${ICON.help}<span class="lbl">Guide</span></button>
       </header>
+      <div class="quick-settings hidden" id="quick-settings" role="group" aria-labelledby="qs-title">
+        <h2 class="qs-title" id="qs-title">Quick settings</h2>
+        <div class="qs-sections">
+          <section class="qs-sec" data-qs="sound" aria-label="Sound">
+            <label class="switch">Sound <input type="checkbox" class="qs-sound"></label>
+            <div class="vp-row">
+              <span class="vp-icon" aria-hidden="true"></span>
+              <input type="range" class="range vp-range" min="0" max="100" step="${VOLUME_STEP * 100}" aria-label="Volume">
+              <output class="vp-val"></output>
+            </div>
+            <label class="switch">Pilot voices <input type="checkbox" class="vp-voices"></label>
+          </section>
+          <section class="qs-sec" data-qs="display" aria-label="Display">
+            <label class="field qs-style">Display style <select class="qs-style-sel">
+              ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}">${DISPLAY_STYLES[k]}</option>`).join('')}
+            </select></label>
+          </section>
+        </div>
+        <p class="vp-keys"><kbd>,</kbd> <kbd>.</kbd> volume · <kbd>Shift</kbd> + <kbd>M</kbd> sound on / off · <kbd>Esc</kbd> close</p>
+      </div>
       <h1 class="sr-only">${g.airport.icao} tower: ${esc(g.level.title)}</h1>
       <main class="main">
         <div class="map">
@@ -1069,7 +1116,7 @@ export class App {
       map: q('.map'),
       strips: q('.strips'),
       log: q('.log'),
-      input: q('input'),
+      input: q('.tx input'),
       feedback: q('.feedback'),
       popup: q('.popup'),
       top: q('.tb-stats'),
@@ -1245,6 +1292,8 @@ export class App {
         this.speedIdx = +t.dataset.speed;
       } else if (t.dataset.act === 'menu') {
         this.showMenu();
+      } else if (t.dataset.act === 'quick') {
+        this.toggleVolumePop();
       } else if (t.dataset.act === 'zoomin' || t.dataset.act === 'zoomout') {
         const cam = this.renderer!.cam;
         cam.zoomAt({ x: cam.w / 2, y: cam.h / 2 }, t.dataset.act === 'zoomin' ? 1.3 : 1 / 1.3);
@@ -1314,6 +1363,7 @@ export class App {
       if (li) this.pickSuggestion(Number(li.dataset.i), true);
     });
     this.dom.mic.onclick = () => this.listen();
+    this.wireVolume(wrap);
     window.onkeydown = (e) => this.onKey(e);
   }
 
@@ -1462,6 +1512,7 @@ export class App {
     const onControl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches('button, select, textarea, a, [role=tab]');
     if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Escape') {
+      if (this.volumePopOpen()) return this.toggleVolumePop(false, true);
       if (typing) this.dom.input.blur();
       this.deselect();
       return;
@@ -1480,6 +1531,17 @@ export class App {
     }
     if (e.key === '?') {
       this.showHelp();
+      return;
+    }
+    // Volume: , and . (also < and >) step it down and up; Shift + M mutes. Letters alone stay for instructions.
+    if (e.key === ',' || e.key === '<' || e.key === '.' || e.key === '>') {
+      e.preventDefault();
+      this.nudgeVolume(e.key === ',' || e.key === '<' ? -1 : 1);
+      return;
+    }
+    if (e.shiftKey && (e.key === 'M' || e.key === 'm')) {
+      e.preventDefault();
+      this.toggleMute();
       return;
     }
     if ((e.key === 'i' || e.key === 'I') && !this.root.querySelector('.menu-dialog')) {
@@ -2130,6 +2192,7 @@ export class App {
    * Call it before or after filling the overlay: the dialog is wired up once the content is in.
    */
   private openOverlay(): void {
+    this.toggleVolumePop(false);
     const o = this.dom.overlay;
     if (o.classList.contains('hidden')) this.overlayOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     o.classList.remove('hidden');
@@ -2146,6 +2209,127 @@ export class App {
       }
       (card.querySelector<HTMLElement>('.btn.primary') ?? card.querySelector<HTMLElement>('button'))?.focus();
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Quick settings (top bar button and its panel: sound, volume, voices, display) and volume keys
+  // ---------------------------------------------------------------------------
+
+  /** Hides the panel again after a key press showed it. */
+  private volFlash = 0;
+  /** True while the panel is shown only because a key changed the volume. */
+  private volFlashing = false;
+
+  private volumePopOpen(): boolean {
+    const pop = this.root.querySelector('.quick-settings');
+    return !!pop && !pop.classList.contains('hidden') && !this.volFlashing;
+  }
+
+  private wireVolume(wrap: HTMLElement): void {
+    const range = wrap.querySelector<HTMLInputElement>('.vp-range')!;
+    range.oninput = () => {
+      this.sound.volume = +range.value / 100;
+      if (this.sound.volume > 0 && this.sound.muted) this.sound.muted = false;
+      this.syncVolume();
+    };
+    range.onchange = () => this.storeSettings();
+    const sound = wrap.querySelector<HTMLInputElement>('.qs-sound')!;
+    sound.onchange = () => {
+      if (sound.checked === this.sound.muted) this.toggleMute(false);
+    };
+    const voices = wrap.querySelector<HTMLInputElement>('.vp-voices')!;
+    voices.onchange = () => {
+      this.sound.voices = voices.checked;
+      if (!voices.checked) this.sound.hush();
+      this.storeSettings();
+    };
+    const style = wrap.querySelector<HTMLSelectElement>('.qs-style-sel')!;
+    style.value = this.style;
+    style.onchange = () => {
+      if (!isDisplayStyle(style.value)) return;
+      this.style = style.value;
+      applyDisplayStyle(this.style);
+      this.storeSettings();
+      this.onResize();
+    };
+    // A press anywhere else closes the panel.
+    wrap.addEventListener('pointerdown', (e) => {
+      if (!this.volumePopOpen()) return;
+      if ((e.target as HTMLElement).closest('.quick-settings, .qs-btn')) return;
+      this.toggleVolumePop(false);
+    });
+    this.syncVolume();
+  }
+
+  private toggleVolumePop(open = !this.volumePopOpen(), refocus = false): void {
+    const pop = this.root.querySelector<HTMLElement>('.quick-settings');
+    const btn = this.root.querySelector<HTMLElement>('.qs-btn');
+    if (!pop || !btn) return;
+    clearTimeout(this.volFlash);
+    this.volFlashing = false;
+    pop.classList.remove('flash');
+    pop.classList.toggle('hidden', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    btn.classList.toggle('on', open);
+    if (open) pop.querySelector<HTMLElement>('.qs-sound')?.focus();
+    else if (refocus || pop.contains(document.activeElement)) btn.focus();
+  }
+
+  /** Sound on / off (Shift + M or the panel's switch). */
+  private toggleMute(flash = true): void {
+    this.sound.muted = !this.sound.muted;
+    // Turning sound on with the volume right down would still be silent: bring it back to half.
+    if (!this.sound.muted && this.sound.volume <= 0) this.sound.volume = 0.5;
+    if (this.sound.muted) this.sound.hush();
+    this.storeSettings();
+    this.syncVolume(flash);
+  }
+
+  private nudgeVolume(dir: 1 | -1): void {
+    if (this.sound.muted && dir > 0) this.sound.muted = false;
+    this.sound.volume = this.sound.volume + dir * VOLUME_STEP;
+    this.storeSettings();
+    this.syncVolume(true);
+  }
+
+  /** Brings the button, panel and screen-reader note in line with the sound settings. */
+  private syncVolume(announce = false): void {
+    const s = this.sound;
+    const pct = Math.round(s.volume * 100);
+    const icon = s.silent ? ICON.soundOff : s.volume < 0.5 ? ICON.soundLow : ICON.sound;
+    const btn = this.root.querySelector<HTMLElement>('.qs-btn');
+    if (btn) {
+      // The button shows the sliders, or a crossed-out speaker while nothing can be heard.
+      btn.innerHTML = `${s.silent ? ICON.soundOff : ICON.sliders}<span class="lbl">Settings</span>`;
+      btn.setAttribute('aria-label', `Quick settings${s.muted ? ', sound off' : s.silent ? ', volume 0' : ''}`);
+      btn.classList.toggle('muted', s.silent);
+    }
+    const pop = this.root.querySelector<HTMLElement>('.quick-settings');
+    if (!pop) return;
+    const range = pop.querySelector<HTMLInputElement>('.vp-range')!;
+    if (range.value !== String(pct)) range.value = String(pct);
+    range.setAttribute('aria-valuetext', `${pct} per cent${s.muted ? ', sound off' : ''}`);
+    range.style.setProperty('--fill', `${pct}%`);
+    pop.classList.toggle('is-muted', s.muted);
+    pop.querySelector('.vp-val')!.textContent = `${pct}%`;
+    pop.querySelector('.vp-icon')!.innerHTML = icon;
+    pop.querySelector<HTMLInputElement>('.qs-sound')!.checked = !s.muted;
+    pop.querySelector<HTMLInputElement>('.vp-voices')!.checked = s.voices;
+    if (!announce) return;
+    const note = this.root.querySelector('.announce');
+    if (note) note.textContent = s.muted ? 'Sound off' : `Volume ${pct} per cent`;
+    // A key press shows the panel for a moment, so the change is visible, then hides it again.
+    if (pop.classList.contains('hidden') || this.volFlashing) {
+      clearTimeout(this.volFlash);
+      this.volFlashing = true;
+      pop.classList.remove('hidden');
+      pop.classList.add('flash');
+      this.volFlash = window.setTimeout(() => {
+        this.volFlashing = false;
+        pop.classList.add('hidden');
+        pop.classList.remove('flash');
+      }, 1400);
+    }
   }
 
   private closeOverlay(): void {
