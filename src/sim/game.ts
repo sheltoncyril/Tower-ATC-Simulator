@@ -852,7 +852,8 @@ export class Game {
           if (this.canReTaxi(ac)) res.push('taxi');
         } else if (ac.waitReason === 'stand' && ac.push && ac.push.state !== 'ready') {
           const p = ac.push.state;
-          if (p === 'request' || p === 'held') res.push('pushback');
+          // A plain "pushback approved" also replaces a conditional one (the condition is dropped).
+          if (p === 'request' || p === 'held' || (p === 'approved' && ac.push.after)) res.push('pushback');
           if (p === 'request' && this.push.crossingTraffic(ac)) res.push('pushbackBehind');
           if (this.push.canHold(ac)) res.push('holdPosition');
         } else res.push('taxi');
@@ -1125,7 +1126,8 @@ export class Game {
         break;
       }
       case 'pushback':
-        this.push.approve(ac);
+        if (ac.push?.state === 'approved') ac.push.after = null; // drops the condition; the tug stays on
+        else this.push.approve(ac);
         // SERA App 1 1.4.4 b "PUSHBACK APPROVED": acknowledged by the pilot.
         this.pilot(ac, this.icao ? `Pushback approved, ${ac.spoken}.` : `Push back approved, ${ac.spoken}.`);
         break;

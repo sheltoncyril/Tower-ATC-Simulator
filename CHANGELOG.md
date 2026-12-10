@@ -18,6 +18,15 @@ See [docs/RELEASING.md](docs/RELEASING.md).
   that taxiway, and the section is shaded on the map. Shorter checks give the runway back sooner. The
   whole runway is still closed while the vehicle is on it.
 
+## [0.17.1] - 2026-12-10
+
+### Fixed
+- Ramp deadlock: a conditional push ("push back after the aircraft passing behind") and telling that
+  aircraft to give way to the pushing one left each waiting for the other, with no way out. The pilot
+  now queries the give way ("confirm give way to the ...? We understood it was told to push back after
+  we pass"), it is not taken, and it costs 20 points for a conflicting instruction. A plain pushback
+  approval (P) on a conditional push now drops the condition, so a wait like this can always be broken.
+
 ## [0.17.0] - 2026-12-10
 
 ### Added

@@ -384,14 +384,26 @@ export class TaxiRules {
    */
   circularWait(ac: Aircraft, first?: Aircraft): Aircraft[] | null {
     const chain: Aircraft[] = [];
-    let next: Aircraft | undefined = first ?? (ac.sequence ? this.g.byCallsign(ac.sequence.cs) : undefined);
-    while (next && next.phase === 'taxi' && chain.length < 12) {
+    let next: Aircraft | undefined = first ?? this.waitsFor(ac);
+    while (next && chain.length < 12) {
       if (next === ac) return chain;
       if (chain.includes(next)) return null;
+      const after = this.waitsFor(next);
+      if (!after) return null;
       chain.push(next);
-      next = next.sequence ? this.g.byCallsign(next.sequence.cs) : undefined;
+      next = after;
     }
     return null;
+  }
+
+  /**
+   * Who an aircraft is told to wait for: a taxiing aircraft's follow / give way / behind, or the
+   * traffic a conditional push ("behind the ... passing behind, pushback approved") waits for.
+   */
+  private waitsFor(a: Aircraft): Aircraft | undefined {
+    if (a.phase === 'taxi') return a.sequence ? this.g.byCallsign(a.sequence.cs) : undefined;
+    if (atStandPushing(a) && a.push!.state === 'approved' && a.push!.after) return this.g.byCallsign(a.push!.after);
+    return undefined;
   }
 
   /** Stopped in a circular wait (see circularWait) and so waiting for the controller. */
@@ -989,12 +1001,13 @@ export class TaxiRules {
    */
   private queryCircular(ac: Aircraft, x: Aircraft, loop: Aircraft[], kind: SequenceKind): string {
     const last = loop[loop.length - 1];
-    const told = last.sequence?.kind === 'follow' ? 'to follow us' : last.sequence?.kind === 'giveWay' ? 'to give way to us' : 'to hold for us';
+    const told = last.push?.after ? 'to push back after we pass' : last.sequence?.kind === 'follow' ? 'to follow us' : last.sequence?.kind === 'giveWay' ? 'to give way to us' : 'to hold for us';
     const asked = kind === 'follow' ? 'follow' : kind === 'giveWay' ? 'give way to' : 'hold for';
     const who = last === x ? `the ${this.describe(x)} was told ${told}` : `the ${this.describe(last)} was told ${told}, and it is waiting for the ${this.describe(x)}`;
     this.host.pilot(ac, `${this.station()}, ${ac.spoken}, confirm ${asked} the ${this.describe(x)}? We understood ${who}.`, 'warn');
     const names = [ac, ...loop].map((a) => a.callsign).join(' → ');
     this.host.conflicting(ac, `Conflicting taxi instructions: ${names} would all wait for each other`);
+    if (last.push?.after) return `${ac.callsign} queried it: ${last.callsign} is already waiting to push until ${ac.callsign} has passed. To change the order, hold ${last.callsign}'s push (H) first.`;
     const fix = this.g.icao ? `re-issue ${last.callsign}'s taxi instruction` : `tell ${last.callsign} "continue taxiing"`;
     return `${ac.callsign} queried it: ${last.callsign} is already waiting for ${ac.callsign}. To change the order, ${fix} first, which cancels its ${last.sequence?.kind === 'follow' ? 'follow' : this.g.icao ? 'give way' : 'hold'}.`;
   }
