@@ -8,6 +8,18 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.6] - 2026-12-10
+
+### Added
+- Settings has a Pilot voice picker: Varied (each aircraft its own voice), Device default, or any single
+  English voice on the device. Choosing one plays a sample, so a voice that clicks or pops can be avoided.
+
+### Fixed
+- In Firefox and Firefox-based browsers (such as Zen), pilot calls ended with a loud pop. The voices there
+  come from the operating system, and the ones picked for variety popped. These browsers now use the
+  device's default voice by default, driven as before 0.14.0 (the engine's own volume at full volume, no
+  forced voice or language). Varied voices are still one click away in Settings.
+
 ## [0.21.5] - 2026-12-10
 
 ### Fixed

@@ -16,7 +16,7 @@ import { parseCommand } from '../sim/phraseology';
 import { type Suggestion, suggest } from '../sim/suggest';
 import { type SaveData, isSave, makeSave, restoreSave } from '../sim/save';
 import { tutorialSteps } from '../sim/tutorial';
-import { Sound, VOLUME_STEP, clampVolume } from './audio';
+import { DEVICE_DEFAULT, Sound, VARIED, VOLUME_STEP, clampVolume } from './audio';
 import { type GuideTab, commandTitle, guideHtml, penaltiesHtml, wireGuide } from './guide';
 import { Canvas2DRenderer, shortStatus } from './renderer';
 import { BrowserSpeechInput, type SpeechInput } from './voice';
@@ -236,6 +236,7 @@ export class App {
         this.sound.muted = !!s.muted;
         this.sound.voices = !!s.voices;
         this.sound.volume = clampVolume(s.volume, 1);
+        if (typeof s.pilotVoice === 'string') this.sound.pilotVoice = s.pilotVoice;
         if (isDisplayStyle(s.style)) this.style = s.style;
         if (s.voice?.engine === 'whisper' || s.voice?.engine === 'browser') this.voice = { engine: s.voice.engine, url: String(s.voice.url || this.voice.url) };
       } catch {
@@ -245,6 +246,19 @@ export class App {
     applyDisplayStyle(this.style);
     this.makeSpeech();
     this.showMenu();
+  }
+
+  /** The Pilot voice choices: varied, the device default, then each English voice on this device. */
+  private pilotVoiceOptions(): string {
+    const cur = this.sound.pilotVoice;
+    const english = speechSynthesis
+      .getVoices()
+      .filter((v) => v.lang.toLowerCase().startsWith('en'))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const opt = (value: string, label: string) => `<option value="${esc(value)}" ${cur === value ? 'selected' : ''}>${esc(label)}</option>`;
+    // A saved voice this device does not have yet (voices still loading) stays selectable.
+    const missing = cur !== VARIED && cur !== DEVICE_DEFAULT && !english.some((v) => v.name === cur) ? opt(cur, cur) : '';
+    return opt(VARIED, 'Varied (each aircraft its own)') + opt(DEVICE_DEFAULT, 'Device default') + english.map((v) => opt(v.name, `${v.name} (${v.lang})`)).join('') + missing;
   }
 
   /** Shows a settings volume slider's value beside it. */
@@ -263,7 +277,7 @@ export class App {
 
   /** Writes the settings without restarting voice input (changes made during a shift). */
   private storeSettings(): void {
-    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, volume: this.sound.volume, voices: this.sound.voices, voice: this.voice, style: this.style }));
+    localStorage.setItem('tower-atc-settings', JSON.stringify({ muted: this.sound.muted, volume: this.sound.volume, voices: this.sound.voices, pilotVoice: this.sound.pilotVoice, voice: this.voice, style: this.style }));
   }
 
   private makeSpeech(): void {
@@ -362,7 +376,7 @@ export class App {
               <label class="switch">Sound <input type="checkbox" id="opt-sound" ${this.sound.muted ? '' : 'checked'}></label>
               <label class="volume-field">Volume <input type="range" class="range" id="opt-volume" min="0" max="100" step="${VOLUME_STEP * 100}" value="${Math.round(this.sound.volume * 100)}" style="--fill: ${Math.round(this.sound.volume * 100)}%" aria-valuetext="${Math.round(this.sound.volume * 100)} per cent"><output for="opt-volume">${Math.round(this.sound.volume * 100)}%</output></label>
               <label class="switch">Pilot voices (text-to-speech) <input type="checkbox" id="opt-voices" ${this.sound.voices ? 'checked' : ''}></label>
-              ${'speechSynthesis' in window ? '<div class="voice-note"><span>Each aircraft keeps its own voice, pace and accent, picked from the voices on this device.</span><button class="btn sm" type="button" id="opt-voice-test">Hear a sample</button></div>' : ''}
+              ${'speechSynthesis' in window ? `<label class="field">Pilot voice <select id="opt-pilot-voice">${this.pilotVoiceOptions()}</select></label><div class="voice-note"><span>Varied gives each aircraft its own voice, pace and accent from the voices on this device. If a voice clicks or pops, pick another one here.</span><button class="btn sm" type="button" id="opt-voice-test">Hear a sample</button></div>` : ''}
               <label class="field">Display style <select id="opt-style">
                 ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}" ${this.style === k ? 'selected' : ''}>${DISPLAY_STYLES[k]}</option>`).join('')}
               </select></label>
@@ -425,6 +439,18 @@ export class App {
       this.sound.voices = (e.target as HTMLInputElement).checked;
       this.saveSettings();
     };
+    const pilotSel = menu.querySelector<HTMLSelectElement>('#opt-pilot-voice');
+    if (pilotSel) {
+      pilotSel.onchange = () => {
+        this.sound.pilotVoice = pilotSel.value;
+        this.saveSettings();
+        this.sound.preview();
+      };
+      // Some browsers list their voices only after a moment.
+      speechSynthesis.addEventListener?.('voiceschanged', () => {
+        if (pilotSel.isConnected) pilotSel.innerHTML = this.pilotVoiceOptions();
+      });
+    }
     const voiceTest = menu.querySelector<HTMLButtonElement>('#opt-voice-test');
     if (voiceTest) voiceTest.onclick = () => this.sound.preview();
     const style = menu.querySelector('#opt-style') as HTMLSelectElement;

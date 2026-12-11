@@ -16,6 +16,20 @@ export interface SpeakerInfo {
 
 const defaultSynth = (): SpeechSynthesisLike | null => ('speechSynthesis' in globalThis ? (globalThis.speechSynthesis as SpeechSynthesisLike) : null);
 
+/** `Sound.pilotVoice`: each aircraft gets its own voice. */
+export const VARIED = '';
+/** `Sound.pilotVoice`: the browser's default voice for every pilot. */
+export const DEVICE_DEFAULT = '__default__';
+
+/**
+ * Firefox (and Firefox-based browsers such as Zen) hands speech to the operating system's own engine,
+ * where the voices picked for variety gave a loud pop at the end of every call. There the default is
+ * the device's default voice, driven the way it was before v0.14.0; elsewhere it is varied voices.
+ */
+export function defaultPilotVoice(ua: string = globalThis.navigator?.userAgent ?? ''): string {
+  return /firefox\//i.test(ua) ? DEVICE_DEFAULT : VARIED;
+}
+
 /** Most pilot calls queued for speech at once. */
 export const MAX_SPEECH_BACKLOG = 2;
 
@@ -42,6 +56,12 @@ export class Sound {
   /** Master mute: no effects and no pilot voices. */
   muted = false;
   voices = false;
+  /**
+   * Which voice pilots use: `VARIED` (each aircraft its own, picked from the device's best voices),
+   * `DEVICE_DEFAULT` (the browser's default voice, as before v0.14.0), or one voice by name. Some voices
+   * pop or click when they finish speaking, so the player can pick one that does not.
+   */
+  pilotVoice: string = defaultPilotVoice();
   private vol = 1;
 
   /** Master volume, 0 to 1 (the slider position). Pilot voices and effects follow it. */
@@ -157,16 +177,20 @@ export class Sound {
     if (urgent && this.speaking > 0) this.cancelSpeech(synth);
     else if (this.speaking >= MAX_SPEECH_BACKLOG) return;
     const u = new SpeechSynthesisUtterance(radioText(text, { icao: !!who.icao, callsign: who.callsign }));
-    const voices = usableVoices(synth.getVoices?.() ?? [], this.brokenVoices);
-    const p = pilotVoice(who.callsign ?? text, voices);
+    const all = synth.getVoices?.() ?? [];
+    const chosen = this.pilotVoice === VARIED ? undefined : this.pilotVoice === DEVICE_DEFAULT ? null : (all.find((v) => v.name === this.pilotVoice) ?? undefined);
+    // A chosen voice (or the device default) still gets each aircraft's own pitch and pace.
+    const p = pilotVoice(who.callsign ?? text, chosen === undefined ? usableVoices(all, this.brokenVoices) : chosen ? [chosen] : []);
     if (p.voice) {
       u.voice = p.voice as SpeechSynthesisVoice;
       u.lang = p.voice.lang;
-    } else u.lang = 'en-US';
+    } else if (chosen !== null) u.lang = 'en-US';
     // A little life in every call: pace drifts a few per cent, and a pilot in trouble talks faster and higher.
     const jitter = 1 + (Math.random() - 0.5) * 0.06;
     u.rate = Math.round(p.rate * jitter * (urgent ? 1.05 : 1) * 100) / 100;
-    u.volume = loudness(this.vol);
+    // Leave the engine's own volume alone at full volume (as before v0.14.0); turn it down only when asked.
+    const level = loudness(this.vol);
+    if (level < 1) u.volume = level;
     u.pitch = Math.min(2, Math.round((p.pitch + (urgent ? 0.06 : 0)) * 100) / 100);
     this.speaking++;
     const gen = this.generation;
