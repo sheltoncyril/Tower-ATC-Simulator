@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findRunwayEnd, findTaxiRoute } from '../src/sim/airport';
 import type { Aircraft, Game } from '../src/sim/game';
 import { LEVELS } from '../src/sim/levels';
+import { AIRPORTS } from '../src/sim/airports';
 import { quietGame, runUntil } from './helpers';
 
 /**
@@ -57,6 +58,37 @@ describe('every aircraft has a taxi route', () => {
     const r = g.issue({ callsign: ac.callsign, kind: 'taxi' });
     expect(r.ok, r.message).toBe(true);
     expect(['G401', 'G403', 'G405']).toContain(ac.stand);
+  });
+
+  for (const [icao, make] of Object.entries(AIRPORTS)) {
+    it(`${icao}: every drawn runway is joined to the gates by taxiways`, () => {
+      const ap = make();
+      for (const r of ap.runways) {
+        // Departures: some gate reaches the holding point of one of its ends.
+        const depart = r.ends.some((e) => ap.stands.some((s) => findTaxiRoute(ap, s, e.holdingPoint)));
+        // Landings: some exit off one of its ends leads to a gate.
+        const land = r.ends.some((_, idx) => {
+          const order = idx === 0 ? [...r.nodes] : [...r.nodes].reverse();
+          return order.slice(1).some((id) =>
+            (ap.out.get(id) ?? []).some((e) => !e.runway && ap.nodes.get(e.to)!.holdShort === r.id && ap.stands.some((s) => findTaxiRoute(ap, e.to, s, id))),
+          );
+        });
+        expect(depart || land, `${icao} runway ${r.id} has no taxi route to or from any gate`).toBe(true);
+      }
+    });
+  }
+
+  it('Frankfurt 07R/25L and Dublin 16/34 take landings and departures both ways', () => {
+    for (const [icao, id] of [['EDDF', '07R/25L'], ['EIDW', '16/34']]) {
+      const ap = AIRPORTS[icao]();
+      const r = ap.runways.find((x) => x.id === id)!;
+      r.ends.forEach((e, idx) => {
+        expect(ap.stands.every((s) => findTaxiRoute(ap, s, e.holdingPoint)), `${icao} ${e.name} departures`).toBe(true);
+        const order = idx === 0 ? [...r.nodes] : [...r.nodes].reverse();
+        const exits = order.slice(1).flatMap((n) => (ap.out.get(n) ?? []).filter((x) => !x.runway && ap.nodes.get(x.to)!.holdShort === id).map((x) => ({ n, hold: x.to })));
+        expect(exits.some((x) => ap.stands.every((s) => findTaxiRoute(ap, x.hold, s, x.n))), `${icao} ${e.name} landings`).toBe(true);
+      });
+    }
   });
 
   for (const level of LEVELS) {
