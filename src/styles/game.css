@@ -249,3 +249,11 @@ button.role-badge { cursor: pointer; }
 .pause-card .btn.primary { width: 100%; justify-content: center; min-height: 44px; }
 .pause-card .pc-keys { margin: var(--s-3) 0 0; font-size: var(--fs-xs); color: var(--text-3); }
 @media (pointer: coarse) { .pause-card .pc-keys { display: none; } }
+
+/* Autoplay: the bot has the tower. A neutral note (not a hue), bottom centre of the map, with a way back. */
+.btn.ap-btn.on { background: var(--surface-4); border-color: var(--text-2); color: var(--text-1); }
+.autoplay-banner { position: absolute; left: 50%; bottom: var(--s-2); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-3); max-width: min(560px, calc(100% - 180px)); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); background: rgb(16 20 24 / 0.94); border: 1px solid var(--info-rule); border-left: 3px solid var(--info); border-radius: var(--radius-2); box-shadow: var(--shadow-float); font-size: var(--fs-sm); color: var(--text-2); z-index: 3; }
+.autoplay-banner > svg { width: 18px; height: 18px; flex: none; color: var(--info); }
+.autoplay-banner b { color: var(--text-1); margin-right: var(--s-1); letter-spacing: var(--tracking-label); text-transform: uppercase; font-size: var(--fs-2xs); }
+.autoplay-banner .btn { flex: none; }
+.autoplay-banner .ap-short { display: none; }

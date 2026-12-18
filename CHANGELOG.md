@@ -8,6 +8,14 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-18
+
+### Added
+- Autoplay: watch the bot run the tower. Turn it on from the top bar (Shift + A) or, on a phone, the quick
+  settings panel. The bot's instructions go out on the radio like typed ones, a banner over the map says it
+  has the tower, and Take over hands it back. A shift autoplay played any part of is not saved to continue
+  later and does not count for best scores. Not offered in the tutorial or multiplayer.
+
 ## [0.22.0] - 2026-12-18
 
 ### Added
