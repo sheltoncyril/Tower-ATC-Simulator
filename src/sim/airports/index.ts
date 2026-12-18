@@ -587,10 +587,18 @@ export function buildEIDW(): Airport {
       { id: 'E_E5', at: 1318 + 700 },
       { id: 'E_E3', at: 1318 + 150 },
       { id: 'E_E2', at: 1318 - 250 },
+      { id: 'X_S', at: 1318 + 1150 },
     ],
   });
   // 16/34 crosses the main runway west of the terminals (heading ~160).
-  b.runway('16/34', [-950, 779], [86, -1015], ['16', '34'], { width: 45, holding: ['H16', 'H34'], nodes: [{ id: 'INT', at: 900 }] });
+  b.runway('16/34', [-950, 779], [86, -1015], ['16', '34'], {
+    width: 45,
+    holding: ['H16', 'H34'],
+    nodes: [
+      { id: 'E_N4', at: 450 },
+      { id: 'INT', at: 900 },
+    ],
+  });
   b.runway('10L/28R', [-1700, N], [1410, N], ['10L', '28R'], { width: 75, holding: ['H10L', 'H28R'], nodes: [] });
   b.runwayNodes();
   const E = 190;
@@ -606,7 +614,7 @@ export function buildEIDW(): Airport {
   }
   b.hold('H28L', 1318, 80, '10R/28L').hold('H10R', -1318, 80, '10R/28L');
   b.taxi('_end', ['10R/28L:28L', 'H28L']).taxi('_end', ['10R/28L:10R', 'H10R']);
-  b.hold('H16', -1010, 830, '16/34').hold('H34', 140, -1050, '16/34');
+  b.hold('H16', -881, 819, '16/34').hold('H34', 140, -1050, '16/34');
   b.taxi('_end', ['16/34:16', 'H16']).taxi('_end', ['16/34:34', 'H34']);
   // Taxiway E (north of 28L) westbound to the apron entrance; apron lane eastbound; then
   // north on the eastern link to the 28R holding point.
@@ -619,6 +627,18 @@ export function buildEIDW(): Airport {
   b.taxi('B', lx.map((_, i) => `L${i}`), true);
   b.node('F_S', 1500, ly).node('F_N', 1500, N - 190).node('F_E', 1410, N - 190);
   b.taxi('F', [`L${lx.length - 1}`, 'F_S', 'F_N', 'F_E'], true);
+  // Crosswind runway 16/34 (used only in strong crosswinds, AIP EI AD 2.21): departures from 16 enter at
+  // N4 or N (AIP AD 2.13); N4 and N join taxiway E at the apron entrance. The 34 end is reached by S, which
+  // crosses 10R/28L near the 28L threshold (S is the game's own link). All two-way: the game only uses
+  // 16/34 for emergencies.
+  b.hold('HX_N4', -656, 429, '16/34');
+  b.node('NJ', -560, 300).node('N_1', -700, 640);
+  b.taxi('N4', ['E_N4', 'HX_N4', 'NJ', 'E_W']);
+  b.taxi('N', ['NJ', 'N_1', 'H16']);
+  b.hold('HN_S', 1150, 80, '10R/28L').hold('HS_S', 1150, -80, '10R/28L');
+  b.node('S_N', 1150, E).node('S_1', 1150, -700);
+  b.taxi('S', [`L${lx.length - 1}`, 'S_N', 'HN_S', 'X_S', 'HS_S', 'S_1', 'H34']);
+  b.taxi('E', ['S_N', 'E_E'], true);
   b.hold('H28R', 1410, N - 80, '10L/28R').hold('H10L', -1700, N - 80, '10L/28R');
   b.taxi('F1', ['F_E', 'H28R', '10L/28R:28R']);
   b.taxi('_end', ['10L/28R:10L', 'H10L']);
@@ -713,10 +733,19 @@ export function buildEDDF(): Airport {
       { id: 'E_N9', at: 2000 + 200 },
       { id: 'E_N7', at: 2000 - 500 },
       { id: 'E_N5', at: 2000 - 1200 },
+      { id: 'X_M8', at: 2000 - 1450 },
       { id: 'E_N3', at: 2000 - 1700 },
     ],
   });
-  b.runway('07R/25L', [-2000, -518], [2000, -518], ['07R', '25L'], { width: 60, holding: ['H07R', 'H25L'], nodes: [] });
+  b.runway('07R/25L', [-2000, -518], [2000, -518], ['07R', '25L'], {
+    width: 60,
+    holding: ['H07R', 'H25L'],
+    nodes: [
+      { id: 'E_M2', at: 2000 + 1200 },
+      { id: 'E_M4', at: 2000 + 200 },
+      { id: 'E_M6', at: 2000 - 800 },
+    ],
+  });
   // Startbahn West: heading 180 true = 201 in this rotated design frame.
   const d = { x: Math.sin((201 * Math.PI) / 180), y: Math.cos((201 * Math.PI) / 180) };
   const t18: [number, number] = [-3300, 800];
@@ -735,12 +764,25 @@ export function buildEDDF(): Airport {
     b.node(`P_${name}`, x, P);
     b.taxi(name, [rn, `HX_${name}`, `P_${name}`]);
   }
-  b.hold('H25C', 2000, 80, '07C/25C').hold('H07R', -2000, -598, '07R/25L').hold('H25L', 2000, -598, '07R/25L');
+  b.hold('H25C', 2000, 80, '07C/25C').hold('H07R', -2000, -438, '07R/25L').hold('H25L', 2000, -438, '07R/25L');
   b.taxi('_end', ['07C/25C:25C', 'H25C']).taxi('_end', ['07R/25L:07R', 'H07R']).taxi('_end', ['07R/25L:25L', 'H25L']);
   // Taxiway N (north of 25C) eastbound to the apron entrance; apron lane westbound;
   // then west on taxiway S to Startbahn West.
   b.node('P_E', 1500, P);
-  b.taxi('N', ['P_N1', 'P_N3', 'P_N5', 'P_N7', 'P_N9', 'P_E'], true);
+  b.node('P_M8', -1450, P);
+  b.taxi('N', ['P_N1', 'P_N3', 'P_M8', 'P_N5', 'P_N7', 'P_N9', 'P_E'], true);
+  // 07R/25L, the southern parallel: taxiway M runs between it and 25C (two-way: the game only uses this
+  // runway for emergencies), and M8 crosses 25C to the apron. Arrivals on 25L cross 25C at M8 (BA Virtual
+  // EDDF briefing); the M2/M4/M6 exit names are the game's own.
+  const MY = -259;
+  const mx: [string, number][] = [['M_W', -2000], ['M_M8', -1450], ['M_M6', -800], ['M_M4', 200], ['M_M2', 1200], ['M_E', 2000]];
+  for (const [id, x] of mx) b.node(id, x, MY);
+  b.taxi('M', mx.map(([id]) => id));
+  b.taxi('M', ['H07R', 'M_W']).taxi('M', ['H25L', 'M_E']);
+  for (const [name, x] of [['M2', 1200], ['M4', 200], ['M6', -800]] as [string, number][]) {
+    b.hold(`HX_${name}`, x, -438, '07R/25L');
+    b.taxi(name, [`E_${name}`, `HX_${name}`, `M_${name}`]);
+  }
   const ly = 450;
   const lx = [1500, 1150, 800, 450, 100, -250, -600, -950, -1300, -1650];
   lx.forEach((x, i) => b.node(`L${i}`, x, ly));
@@ -753,6 +795,10 @@ export function buildEDDF(): Airport {
   b.taxi('S', [`L${lx.length - 1}`, 'S_W', 'S_N'], true);
   b.hold('H18', hold18[0], hold18[1], '18/36');
   b.taxi('S1', ['S_N', 'H18', '18/36:18']);
+  // M8 crossing of 25C, between the west end of the apron lane and taxiway M (two-way).
+  b.hold('HN_M8', -1450, 80, '07C/25C').hold('HS_M8', -1450, -80, '07C/25C');
+  b.node('M8_A', -1450, 330);
+  b.taxi('M8', [`L${lx.length - 1}`, 'M8_A', 'P_M8', 'HN_M8', 'X_M8', 'HS_M8', 'M_M8']);
   b.hold('H36', t18[0] + d.x * 4000 + 80, t18[1] + d.y * 4000, '18/36');
   b.taxi('_end', ['18/36:36', 'H36']);
   b.hold('H07C', -2000, 80, '07C/25C');

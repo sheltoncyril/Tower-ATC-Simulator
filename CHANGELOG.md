@@ -8,6 +8,16 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.8] - 2026-12-18
+
+### Fixed
+- Frankfurt's southern runway 07R/25L had no taxiways at all. It now has taxiway M alongside it, with exits
+  M2, M4 and M6, and the M8 crossing of 25C to the apron, so an emergency can land there and taxi in, and
+  aircraft can taxi out to it. Dublin's crosswind runway 16/34 was cut off the same way. It now joins the apron
+  by N4 and N (the AIP's entry points for runway 16 departures) and by S, which crosses 10R/28L near the
+  28L threshold.
+- A new test checks that every runway drawn at every airport is joined to the gates by taxiways.
+
 ## [0.21.7] - 2026-12-18
 
 ### Fixed
