@@ -149,6 +149,29 @@ describe('re-taxi departures after a runway change', () => {
     expect(g.over).toBeNull();
   });
 
+  it('FAA: "runway 09, taxi" to an aircraft held on its route re-taxis it (not "continue taxiing")', () => {
+    // Found by the bot (src/bot): a held aircraft's "taxi" meant "continue taxiing" even when it named the
+    // other runway, so it carried on toward 27 and met the queue turning around, nose to nose.
+    const g = quietGame('san-santa-ana', EASTERLY);
+    const d = g.spawnDeparture()!;
+    d.flags.add('tailwindNo');
+    g.issue({ callsign: d.callsign, kind: 'taxi' });
+    runUntil(g, () => d.phase === 'taxi' && d.speed > 3, 120);
+    planChange(g);
+    g.issue({ callsign: d.callsign, kind: 'holdPosition' });
+    expect(runUntil(g, () => d.speed < 0.1, 60)).toBe(true);
+    expect(d.heldByAtc).toBe(true);
+    const p = parseCommand(`${d.callsign}, runway 09, taxi`, g);
+    expect(p.ok && p.command).toMatchObject({ kind: 'taxi', runway: '09' });
+    if (!p.ok) return;
+    const r = g.issue(p.command);
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/runway 09, taxi/);
+    expect(d.runway.name).toBe('09');
+    expect(runUntil(g, () => d.waitReason === 'holdingPoint', 1500)).toBe(true);
+    expect(g.over).toBeNull();
+  });
+
   it('typed: "runway 9, taxi" is understood, and the radio box suggests it', () => {
     const g = quietGame('san-santa-ana', EASTERLY);
     const d = atHoldingPoint(g, 'tailwindNo');

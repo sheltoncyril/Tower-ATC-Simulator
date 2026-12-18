@@ -1,0 +1,40 @@
+name: Soak
+
+# The bot (src/bot) plays many random shifts of every level and reports any shift it could not finish
+# (docs/BOT.md). Weekly, and by hand with a chosen number of shifts per level.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: Shifts per level
+        default: '25'
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Play the shifts
+        env:
+          SOAK_SEEDS: ${{ inputs.seeds || '25' }}
+        run: npm run soak
+      - name: Report
+        if: always()
+        run: test -f soak-results/report.md && cat soak-results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: soak-results
+          path: soak-results/
+          retention-days: 30

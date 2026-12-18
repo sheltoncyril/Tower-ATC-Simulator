@@ -29,6 +29,8 @@ src/
     renderer.ts         Canvas2DRenderer implementing GameRenderer
     audio.ts            sound effects and optional pilot text-to-speech
     voice.ts            SpeechInput interface + browser speech recognition
+  bot/
+    controller.ts       BotController: an automated controller that plays through the radio (docs/BOT.md)
 tests/                  vitest: geometry, routing, flows, safety, procedures, weather, multiplayer, fuzzing, full-level bot runs
 e2e/                    Playwright: every shift loads, typed clearance, help, two-player session
 ```
@@ -92,7 +94,8 @@ game code, because `PeerLink` is the only piece that knows about the transport.
 - **New airport:** add a builder function in `src/sim/airports/index.ts` (design in a local frame,
   rotate to the real heading), register it in `AIRPORTS`, and add a level that uses it. The test in
   `tests/airports.test.ts` checks every gate can reach the departure runway and every arrival exit
-  can reach every gate; `tests/levels.test.ts` has a bot play the level end to end.
+  can reach every gate; `tests/levels.test.ts` has the bot (`src/bot`, [BOT.md](BOT.md)) play the level end to end, and
+  `npm run soak` plays many more shifts of it.
 - **New level:** add a `LevelDef` to `LEVELS`. Emergencies are scheduled with `{ at, kind }`.
 - **New command:** add it to `CommandKind`, `COMMAND_LABELS`, `COMMAND_KEYS`, `available()`,
   `issue()` and `phraseFor()`, and a pattern in `phraseology.ts`. Taxi commands with a parameter (taxiway,

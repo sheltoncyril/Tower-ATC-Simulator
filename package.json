@@ -1,7 +1,7 @@
 {
   "name": "tower-atc-simulator",
   "private": true,
-  "version": "0.21.8",
+  "version": "0.22.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
     "lint": "biome lint --error-on-warnings",
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test",
+    "soak": "rm -rf soak-results && vitest run -c tests/soak/vitest.config.ts soak.soak && node scripts/soak-report.mjs",
     "check": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {
