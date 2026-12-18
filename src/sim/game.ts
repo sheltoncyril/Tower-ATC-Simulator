@@ -3833,10 +3833,23 @@ export class Game {
     return ac.push && ac.push.state !== 'request' ? ac.push.node : ac.stand!;
   }
 
+  /** The stands an aircraft can taxi to from `start` (an arrival that vacated on the far side of the field reaches only some). */
+  private reachableStands(start: string, avoid?: string): string[] {
+    return this.airport.stands.filter((s) => !!findTaxiRoute(this.airport, start, s, avoid, this.closedTaxiways, [], this.twoWayTaxi));
+  }
+
   private freeStandFor(ac: Aircraft, start: string, avoid?: string): string {
     const taken = new Set(this.aircraft.filter((a) => a !== ac).map((a) => a.stand).filter(Boolean));
-    const free = this.airport.stands.filter((s) => !taken.has(s));
-    if (!free.length) return this.airport.stands[0];
+    // Only gates the aircraft can taxi to from where it is: an arrival that vacated a runway on the far side of
+    // the airfield (an emergency landing on the departure runway, say) can reach only the stands on that side.
+    const reachable = this.reachableStands(start, avoid);
+    const pool = reachable.length ? reachable : this.airport.stands;
+    const free = pool.filter((s) => !taken.has(s));
+    if (!free.length) {
+      // Every gate it can reach is taken: one held by a departure that has yet to leave frees up soonest.
+      const leaving = pool.find((s) => this.aircraft.some((a) => a !== ac && a.kind === 'departure' && a.stand === s));
+      return leaving ?? pool[0];
+    }
     const pick = this.rng.pick(free);
     // Traffic director (traffic.ts): a gate whose route passes a departure about to push or on the taxilane.
     if (this.sceneRng.chance(this.groundConflicts)) {
@@ -4627,7 +4640,7 @@ export class Game {
     const from = this.taxiStart(ac);
     if (!from) return [];
     let dest: string;
-    if (ac.kind === 'arrival') dest = ac.stand ?? this.airport.stands[0];
+    if (ac.kind === 'arrival') dest = ac.stand ?? this.reachableStands(from.node, from.avoid)[0] ?? this.airport.stands[0];
     else {
       const e = intersection === undefined ? ac.entry : intersection === 'FULL' ? null : this.entryOptions(ac).find((x) => x.name === intersection);
       dest = e ? e.hold : ac.runway.holdingPoint;

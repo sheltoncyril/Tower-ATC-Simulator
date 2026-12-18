@@ -8,6 +8,17 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.21.7] - 2026-12-18
+
+### Fixed
+- An arrival that vacated a runway on the far side of the airfield could not taxi in: the gate was picked from
+  every free stand, including ones it had no taxi route to. A PAN PAN landing on Heathrow 27L, off at L, was
+  sent to a Terminal 5 stand and could only answer "unable to find a route". Arrivals are now given a free
+  gate they can reach (at Heathrow, a Terminal 4 stand), or, with all of those taken, one a departure is about
+  to leave. The taxi route options shown after vacating use the same gate.
+- New tests check every exit of every runway an emergency could land on, at every level, taxis to a gate, and
+  that every gate reaches each departure runway a level uses.
+
 ## [0.21.6] - 2026-12-10
 
 ### Added
