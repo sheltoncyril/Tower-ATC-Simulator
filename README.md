@@ -130,6 +130,7 @@ npm test             # unit + scenario tests (vitest)
 npm run check        # lint (Biome), typecheck and unit tests: run before pushing
 npm run test:coverage # unit tests with sim coverage (fails under the thresholds)
 npm run e2e          # browser smoke tests (Playwright) against a production build
+npm run soak         # the bot plays many random shifts of every level and writes soak-results/report.md
 npm run build        # type-check and build to dist/
 npm run build:single # also produce dist-single/index.html, the whole game in one file
 ```
@@ -145,5 +146,6 @@ deploys both from `master` on every push; there are no Cloudflare credentials in
 safety notes are in [docs/RELAY.md](docs/RELAY.md).
 
 CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests with coverage, both builds and the
-browser smoke tests on every push and pull request. The old GitHub Pages address only serves a page
+browser smoke tests on every push and pull request. A weekly soak (`.github/workflows/soak.yml`, also
+runnable by hand) has the bot play many random shifts of every level; see [docs/BOT.md](docs/BOT.md). The old GitHub Pages address only serves a page
 that forwards to twr.h0ld.me (`redirect/`, `.github/workflows/deploy.yml`).

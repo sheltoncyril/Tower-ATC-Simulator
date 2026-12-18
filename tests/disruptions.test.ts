@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findTaxiRoute, routeTaxiways } from '../src/sim/airport';
+import { dirFromHeading } from '../src/sim/geom';
 import { Game, PENALTY } from '../src/sim/game';
 import { LEVELS, levelById } from '../src/sim/levels';
 import { parseCommand } from '../src/sim/phraseology';
@@ -422,6 +423,59 @@ describe('runway inspections', () => {
       g.step(0.1);
       expect(g.over?.reason).toBe('Runway incursion');
       expect(g.over?.detail).toMatch(/from the inspection vehicle Ops 1/);
+    });
+
+    it('a landing on an open parallel runway passes the vehicle without a close call (LAX 25L / 25R)', () => {
+      // Found by the bot (src/bot): every 25L landing past Ops 1 on 25R cost 150 points.
+      const g = quietGame('lax-south');
+      expect(g.arrRunway.id).not.toBe(g.depRunway.id);
+      (g as any).startInspection(g.depRunway.id, 'birdStrike');
+      g.issue({ callsign: 'OPS1', kind: 'opsEnter' });
+      expect(g.runwayClosed(g.arrRunway.id)).toBe(false);
+      const a = g.spawnArrival({ dist: 6000, force: true })!;
+      expect(g.issue({ callsign: a.callsign, kind: 'clearLand' }).ok).toBe(true);
+      let closest = Infinity;
+      runUntil(
+        g,
+        () => {
+          if (g.inspection) closest = Math.min(closest, Math.hypot(a.pos.x - g.inspection.pos.x, a.pos.y - g.inspection.pos.y));
+          return a.phase === 'taxi' || !!g.over;
+        },
+        300,
+      );
+      expect(closest).toBeLessThan(400);
+      expect(g.over).toBeNull();
+      expect(g.scoreEvents.filter((x) => x.rule === 'vehicleCloseCall')).toHaveLength(0);
+    });
+
+    it('a departure still low over the runway, short of the vehicle, keeps the runway from being free', () => {
+      // Found by the bot (src/bot): Ops 1 was let on (no vehicleIncursion) and the climbing departure then
+      // passed over it for a vehicleCloseCall.
+      const g = quietGame('lax-south');
+      const r = g.depRunway;
+      (g as any).startInspection(r.id, 'birdStrike', undefined, [r.length / 2, r.length]);
+      const d = g.spawnDeparture()!;
+      d.runway = g.depEnd;
+      d.runwayId = r.id;
+      d.takeoffCleared = true;
+      d.phase = 'climb';
+      d.alt = 30;
+      const hold = g.inspection!.holdPos;
+      const along = g.alongFrom(d.runway, hold);
+      const at = (s: number) => {
+        const t = d.runway.threshold;
+        const u = dirFromHeading(d.runway.heading);
+        d.pos = { x: t.x + u.x * s, y: t.y + u.y * s };
+      };
+      at(along - 300);
+      expect(g.alongFrom(d.runway, d.pos)).toBeCloseTo(along - 300, -1);
+      expect(g.inspectionRunwayFree()).toBe(false);
+      // Past the entry point by DEPARTED_PAST_M, or high enough, it is no longer in the way.
+      at(along + 400);
+      expect(g.inspectionRunwayFree()).toBe(true);
+      at(along - 300);
+      d.alt = 200;
+      expect(g.inspectionRunwayFree()).toBe(true);
     });
 
     it('an aircraft on the ground running into the vehicle is a collision', () => {

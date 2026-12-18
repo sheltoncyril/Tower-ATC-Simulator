@@ -932,7 +932,8 @@ function buildParallelPair(b: AirportBuilder, spec: ParallelPairSpec): Airport {
   b.runway(U.id, [U.from, 0], [U.to, 0], U.names, {
     width: U.width ?? 60,
     holding: [`H${uw}`, `H${ue}`],
-    nodes: spec.exits.map(([x, name]) => ({ id: `E_${name}`, at: U.to - x })),
+    // `at` is the distance from the runway's first end (U.from), so the exit meets the runway beside its hold line.
+    nodes: spec.exits.map(([x, name]) => ({ id: `E_${name}`, at: x - U.from })),
   });
   b.runway(L.id, [L.from, S], [L.to, S], L.names, { width: L.width ?? 60, holding: [`H${lw}`, `H${le}`], nodes: [] });
   b.runwayNodes();

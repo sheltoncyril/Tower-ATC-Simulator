@@ -20,6 +20,20 @@ describe('airport layouts', () => {
     });
   }
 
+  it('every runway exit meets the runway beside its hold line (no exit taxiway runs along the runway)', () => {
+    // Found by the bot (src/bot): Munich and Singapore exits were mirrored along the runway, so an exit's
+    // runway end lay up to 2.6 km from its hold line and arrivals drove back up the runway to reach it.
+    for (const [icao, make] of Object.entries(AIRPORTS)) {
+      const ap = make();
+      for (const e of ap.edges) {
+        const a = ap.nodes.get(e.from)!;
+        const b = ap.nodes.get(e.to)!;
+        if (e.runway || !((a.runways.length && b.holdShort) || (b.runways.length && a.holdShort))) continue;
+        expect(e.length, `${icao} ${e.name}: ${e.from} -> ${e.to}`).toBeLessThan(150);
+      }
+    }
+  });
+
   it('no taxiway runs over a stand: an aircraft at the gate (or pushing back) never sits on another route', () => {
     for (const [icao, make] of Object.entries(AIRPORTS)) {
       const ap = make();

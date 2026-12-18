@@ -679,6 +679,8 @@ const INTERSECTION_MARGIN = 150;
 const VEHICLE_CONTACT_M = 40;
 const VEHICLE_NEAR_M = 150;
 const VEHICLE_CLOSE_M = 400;
+/** Below this height (m, about 300 ft) an aircraft passing within VEHICLE_CLOSE_M is a close call. */
+const VEHICLE_LOW_ALT = 90;
 
 /** A heavy or super lifting off, remembered for departure wake intervals. */
 export interface Liftoff {
@@ -2260,6 +2262,7 @@ export class Game {
       if (o.phase === 'landing') return `${o.callsign} landing`;
       if (o.kind === 'departure' && o.takeoffCleared && !this.isAirborne(o)) return `${o.callsign} cleared for takeoff`;
       if (o.phase === 'lineup' || o.phase === 'lined') return `${o.callsign} lined up`;
+      if (this.lowDeparture(o)) return `${o.callsign} still low over it after takeoff`;
     }
     const on = this.aircraft.find((o) => o.phase !== 'parked' && !this.isAirborne(o) && inRunwayStrip(r, o.pos));
     if (on) return `${on.callsign} on it`;
@@ -2378,9 +2381,18 @@ export class Game {
       if (o.phase === 'final' && o.landingCleared) return false;
       if (o.phase === 'lineup' || o.phase === 'lined' || o.phase === 'takeoff' || o.phase === 'landing' || o.phase === 'stopped') return false;
       if (o.kind === 'departure' && o.takeoffCleared && !this.isAirborne(o)) return false;
+      // Just airborne and still low over the runway, short of the vehicle's entry point: it would pass over
+      // the vehicle (a vehicleCloseCall). Found by the bot (src/bot).
+      if (this.lowDeparture(o)) return false;
     }
     // Cleared to cross but not across yet.
     return !this.aircraft.some((o) => o.phase === 'taxi' && o.crossCleared.has(runwayId) && this.nextCrossing(o) === runwayId);
+  }
+
+  /** A departure climbing out below VEHICLE_LOW_ALT (the close-call height) and not yet past the vehicle's entry point. */
+  private lowDeparture(o: Aircraft): boolean {
+    const insp = this.inspection;
+    return !!insp && o.kind === 'departure' && o.phase === 'climb' && o.alt < VEHICLE_LOW_ALT && this.inspectionAffects(o.runwayId) && !this.departedPast(o, insp.holdPos);
   }
 
   /**
@@ -4235,8 +4247,13 @@ export class Game {
           );
           return;
         }
+        // Only traffic using a runway the inspection closes (this one, or one crossing it inside the section),
+        // or over this runway's strip, comes near the vehicle: a landing or takeoff on a parallel runway, which
+        // stays open (runwayClosed), passes it at the runway spacing as in normal operations (found by the bot,
+        // src/bot: LAX 25L arrivals were penalised while Ops 1 inspected 25R).
+        const affected = this.inspectionAffects(a.runwayId) || inRunwayStrip(r, a.pos);
         // Near collision: a takeoff, landing or low aircraft passing close to the vehicle (at an intersection, say).
-        if (near < VEHICLE_NEAR_M && (fast || (air && a.alt < 60) || (!air && inRunwayStrip(r, a.pos)))) {
+        if (near < VEHICLE_NEAR_M && affected && (fast || (air && a.alt < 60) || (!air && inRunwayStrip(r, a.pos)))) {
           this.gameOver(
             'Runway incursion',
             `${a.callsign} passed ${Math.round(near)} m from the inspection vehicle Ops 1 ${this.placeName(insp.pos)}. Keep traffic off any runway or intersection the vehicle is on.`,
@@ -4245,7 +4262,7 @@ export class Game {
           );
           return;
         }
-        if (near < VEHICLE_CLOSE_M && (fast || (air && a.alt < 90)) && !a.flags.has('opsCloseCall')) {
+        if (near < VEHICLE_CLOSE_M && affected && (fast || (air && a.alt < VEHICLE_LOW_ALT)) && !a.flags.has('opsCloseCall')) {
           a.flags.add('opsCloseCall');
           this.penalize(a, 'vehicleCloseCall', `Close call: ${a.callsign} passed ${Math.round(near)} m from Ops 1 on runway ${name}`);
         }

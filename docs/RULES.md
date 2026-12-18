@@ -837,6 +837,10 @@ free. That is not how it works: a vehicle needs a clearance for every runway.
     - a takeoff or landing on the inspected runway, or a takeoff, landing, ground aircraft in the inspected
       runway's strip, or aircraft below 200 ft within 150 m of the vehicle: **Runway incursion**, game over;
     - a takeoff, landing or aircraft below 300 ft within 400 m: `vehicleCloseCall` (−150), once per aircraft.
+    - The 150 m and 400 m checks count only traffic on a runway the inspection closes (the inspected one, or
+      a crossing one inside the section) or over the inspected runway's strip. A parallel runway stays open,
+      and its landings and takeoffs pass the vehicle at the runway spacing (LAX 25L/25R: about 210 m) as in
+      normal operations, without a penalty.
   - An arrival cleared to land with the vehicle on its runway (or at an intersection on it) goes around at
     the threshold check when the crew can see the vehicle (`occupiedGoAround`, −200), as for traffic on
     the runway. In visibility too poor to see it, the crew lands and the shift ends.

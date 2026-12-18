@@ -8,6 +8,29 @@ See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-18
+
+### Added
+- A bot that plays the game (`src/bot`): an automated controller that sees only what a player sees and
+  gives every instruction as a typed radio call, through the same parser as the radio box. The unit tests
+  have it finish every level on two shifts each, and `npm run soak` (weekly in CI) has it play many random
+  shifts of every level and report any it could not finish. See docs/BOT.md.
+
+### Fixed
+Found by the bot, without making any level easier:
+- After a wind change at a US airport, "runway 09, taxi" to a departure that had been told to hold position
+  (or had stopped for traffic) was heard as "continue taxiing": it carried on toward the old runway, met the
+  queue turning around, and the two ended up nose to nose for good. It now re-taxies it to 09.
+- Landings and takeoffs on an open parallel runway cost 150 points as a "close call" with the inspection
+  vehicle on the other runway (Los Angeles, Heathrow, Dubai). Only traffic on a runway the inspection closes,
+  or over the inspected runway, counts now.
+- Ops 1 could be let onto a runway as "free" while a departure that had just lifted off was still low over
+  it, short of where the vehicle goes on, and the departure then passed over it for a close call. The runway
+  is not free until the departure is past that point or above 300 ft.
+- At Munich and Singapore the runway exits were drawn mirrored along the runway: an exit met the runway up to
+  2.6 km from its own hold line, so arrivals rolled to the far end and drove back up the runway to turn off,
+  and the next arrival (an emergency, sometimes) had to go around.
+
 ## [0.21.8] - 2026-12-18
 
 ### Fixed
