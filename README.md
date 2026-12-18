@@ -55,6 +55,10 @@ right, taxiway names are approximations). Not for real-world navigation.
 
 Keys: `]` / `[` next / previous aircraft, `Tab` moves between controls, `Space` pause, `1`-`4` speed, `Enter` radio box, `Esc` deselect, `?` help.
 
+**Autoplay** (top bar, `Shift + A`, or the quick settings on a phone): the bot from `src/bot` works the
+tower while you watch, giving every instruction on the radio. Press **Take over** to play on yourself.
+A shift autoplay touched is not saved to continue later and does not count for best scores.
+
 ## Listen to the readbacks
 
 Like real pilots, the simulated ones occasionally read an instruction back wrongly: they drop the

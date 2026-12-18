@@ -2,6 +2,7 @@ import { ReplayPlayer, ReplayRecorder } from '../sim/replay';
 import { AIRPORTS } from '../sim/airports';
 import { AIRLINES } from '../sim/fleet';
 import { type Aircraft, COMMAND_KEYS, COMMAND_LABELS, type Command, type CommandKind, Game, OPS_CALLSIGN, OPS_SPOKEN, type RadioMsg } from '../sim/game';
+import { Autoplay } from '../bot/autoplay';
 import { KT_PER_MS, dirFromHeading } from '../sim/geom';
 import { LEVELS, type LevelDef, levelById } from '../sim/levels';
 import { ROLE_NAMES, type Role, positionFor, roleCan } from '../sim/roles';
@@ -124,6 +125,7 @@ const ICON = {
   soundLow: svg('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 010 7"/>'),
   soundOff: svg('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>'),
   sliders: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  bot: svg('<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9.5 13v1M14.5 13v1M2.5 12v3M21.5 12v3"/><circle cx="12" cy="3.5" r=".8" fill="currentColor"/>'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 011-1h10"/>'),
 };
 
@@ -540,7 +542,8 @@ export class App {
   private autosave(force = false): void {
     const g = this.game;
     if (!g || this.net || this.replay) return;
-    if (g.over || g.won) return clearSave();
+    // A shift the bot played (any part of) is a demo: it is not kept to continue later.
+    if (g.over || g.won || this.autoplay) return clearSave();
     const now = performance.now();
     if (!force && now - this.lastSave < 5000) return;
     this.lastSave = now;
@@ -1054,6 +1057,8 @@ export class App {
     this.stripSig = '';
     this.endShown = false;
     this.tutorialShownIdx = -1;
+    this.autoplay = null;
+    this.autoplayOn = false;
     this.rec = new ReplayRecorder(0.5, 120);
     this.replay = null;
     this.buildGameDom();
@@ -1084,6 +1089,7 @@ export class App {
         <div class="speed seg" role="group" aria-label="Simulation speed">
           ${SPEEDS.map((s, i) => `<button class="btn spd" data-speed="${i}" title="${s === 0 ? 'Pause (Space)' : `${s}x speed (${i})`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${s === 0 ? ICON.pause : `${s}×`}</button>`).join('')}
         </div>
+        ${this.autoplayAllowed() ? `<button class="btn ghost ap-btn" data-act="autoplay" aria-pressed="false" title="Autoplay: let the bot run the tower while you watch (Shift + A). The shift then doesn't count for best scores." aria-label="Autoplay">${ICON.bot}<span class="lbl">Autoplay</span></button>` : ''}
         <button class="btn ghost qs-btn" data-act="quick" aria-expanded="false" aria-controls="quick-settings" title="Quick settings: sound, volume, pilot voices, display (, and . change the volume, Shift + M mutes)" aria-label="Quick settings">${ICON.sliders}<span class="lbl">Settings</span></button>
         <button class="btn ghost tv" data-act="tower3d" title="Experimental: 3D view from the tower cab (follows the selected aircraft)">${ICON.cube}<span class="tv-label">3D view</span></button>
         <button class="btn ghost icon" data-act="info" title="Game info and diagnostics (I)" aria-label="Game info">${ICON.info}</button>
@@ -1106,6 +1112,9 @@ export class App {
               ${(Object.keys(DISPLAY_STYLES) as DisplayStyle[]).map((k) => `<option value="${k}">${DISPLAY_STYLES[k]}</option>`).join('')}
             </select></label>
           </section>
+          ${this.autoplayAllowed() ? `<section class="qs-sec" data-qs="autoplay" aria-label="Autoplay">
+            <label class="switch" title="Let the bot run the tower while you watch (Shift + A). The shift then doesn't count for best scores.">Autoplay <input type="checkbox" class="qs-autoplay"></label>
+          </section>` : ''}
           <section class="qs-sec" data-qs="multiplayer" aria-label="Multiplayer">
             <h3 class="qs-sub">Multiplayer</h3>
             <div class="qs-partner"></div>
@@ -1126,6 +1135,7 @@ export class App {
             <button class="btn primary" data-act="resume">${ICON.play}Resume</button>
             <p class="pc-keys"><kbd>Space</kbd> <kbd>Enter</kbd> or <kbd>Esc</kbd> to resume</p>
           </div>
+          <div class="autoplay-banner hidden" role="status">${ICON.bot}<span><b>Autoplay</b> <span class="ap-long">The bot is working the tower. This shift won't count for best scores.</span><span class="ap-short">The bot has the tower.</span></span><button class="btn sm" data-act="autoplay">Take over</button></div>
           <div class="sr-only announce" aria-live="polite"></div>
           <div class="tower3d hidden"><div class="t3-label">Tower view (experimental) · follows the selected aircraft</div></div>
           <div class="metar"></div>
@@ -1337,6 +1347,8 @@ export class App {
         this.speedIdx = +t.dataset.speed;
       } else if (t.dataset.act === 'menu') {
         this.showMenu();
+      } else if (t.dataset.act === 'autoplay') {
+        this.toggleAutoplay();
       } else if (t.dataset.act === 'quick') {
         this.toggleVolumePop();
       } else if (t.dataset.act === 'zoomin' || t.dataset.act === 'zoomout') {
@@ -1411,6 +1423,7 @@ export class App {
     });
     this.dom.mic.onclick = () => this.listen();
     this.wireVolume(wrap);
+    wrap.querySelector<HTMLInputElement>('.qs-autoplay')?.addEventListener('change', (e) => this.toggleAutoplay((e.target as HTMLInputElement).checked));
     this.mountPartnerSection(wrap.querySelector('.qs-partner') as HTMLElement);
     window.onkeydown = (e) => this.onKey(e);
   }
@@ -1591,6 +1604,11 @@ export class App {
     if (e.key === ',' || e.key === '<' || e.key === '.' || e.key === '>') {
       e.preventDefault();
       this.nudgeVolume(e.key === ',' || e.key === '<' ? -1 : 1);
+      return;
+    }
+    if (e.shiftKey && (e.key === 'A' || e.key === 'a') && this.autoplayAllowed()) {
+      e.preventDefault();
+      this.toggleAutoplay();
       return;
     }
     if (e.shiftKey && (e.key === 'M' || e.key === 'm')) {
@@ -2675,7 +2693,10 @@ export class App {
       if (this.replay.player.done && this.speedIdx !== 0) this.speedIdx = 0;
       this.updateReplayBar();
     } else {
-      if (!guest && !g.over && !g.won) g.advance(dtReal * SPEEDS[this.speedIdx]);
+      if (!guest && !g.over && !g.won) {
+        if (this.autoplayOn && this.autoplay) this.autoplay.advance(dtReal * SPEEDS[this.speedIdx]);
+        else g.advance(dtReal * SPEEDS[this.speedIdx]);
+      }
       this.rec.record(g);
     }
     // Ten compact snapshots a second (src/net/delta.ts), only over an open link: a delta that is
@@ -2708,6 +2729,7 @@ export class App {
     this.updateLog();
     this.updateTutorial();
     this.updatePauseCard();
+    this.updateAutoplay();
     if (!this.dom.popup.classList.contains('hidden')) this.updatePopup();
     this.tower3d?.update(g, this.selected, (a) => this.renderer!.colorFor(a));
     if ((g.over || g.won) && !this.endShown) this.showEnd();
@@ -2982,6 +3004,42 @@ export class App {
     this.radioStopped = stopped;
   }
 
+  /** The bot playing this shift, once autoplay has been switched on (it stays, so the shift is marked as a demo). */
+  private autoplay: Autoplay | null = null;
+  private autoplayOn = false;
+
+  /** Autoplay is a solo demo: not in multiplayer (two people share the tower), the tutorial or a replay. */
+  private autoplayAllowed(): boolean {
+    return !!this.game && !this.net && !this.game.level.tutorial;
+  }
+
+  /** Hand the tower to the bot, or take it back. Its instructions go out on the radio like typed ones. */
+  private toggleAutoplay(on = !this.autoplayOn): void {
+    const g = this.game;
+    if (!g || !this.autoplayAllowed() || this.replay || g.over || g.won) return;
+    if (on && !this.autoplay) {
+      this.autoplay = new Autoplay(g);
+      clearSave();
+    }
+    this.autoplayOn = on;
+    if (on && this.speedIdx === 0) this.resume();
+    this.feedback(on ? 'Autoplay on: the bot is working the tower. Shift + A or Take over to play yourself.' : 'You have the tower. Autoplay is off.', 'info');
+    this.updateAutoplay();
+  }
+
+  private updateAutoplay(): void {
+    const on = this.autoplayOn && !this.replay && !this.endShown;
+    const banner = this.root.querySelector('.autoplay-banner');
+    if (banner && banner.classList.contains('hidden') === on) banner.classList.toggle('hidden', !on);
+    const box = this.root.querySelector<HTMLInputElement>('.qs-autoplay');
+    if (box && box.checked !== this.autoplayOn) box.checked = this.autoplayOn;
+    const btn = this.root.querySelector('.ap-btn');
+    if (btn && btn.getAttribute('aria-pressed') !== String(this.autoplayOn)) {
+      btn.setAttribute('aria-pressed', String(this.autoplayOn));
+      btn.classList.toggle('on', this.autoplayOn);
+    }
+  }
+
   /** Back to the speed the player paused from. */
   private resume(): void {
     this.speedIdx = this.resumeIdx || 1;
@@ -3037,7 +3095,9 @@ export class App {
     this.endShown = true;
     this.hidePopup();
     const stars = g.stars();
-    if (!g.over) saveBest(g.level.id, { score: Math.round(g.score), stars });
+    // A shift the bot played (any part of) shows its score but never counts as the player's best.
+    if (!g.over && !this.autoplay) saveBest(g.level.id, { score: Math.round(g.score), stars });
+    const ap = this.autoplay ? '<p class="muted ap-note">Autoplay played this shift, so it does not count for best scores.</p>' : '';
     if (g.won) this.sound.good();
     const avgDelay = g.completed ? Math.round(g.stats.totalDelay / g.completed) : 0;
     const isLast = LEVELS.indexOf(g.level) === LEVELS.length - 1;
@@ -3058,14 +3118,14 @@ export class App {
           <div class="end-status">${ICON.alert}Serious incident · shift ended</div>
           <h2>${esc(g.over.reason)}</h2>
           <p>${esc(g.over.detail)}</p>
-          <p class="muted">Your shift has been ended and the incident is under investigation.</p>
+          <p class="muted">Your shift has been ended and the incident is under investigation.</p>${ap}
           ${this.statsHtml(avgDelay)}
           <div class="end-actions"><button class="btn primary" data-act="retry">Try again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}<button class="btn ghost" data-act="close">Look at the map</button></div>
         </div>`
       : `<div class="card end good">
           <div class="end-status">${ICON.check}${g.level.tutorial ? 'Tutorial complete' : 'Shift complete'}</div>
           <h2>${esc(g.level.title)}</h2>
-          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars"><small aria-hidden="true">${stars} of 3 stars</small>${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>
+          <div class="end-score"><b>${Math.round(g.score)}</b><span>of ${g.maxScore} possible</span><span class="stars" role="img" aria-label="${stars} of 3 stars"><small aria-hidden="true">${stars} of 3 stars</small>${[0, 1, 2].map((i) => `<i${i < stars ? '' : ' class="off"'}></i>`).join('')}</span></div>${ap}
           ${this.statsHtml(avgDelay)}
           <div class="end-actions">${isLast ? '' : `<button class="btn primary" data-act="nextlevel">Next shift${ICON.chevron}</button>`}<button class="btn" data-act="retry">Play again</button><button class="btn" data-act="menu">Menu</button>${this.replayButton()}</div>
         </div>`;

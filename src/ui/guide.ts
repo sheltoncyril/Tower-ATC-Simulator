@@ -426,6 +426,7 @@ function keysPage(): string {
     [`${kbd('+')} ${kbd('-')}`, 'Zoom'],
     [`${kbd(',')} ${kbd('.')}`, 'Volume down / up (the speaker button in the top bar has the slider)'],
     [`${kbd('Shift')} + ${kbd('M')}`, 'Mute / unmute'],
+    [`${kbd('Shift')} + ${kbd('A')}`, 'Autoplay: the bot runs the tower while you watch, press again to take over (the shift then does not count for best scores)'],
     [kbd('Home'), 'Back to the airport'],
     [`${kbd('PgUp')} ${kbd('PgDn')} ${kbd('End')}`, 'Scroll the radio log, back to the latest'],
     [kbd('?'), 'This guide'],

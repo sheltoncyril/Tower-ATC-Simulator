@@ -26,6 +26,11 @@ delay, because it holds departures rather than risk a penalty.
 
 ## Where it runs
 
+- In the game: **Autoplay** (top bar, `Shift + A`, or the quick settings panel on a phone) hands the tower to
+  the bot. `src/bot/autoplay.ts` runs it from the screen's frame loop, once per game second at any speed; the
+  player can take over at any time. A shift autoplay touched is not autosaved and never sets a best score.
+  Not offered in the tutorial or multiplayer.
+
 - `tests/levels.test.ts`: every level, on its own seed and one other, must be won with no radio errors.
 - `npm run soak`: many shifts of every level on seeds spread over the range the game picks from
   (`SOAK_SEEDS`, default 10, `SOAK_LEVELS`, `SOAK_FIRST`). Results go to `soak-results/results.jsonl`
