@@ -18,7 +18,9 @@ describe('radio box autocomplete', () => {
     for (const level of LEVELS.filter((l) => !l.tutorial)) {
       const g = new Game(level);
       for (let i = 0; i < 12000 && !g.over; i++) {
-        botTick(g);
+        // The bot decides once a game second, as it is built to (src/bot/controller.ts): ticking it every
+        // 0.1 s step made this test ten times slower without offering any more phrases.
+        if (i % 10 === 0) botTick(g);
         g.step(0.1);
         if (i % 50) continue;
         for (const ac of g.aircraft) {
