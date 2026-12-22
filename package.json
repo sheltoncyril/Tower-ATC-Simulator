@@ -17,13 +17,13 @@
     "check": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "@playwright/test": "^1.65.2",
-    "@types/node": "^26.6.11",
+    "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "dependencies": {
